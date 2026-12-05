@@ -57,7 +57,7 @@ class App:
         self.journal = None
         root.title(f"Venue Capture {APP_VERSION} — traitement")
         root.minsize(760, 520)
-        self.v = {k: tk.StringVar() for k in ("capture", "sortie", "travail", "config", "bande")}
+        self.v = {k: tk.StringVar() for k in ("capture", "sortie", "travail", "config", "bande", "maitresse")}
         self.detail = tk.BooleanVar(value=False)
         self.etat = tk.StringVar(value="Prêt.")
         self._prefs_lire()
@@ -70,6 +70,7 @@ class App:
             ("Paquet .ledcap à écrire", "sortie", self.choisir_sortie, "Enregistrer sous…"),
             ("Dossier de travail", "travail", self.choisir_travail, "Parcourir…"),
             ("Réglages .toml (facultatif)", "config", self.choisir_config, "Parcourir…"),
+            ("Photo maîtresse (facultatif)", "maitresse", self.choisir_maitresse, "Choisir…"),
         ]
         for i, (lab, key, cmd, txt) in enumerate(lignes):
             ttk.Label(f, text=lab).grid(row=i, column=0, sticky="w", pady=2)
@@ -140,6 +141,7 @@ class App:
             return
         d = os.path.normpath(d)
         self.v["capture"].set(d)
+        self.v["maitresse"].set("")
         nom = os.path.basename(d)
         self.v["sortie"].set(os.path.join(os.path.dirname(d), nom + ".ledcap"))
         self.v["travail"].set(os.path.join(os.path.dirname(d), nom + "_travail"))
@@ -154,6 +156,15 @@ class App:
         d = filedialog.askdirectory(title="Dossier de travail")
         if d:
             self.v["travail"].set(os.path.normpath(d))
+
+    def choisir_maitresse(self):
+        # photo face au futur mur LED, quand le mur est choisi après la capture ; vide = celle de la capture
+        cap = self.v["capture"].get().strip()
+        d = os.path.join(cap, "images") if os.path.isdir(os.path.join(cap, "images")) else (cap or None)
+        p = filedialog.askopenfilename(title="Photo maîtresse (face au futur mur LED)", initialdir=d,
+                                       filetypes=[("Photos", "*.jpg *.jpeg *.heic *.png"), ("Tous", "*")])
+        if p:
+            self.v["maitresse"].set(os.path.basename(p))
 
     def choisir_config(self):
         p = filedialog.askopenfilename(title="Réglages", filetypes=[("Réglages", "*.toml"), ("Tous", "*")])
@@ -252,6 +263,8 @@ class App:
                 messagebox.showerror("Venue Capture", "Bande à prolonger : un nombre en mètres, par ex. 0.5")
                 return None
             a += ["--bande", bande]
+        if self.v["maitresse"].get().strip():
+            a += ["--photo-maitresse", self.v["maitresse"].get().strip()]
         return a
 
     def lancer(self):

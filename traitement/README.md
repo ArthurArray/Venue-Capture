@@ -39,6 +39,19 @@ ou `[alignement] colmap_exe = "…"`.
 - **Points d'accroche et IPN** : les visées de l'app sont ramenées dans le repère de la salle et
   triangulées ensemble (manifeste : `rigging`) ; l'add-on 0.3 les importe.
 
+## Mur LED facultatif (lieu seul, ou mur choisi plus tard)
+
+On peut scanner un lieu sans désigner de mur LED : pour Depence seulement, ou avant que le
+mur soit installé. Sans photo maîtresse ni surfaces étiquetées, le repère de la salle est
+trouvé par les plans dominants du nuage (sol, plafond, murs) et le paquet contient le lieu
+entier (`content: "lieu"`, `led_wall: null`, pas de textures de bandes).
+
+Pour choisir le mur plus tard, sans refaire de capture : `--photo-maitresse img_042.jpg`
+(ou `[lieu] photo_maitresse` dans `ledcap.toml`). La photo choisie, prise de niveau et face
+au futur mur, devient la photo maîtresse ; les textures des murs sont calculées avec toutes
+les photos alignées. On peut aussi reprendre la capture dans l'app et faire la photo
+maîtresse une fois le mur connu.
+
 ## Plan coté (facultatif)
 Un plan vu de dessus (PDF, PNG ou JPG ; un DWG s'exporte d'abord en PDF) recale l'échelle sur
 ses cotes et se retrouve posé au sol dans Blender. Dans le `ledcap.toml` du lieu :

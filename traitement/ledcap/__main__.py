@@ -25,6 +25,7 @@ def main(argv=None):
     ap.add_argument("--config", help="fichier de réglages .toml (priorité maximale)")
     ap.add_argument("--work", help="dossier de travail ; un alignement déjà calculé y est réutilisé")
     ap.add_argument("--bande", type=float, help="profondeur des bandes à prolonger (m)")
+    ap.add_argument("--photo-maitresse", help="photo face au futur mur LED (mur choisi après la capture)")
     ap.add_argument("--version", action="version", version=f"ledcap-build {__version__}")
     ap.add_argument("--afficher-reglages", action="store_true", help="affiche les réglages retenus et quitte")
     ap.add_argument("--verifier", action="store_true",
@@ -35,8 +36,12 @@ def main(argv=None):
         sys.exit(verifier())
     if not a.capture:
         ap.error("indiquez le dossier de capture")
-    over = {"textures": {"bande_m": a.bande}} if a.bande else None
-    cfg = config.load(a.capture, a.config, over)
+    over = {}
+    if a.bande:
+        over["textures"] = {"bande_m": a.bande}
+    if a.photo_maitresse:
+        over["lieu"] = {"photo_maitresse": a.photo_maitresse}
+    cfg = config.load(a.capture, a.config, over or None)
     if a.afficher_reglages:
         print(json.dumps(cfg, indent=1, ensure_ascii=False))
         return
