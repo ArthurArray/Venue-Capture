@@ -5,6 +5,7 @@ name: Build bureau (Mac, Windows)
 
 on:
   push:
+    branches: ["**"]
     paths:
       - "traitement/**"
       - ".github/workflows/build-desktop.yml"
