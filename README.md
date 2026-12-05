@@ -51,3 +51,15 @@ Les réglages utilisés sont recopiés dans chaque `capture.json`.
 - Les surfaces sont celles qu'ARKit détecte en plans ; un mur peu texturé peut tarder à apparaître.
 - Pas encore de reprise d'une capture interrompue, ni de sessions multi-niveaux (prévu en 0.2).
 - L'interface reste en portrait ; pour la photo maîtresse on tourne le téléphone à l'horizontale.
+
+## Installer sans Xcode (compilation GitHub + Sideloadly)
+
+Chaque push sur le dépôt compile l'app sur un Mac de GitHub (macOS 26, Xcode 26) et produit une IPA non signée.
+
+1. Dans l'onglet **Actions** du dépôt, ouvrir la dernière compilation verte et télécharger l'artefact `CaptureLEDWall-ipa` (un zip contenant l'IPA). Dézipper.
+2. Installer [Sideloadly](https://sideloadly.io) sur le Mac.
+3. Brancher l'iPhone en USB, le déverrouiller et accepter « Faire confiance à cet ordinateur ».
+4. Dans Sideloadly : glisser l'IPA, choisir l'iPhone, saisir son identifiant Apple (un compte gratuit suffit), cliquer sur Start.
+5. Sur l'iPhone : Réglages > Confidentialité et sécurité > **Mode développeur** : activer, redémarrer. Puis Réglages > Général > VPN et gestion de l'appareil : faire confiance à son identifiant Apple.
+
+Avec un compte gratuit, l'app expire au bout de 7 jours : relancer l'étape 4 pour la réinstaller (les captures enregistrées sont conservées si l'app n'est pas supprimée).
