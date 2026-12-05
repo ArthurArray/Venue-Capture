@@ -1,0 +1,9 @@
+# ledcap-build 0.3.1 — versions testées (Python 3.11 à 3.13)
+pycolmap==4.2.1
+opencv-contrib-python-headless==5.1.0.95
+numpy>=1.26
+trimesh>=4
+pillow>=10
+pillow-heif>=0.16
+pypdfium2>=4
+reportlab>=4

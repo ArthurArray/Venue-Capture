@@ -1,0 +1,324 @@
+"""Fenêtre de Venue Capture (traitement) : choisir la capture, lancer, suivre, ouvrir le résultat.
+
+Le traitement tourne dans un processus séparé (la ligne de commande `venuecapture-cli`,
+ou `python -m ledcap` hors exécutable) : la fenêtre reste réactive, « Arrêter » coupe net,
+et tout le journal (y compris celui de COLMAP) est recopié dans journal.txt du dossier de travail.
+"""
+import json
+import os
+import queue
+import re
+import subprocess
+import sys
+import threading
+import time
+import tkinter as tk
+import zipfile
+from tkinter import filedialog, messagebox, ttk
+
+from ledcap import FORMAT_VERSION, __version__
+
+from .packaging_info import APP_VERSION
+
+FROZEN = getattr(sys, "frozen", False)
+PREFS = os.path.join(os.path.expanduser("~"), ".venuecapture", "app.json")
+# Lignes de journal détaillé de COLMAP (glog) : « I20261205 09:21:13.123 … ».
+GLOG = re.compile(r"^[IWE]\d{8} ")
+
+
+def ressource(*p):
+    base = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, *p)
+
+
+def commande_cli():
+    if FROZEN:
+        d = os.path.dirname(sys.executable)
+        exe = "venuecapture-cli.exe" if os.name == "nt" else "venuecapture-cli"
+        return [os.path.join(d, exe)]
+    return [sys.executable, "-u", "-m", "ledcap"]
+
+
+def ouvrir(path):
+    if sys.platform == "darwin":
+        subprocess.Popen(["open", path])
+    elif os.name == "nt":
+        os.startfile(path)  # noqa: S606
+    else:
+        subprocess.Popen(["xdg-open", path])
+
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        self.proc = None
+        self.q = queue.Queue()
+        self.t0 = None
+        self.journal = None
+        root.title(f"Venue Capture {APP_VERSION} — traitement")
+        root.minsize(760, 520)
+        self.v = {k: tk.StringVar() for k in ("capture", "sortie", "travail", "config", "bande")}
+        self.detail = tk.BooleanVar(value=False)
+        self.etat = tk.StringVar(value="Prêt.")
+        self._prefs_lire()
+
+        f = ttk.Frame(root, padding=10)
+        f.pack(fill="both", expand=True)
+        f.columnconfigure(1, weight=1)
+        lignes = [
+            ("Dossier de capture", "capture", self.choisir_capture, "Parcourir…"),
+            ("Paquet .ledcap à écrire", "sortie", self.choisir_sortie, "Enregistrer sous…"),
+            ("Dossier de travail", "travail", self.choisir_travail, "Parcourir…"),
+            ("Réglages .toml (facultatif)", "config", self.choisir_config, "Parcourir…"),
+        ]
+        for i, (lab, key, cmd, txt) in enumerate(lignes):
+            ttk.Label(f, text=lab).grid(row=i, column=0, sticky="w", pady=2)
+            ttk.Entry(f, textvariable=self.v[key]).grid(row=i, column=1, sticky="ew", padx=6)
+            ttk.Button(f, text=txt, command=cmd).grid(row=i, column=2, sticky="ew")
+        r = len(lignes)
+        ttk.Label(f, text="Bande à prolonger (m, facultatif)").grid(row=r, column=0, sticky="w", pady=2)
+        ttk.Entry(f, textvariable=self.v["bande"], width=8).grid(row=r, column=1, sticky="w", padx=6)
+        ttk.Label(f, text="Le dossier de travail garde l'alignement : relancer avec d'autres réglages "
+                          "ne refait pas COLMAP.", foreground="#666").grid(row=r + 1, column=0, columnspan=3,
+                                                                          sticky="w", pady=(2, 8))
+
+        b = ttk.Frame(f)
+        b.grid(row=r + 2, column=0, columnspan=3, sticky="ew")
+        self.b_lancer = ttk.Button(b, text="Lancer le traitement", command=self.lancer)
+        self.b_lancer.pack(side="left")
+        self.b_stop = ttk.Button(b, text="Arrêter", command=self.arreter, state="disabled")
+        self.b_stop.pack(side="left", padx=6)
+        ttk.Button(b, text="Afficher les réglages", command=self.reglages).pack(side="left")
+        ttk.Button(b, text="Vérifier l'installation", command=self.verifier).pack(side="left", padx=6)
+        ttk.Button(b, text="Mires à imprimer", command=lambda: ouvrir(ressource("impression"))).pack(side="left")
+        self.b_rapport = ttk.Button(b, text="Voir le rapport", command=self.rapport)
+        self.b_rapport.pack(side="right")
+        ttk.Button(b, text="Ouvrir le dossier du paquet", command=self.ouvrir_sortie).pack(side="right", padx=6)
+
+        j = ttk.Frame(f)
+        j.grid(row=r + 3, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
+        f.rowconfigure(r + 3, weight=1)
+        self.txt = tk.Text(j, height=18, wrap="word", font="TkFixedFont", state="disabled")
+        sb = ttk.Scrollbar(j, command=self.txt.yview)
+        self.txt.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.txt.pack(side="left", fill="both", expand=True)
+        self.txt.tag_configure("err", foreground="#b00020")
+        self.txt.tag_configure("ok", foreground="#1b7f2a")
+
+        bas = ttk.Frame(f)
+        bas.grid(row=r + 4, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        ttk.Checkbutton(bas, text="Journal détaillé de COLMAP", variable=self.detail).pack(side="right")
+        ttk.Label(bas, textvariable=self.etat).pack(side="left")
+        self.ecrire(f"Venue Capture {APP_VERSION} — ledcap-build {__version__}, format .ledcap {FORMAT_VERSION}\n")
+        root.protocol("WM_DELETE_WINDOW", self.fermer)
+        root.after(100, self.pomper)
+
+    # --- préférences -------------------------------------------------------
+    def _prefs_lire(self):
+        try:
+            with open(PREFS, encoding="utf-8") as fh:
+                for k, val in json.load(fh).items():
+                    if k in self.v:
+                        self.v[k].set(val)
+        except (OSError, ValueError):
+            pass
+
+    def _prefs_ecrire(self):
+        try:
+            os.makedirs(os.path.dirname(PREFS), exist_ok=True)
+            with open(PREFS, "w", encoding="utf-8") as fh:
+                json.dump({k: v.get() for k, v in self.v.items()}, fh, ensure_ascii=False, indent=1)
+        except OSError:
+            pass
+
+    # --- choix des fichiers ------------------------------------------------
+    def choisir_capture(self):
+        d = filedialog.askdirectory(title="Dossier de capture (export de l'app ou mode dossiers)",
+                                    initialdir=self.v["capture"].get() or None)
+        if not d:
+            return
+        d = os.path.normpath(d)
+        self.v["capture"].set(d)
+        nom = os.path.basename(d)
+        self.v["sortie"].set(os.path.join(os.path.dirname(d), nom + ".ledcap"))
+        self.v["travail"].set(os.path.join(os.path.dirname(d), nom + "_travail"))
+
+    def choisir_sortie(self):
+        p = filedialog.asksaveasfilename(title="Paquet .ledcap", defaultextension=".ledcap",
+                                         filetypes=[("Paquet Venue Capture", "*.ledcap")])
+        if p:
+            self.v["sortie"].set(os.path.normpath(p))
+
+    def choisir_travail(self):
+        d = filedialog.askdirectory(title="Dossier de travail")
+        if d:
+            self.v["travail"].set(os.path.normpath(d))
+
+    def choisir_config(self):
+        p = filedialog.askopenfilename(title="Réglages", filetypes=[("Réglages", "*.toml"), ("Tous", "*")])
+        if p:
+            self.v["config"].set(os.path.normpath(p))
+
+    # --- journal -----------------------------------------------------------
+    def ecrire(self, s, tag=None):
+        self.txt.configure(state="normal")
+        self.txt.insert("end", s, tag)
+        self.txt.see("end")
+        self.txt.configure(state="disabled")
+
+    def pomper(self):
+        try:
+            while True:
+                kind, s = self.q.get_nowait()
+                if kind == "ligne":
+                    if self.journal:
+                        self.journal.write(s)
+                    if GLOG.match(s) and not self.detail.get():
+                        continue
+                    tag = "err" if ("ÉCHEC" in s or "Error" in s or "Traceback" in s) else (
+                        "ok" if ("TOUT EST OK" in s or "paquet écrit" in s) else None)
+                    self.ecrire(s, tag)
+                    if s.startswith("[ledcap]"):
+                        self.etat.set(s[9:].strip()[:110])
+                elif kind == "fin":
+                    self.fin(s)
+        except queue.Empty:
+            pass
+        if self.proc and self.t0:
+            m, sec = divmod(int(time.time() - self.t0), 60)
+            self.root.title(f"Venue Capture {APP_VERSION} — en cours ({m} min {sec:02d} s)")
+        self.root.after(150, self.pomper)
+
+    # --- traitement --------------------------------------------------------
+    def _demarrer(self, args, journal=None):
+        if self.proc:
+            return
+        cmd = commande_cli() + args
+        self.ecrire("\n$ " + " ".join(f'"{a}"' if " " in a else a for a in cmd) + "\n")
+        kw = {}
+        if os.name == "nt":
+            kw["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
+        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+        cwd = None if FROZEN else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        try:
+            self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                         env=env, cwd=cwd, **kw)
+        except OSError as e:
+            self.ecrire(f"Impossible de lancer le traitement : {e}\n", "err")
+            self.proc = None
+            return
+        self.journal = journal
+        self.t0 = time.time()
+        self.b_lancer.configure(state="disabled")
+        self.b_stop.configure(state="normal")
+
+        def lire(p):
+            for raw in iter(p.stdout.readline, b""):
+                self.q.put(("ligne", raw.decode("utf-8", errors="replace").replace("\r\n", "\n")))
+            self.q.put(("fin", p.wait()))
+
+        threading.Thread(target=lire, args=(self.proc,), daemon=True).start()
+
+    def fin(self, code):
+        dt = time.time() - (self.t0 or time.time())
+        self.proc = None
+        self.t0 = None
+        if self.journal:
+            self.journal.close()
+            self.journal = None
+        self.b_lancer.configure(state="normal")
+        self.b_stop.configure(state="disabled")
+        self.root.title(f"Venue Capture {APP_VERSION} — traitement")
+        if code == 0:
+            self.etat.set(f"Terminé en {int(dt // 60)} min {int(dt % 60):02d} s.")
+        else:
+            self.etat.set(f"Arrêté ou en erreur (code {code}) après {int(dt // 60)} min. Voir le journal.")
+            self.ecrire(f"\n— fin avec le code {code}\n", "err")
+
+    def _args_capture(self):
+        cap = self.v["capture"].get().strip()
+        if not cap or not os.path.isdir(cap):
+            messagebox.showerror("Venue Capture", "Choisissez d'abord le dossier de capture.")
+            return None
+        a = [cap]
+        if self.v["config"].get().strip():
+            a += ["--config", self.v["config"].get().strip()]
+        bande = self.v["bande"].get().strip().replace(",", ".")
+        if bande:
+            try:
+                float(bande)
+            except ValueError:
+                messagebox.showerror("Venue Capture", "Bande à prolonger : un nombre en mètres, par ex. 0.5")
+                return None
+            a += ["--bande", bande]
+        return a
+
+    def lancer(self):
+        a = self._args_capture()
+        if a is None:
+            return
+        out = self.v["sortie"].get().strip()
+        if not out:
+            messagebox.showerror("Venue Capture", "Indiquez le paquet .ledcap à écrire.")
+            return
+        work = self.v["travail"].get().strip()
+        journal = None
+        if work:
+            os.makedirs(work, exist_ok=True)
+            a += ["--work", work]
+            journal = open(os.path.join(work, "journal.txt"), "a", encoding="utf-8")
+            journal.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} — Venue Capture {APP_VERSION} =====\n")
+        self._prefs_ecrire()
+        self._demarrer(a + ["-o", out], journal)
+
+    def reglages(self):
+        a = self._args_capture()
+        if a is not None:
+            self._demarrer(a + ["--afficher-reglages"])
+
+    def verifier(self):
+        self._demarrer(["--verifier"])
+
+    def arreter(self):
+        if self.proc and messagebox.askyesno("Venue Capture", "Arrêter le traitement en cours ?"):
+            self.proc.kill()
+
+    def ouvrir_sortie(self):
+        out = self.v["sortie"].get().strip()
+        d = os.path.dirname(out) if out else ""
+        if d and os.path.isdir(d):
+            ouvrir(d)
+
+    def rapport(self):
+        out = self.v["sortie"].get().strip()
+        if not os.path.isfile(out):
+            messagebox.showinfo("Venue Capture", "Pas encore de paquet : lancez d'abord le traitement.")
+            return
+        dest = self.v["travail"].get().strip() or os.path.dirname(out)
+        os.makedirs(dest, exist_ok=True)
+        with zipfile.ZipFile(out) as z:
+            z.extract("rapport.html", dest)
+        ouvrir(os.path.join(dest, "rapport.html"))
+
+    def fermer(self):
+        if self.proc:
+            if not messagebox.askyesno("Venue Capture", "Un traitement est en cours. L'arrêter et quitter ?"):
+                return
+            self.proc.kill()
+        self._prefs_ecrire()
+        self.root.destroy()
+
+
+def main():
+    root = tk.Tk()
+    try:
+        ttk.Style().theme_use("aqua" if sys.platform == "darwin" else ("vista" if os.name == "nt" else "clam"))
+    except tk.TclError:
+        pass
+    App(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

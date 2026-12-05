@@ -3,3 +3,7 @@ Payload/
 *.ipa
 build.log
 *.xcodeproj/
+traitement/build/
+traitement/dist/
+__pycache__/
+*.pyc

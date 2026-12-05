@@ -1,0 +1,86 @@
+# Venue Capture (traitement) : exécutables autonomes pour Mac Apple Silicon et Windows x64.
+# Chaque build vérifie l'exécutable (bibliothèques + mini-alignement COLMAP) avant publication.
+# Les zips sont dans les artefacts du run (onglet Actions) ; un tag desktop-v* crée une release.
+name: Build bureau (Mac, Windows)
+
+on:
+  push:
+    paths:
+      - "traitement/**"
+      - ".github/workflows/build-desktop.yml"
+    tags: ["desktop-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15        # Apple Silicon (arm64) : M1 à M4 et suivants
+            nom: mac-arm64
+          - os: windows-2025
+            nom: windows-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: traitement
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Dépendances
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-build.txt
+          python -c "import tkinter, platform; print('Tk', tkinter.TkVersion, platform.machine())"
+
+      - name: Vérification depuis les sources
+        run: python -m ledcap --verifier
+
+      - name: PyInstaller
+        run: pyinstaller --noconfirm --clean packaging/venuecapture.spec
+
+      - name: Vérification de l'exécutable
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            CLI="dist/Venue Capture.app/Contents/MacOS/venuecapture-cli"
+            ls "dist/Venue Capture.app/Contents/MacOS"
+            codesign --force --deep --sign - "dist/Venue Capture.app"
+          else
+            CLI="dist/VenueCapture/venuecapture-cli.exe"
+          fi
+          "$CLI" --version
+          cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/traitement/$CLI" --verifier
+
+      - name: Paquet zip
+        run: |
+          V=$(python -c "from venuecapture.packaging_info import APP_VERSION; print(APP_VERSION)")
+          Z="VenueCapture-${V}-${{ matrix.nom }}.zip"
+          mkdir -p ../livraison
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            ditto -c -k --sequesterRsrc --keepParent "dist/Venue Capture.app" "../livraison/$Z"
+          else
+            (cd dist && 7z a -tzip -mx=5 "../../livraison/$Z" VenueCapture > /dev/null)
+          fi
+          cp packaging/LISEZMOI.txt ../livraison/
+          ls -la ../livraison
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VenueCapture-${{ matrix.nom }}
+          path: livraison/*.zip
+
+      - name: Release (tag desktop-v*)
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: livraison/*.zip

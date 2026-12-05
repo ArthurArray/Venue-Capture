@@ -1,0 +1,32 @@
+VENUE CAPTURE — application bureau 0.1.0 (traitement ledcap-build 0.3.1, format .ledcap 1)
+==========================================================================================
+
+Transforme une capture (export de l'app iPhone, ou mode dossiers) en paquet .ledcap pour
+l'add-on Blender LED Wall, et en maillage du lieu entier. Aucune installation de Python.
+
+MAC (Apple Silicon : M1, M2, M3, M4 et suivants ; macOS 13 ou plus récent)
+  1. Dézipper VenueCapture-0.1.0-mac-arm64.zip, glisser « Venue Capture.app » dans Applications.
+  2. Premier lancement : l'app n'est pas signée par Apple. Double-cliquer, fermer l'alerte,
+     puis Réglages Système > Confidentialité et sécurité > « Ouvrir quand même ».
+     (Ou, dans le Terminal : xattr -dr com.apple.quarantine "/Applications/Venue Capture.app")
+  3. Ligne de commande (facultatif) :
+     "/Applications/Venue Capture.app/Contents/MacOS/venuecapture-cli" <capture> -o lieu.ledcap
+
+WINDOWS (10 ou 11, 64 bits)
+  1. Dézipper VenueCapture-0.1.0-windows-x64.zip (par ex. dans C:\Programmes\VenueCapture).
+  2. Lancer VenueCapture.exe. SmartScreen : « Informations complémentaires » > « Exécuter quand même ».
+  3. Ligne de commande (facultatif) : venuecapture-cli.exe <capture> -o lieu.ledcap
+  Calcul : sur Windows, l'alignement COLMAP tourne sur le processeur (pas de version CUDA
+  de pycolmap pour Windows) : plus long qu'avec un GPU, mais le résultat est identique.
+
+UTILISATION
+  - « Dossier de capture » : le dossier dézippé de l'app (images/ + capture.json),
+    ou un dossier en mode dossiers (fiche de prise de vue P1).
+  - Le paquet .ledcap et le dossier de travail se remplissent tout seuls à côté.
+    Le dossier de travail garde l'alignement : relancer avec d'autres réglages ne refait pas COLMAP.
+    Il contient aussi journal.txt (journal complet de chaque traitement).
+  - « Réglages .toml » : facultatif, mêmes réglages que defaults.toml (voir README du traitement).
+    Un ledcap.toml placé dans le dossier de capture est toujours lu.
+  - « Vérifier l'installation » : contrôle les bibliothèques et fait un mini-alignement de test.
+  - « Mires à imprimer » : PDF des mires ChArUco M1 rév. A (A3 et A4).
+  - « Voir le rapport » : rapport de qualité du dernier paquet.

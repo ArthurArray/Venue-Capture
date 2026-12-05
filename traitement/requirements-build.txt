@@ -1,0 +1,4 @@
+# Application bureau Venue Capture 0.1.0 (Mac Apple Silicon, Windows x64) — versions testées, Python 3.12
+-r requirements.txt
+certifi
+pyinstaller==6.22.3

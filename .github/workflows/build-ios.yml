@@ -4,6 +4,9 @@ name: Build iOS
 
 on:
   push:
+    paths-ignore:
+      - "traitement/**"
+      - ".github/workflows/build-desktop.yml"
   workflow_dispatch:
 
 jobs:
