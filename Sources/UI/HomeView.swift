@@ -38,7 +38,9 @@ struct HomeView: View {
                         Text("Aucune capture").foregroundStyle(.secondary)
                     }
                     ForEach(library.captures, id: \.self) { url in
-                        SavedCaptureRow(url: url)
+                        SavedCaptureRow(url: url) {
+                            active = library.resume(url)
+                        }
                     }
                 }
 
@@ -65,6 +67,7 @@ extension CaptureStore: Identifiable {
 
 struct SavedCaptureRow: View {
     let url: URL
+    var onResume: () -> Void
     @State private var zip: URL?
 
     private var photoCount: Int {
@@ -80,6 +83,8 @@ struct SavedCaptureRow: View {
                 Text("\(photoCount) photos").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
+            Button(action: onResume) { Image(systemName: "play.circle") }
+                .buttonStyle(.borderless)
             if let zip = zip {
                 ShareLink(item: zip) { Image(systemName: "square.and.arrow.up") }
             } else {

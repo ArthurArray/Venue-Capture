@@ -33,6 +33,12 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     @Published var venueProgress: Double = 0
     @Published var surfacesFound = 0
     @Published var stable = false
+    /// Reprise : ARKit cherche à se recaler sur la carte enregistrée.
+    @Published var relocalizing = false
+    /// Point d'accroche en cours de visée.
+    @Published var rigDraft: RigPoint?
+    @Published var rigEnd = 0
+    @Published var rigKind: RigPoint.Kind = .point
 
     private var coverages: [UUID: SurfaceCoverage] = [:]
     private var overlays: [UUID: SCNNode] = [:]
@@ -52,6 +58,10 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     private var anchorsByID: [UUID: ARAnchor] = [:]
     /// Rapport entre la photo pleine résolution et le flux vidéo (mesuré à chaque photo).
     private var hiResScale: Float = 0
+    /// Photos du repère AR courant, pour recalculer la couverture des surfaces détectées après coup.
+    private var frameCameras: [PhotoCamera] = []
+    private var photosSinceMap = 0
+    private let rigRoot = SCNNode()
 
     init(store: CaptureStore) {
         self.store = store
@@ -63,11 +73,36 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         sceneView.session.delegate = self
         sceneView.automaticallyUpdatesLighting = false
         sceneView.rendersCameraGrain = false
+        sceneView.scene.rootNode.addChildNode(rigRoot)
+        if let r = store.savedRoom, store.roomFrame == store.arFrame {
+            room.restore(point: r.point, normal: r.normal, floorY: r.floorY, anchor: r.anchor)
+        }
+        if store.resumed { pass = room.isDefined ? .liaison : .preparation }
     }
 
     // MARK: Session
 
     func start() {
+        let config = makeConfig()
+        if store.resumed, frameCameras.isEmpty, !store.photos.isEmpty {
+            if let map = store.loadWorldMap(store.arFrame) {
+                config.initialWorldMap = map
+                relocalizing = true
+                message = "Reprise : retournez là où vous étiez et filmez lentement le même endroit pour que l'app se recale."
+            } else {
+                // sans carte, les anciennes poses ne sont plus reliées au suivi : nouveau repère
+                store.newARFrame()
+                room.reset()
+                message = "Pas de carte AR enregistrée : la couverture repart de zéro. Les photos déjà prises restent utilisées."
+            }
+            frameCameras = []
+        }
+        sceneView.session.run(config)
+        UIApplication.shared.isIdleTimerDisabled = true
+        refreshRigNodes()
+    }
+
+    private func makeConfig() -> ARWorldTrackingConfiguration {
         let config = ARWorldTrackingConfiguration()
         config.planeDetection = [.horizontal, .vertical]
         config.worldAlignment = .gravity
@@ -80,13 +115,60 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
                 config.sceneReconstruction = .mesh
             }
         }
-        sceneView.session.run(config)
-        UIApplication.shared.isIdleTimerDisabled = true
+        return config
     }
 
     func pause() {
+        saveWorldMap()
+        store.writeJSON()
         sceneView.session.pause()
         UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    /// Enregistre la carte AR du repère courant (reprise d'une capture interrompue).
+    func saveWorldMap() {
+        guard !relocalizing, !store.photos.isEmpty else { return }
+        let frame = store.arFrame
+        sceneView.session.getCurrentWorldMap { [weak self] map, _ in
+            guard let self = self, let map = map else { return }
+            self.store.saveWorldMap(map, frame: frame)
+        }
+        photosSinceMap = 0
+    }
+
+    /// Redémarre le suivi dans un nouveau repère (ascenseur, relocalisation impossible).
+    func restartTracking() {
+        saveWorldMap()
+        store.newARFrame()
+        room.reset()
+        relocalizing = false
+        frameCameras = []
+        for n in overlays.values { n.removeFromParentNode() }
+        overlays = [:]
+        coverages = [:]
+        anchorsByID = [:]
+        lastShotTransform = nil
+        surfacesFound = 0
+        sceneView.session.run(makeConfig(), options: [.resetTracking, .removeExistingAnchors])
+        refreshRigNodes()
+        message = room.isDefined ? nil
+            : "Nouveau repère. Les photos de cette zone seront reliées aux autres par les mires et les photos de liaison."
+    }
+
+    /// Change de zone (fosse, gradins, grill…). restart : le suivi est redémarré.
+    func setZone(_ id: Int, restart: Bool) {
+        store.zone = id
+        if restart { restartTracking() }
+        store.writeJSON()
+    }
+
+    /// Recalcule la carte de couverture à partir des photos du repère courant.
+    private func rebuildCoverage() {
+        frameCameras = store.photos(inFrame: store.arFrame).compactMap { PhotoCamera(record: $0) }
+        for c in coverages.values {
+            c.resetCells()
+            for cam in frameCameras { c.integrate(cam, rules: rules) }
+        }
     }
 
     /// Verrouille exposition et balance des blancs : toutes les photos auront le même rendu.
@@ -129,8 +211,10 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     private func updateAnchors(_ anchors: [ARAnchor]) {
+        guard !relocalizing else { return }
         for case let plane as ARPlaneAnchor in anchors {
             anchorsByID[plane.identifier] = plane
+            let isNew = coverages[plane.identifier] == nil
             let cov = coverages[plane.identifier] ?? SurfaceCoverage(
                 anchorID: plane.identifier, transform: plane.transform,
                 isVertical: plane.alignment == .vertical, cellSize: Float(settings.couverture.taille_cellule_m))
@@ -148,6 +232,8 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             }
             cov.dirty = true
             coverages[plane.identifier] = cov
+            // surface apparue après des photos : elle hérite de leur couverture
+            if isNew { for cam in frameCameras { cov.integrate(cam, rules: rules) } }
             if plane.alignment == .horizontal {
                 let y = cov.centerWorld.y
                 if y < cameraY - 0.8, room.floorY.map({ y < $0 }) ?? true { room.floorY = y }
@@ -166,6 +252,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             return
         }
         room.setLED(cov, cameraPosition: cameraPosition)
+        store.roomFrame = store.arFrame
         for c in coverages.values { c.dirty = true }
         store.writeJSON()
         message = "Mur LED choisi. Posez les mires à plus de \(String(format: "%.0f", settings.mires.distance_min_mur_led_m)) m de ce mur."
@@ -210,6 +297,12 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     private func updateTracking(_ s: ARCamera.TrackingState) {
         if case .normal = s { trackingOK = true } else { trackingOK = false }
         trackingText = CaptureStore.trackingName(s)
+        if relocalizing, trackingOK {
+            relocalizing = false
+            rebuildCoverage()
+            refreshRigNodes()
+            message = "Recalé : la couverture de la capture précédente est restaurée."
+        }
     }
 
     private func updateLevel(_ t: simd_float4x4) {
@@ -268,6 +361,18 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     /// Prend une photo pleine résolution, la contrôle, l'enregistre et met à jour la couverture.
     func capture(auto: Bool = false) {
         guard pass.takesPhotos, !capturing else { return }
+        if relocalizing {
+            message = "Attendez le recalage sur la capture précédente, ou choisissez « Nouveau repère »."
+            return
+        }
+        var hit: SIMD3<Float>?
+        if pass == .accroches {
+            guard trackingOK else {
+                message = "Visée impossible : suivi AR \(trackingText)"
+                return
+            }
+            hit = centerHit()
+        }
         if !trackingOK && !auto {
             message = "Suivi AR \(trackingText) : la photo sera moins bien située"
         }
@@ -292,16 +397,17 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
                     self.message = "Échec de la prise de vue : \(error?.localizedDescription ?? "inconnu")"
                     return
                 }
-                self.process(frame: frame, pass: currentPass, surface: surface, auto: auto)
+                self.process(frame: frame, pass: currentPass, surface: surface, auto: auto, hit: hit)
             }
         }
     }
 
-    private func process(frame: ARFrame, pass: CapturePass, surface: SurfaceKey?, auto: Bool) {
+    private func process(frame: ARFrame, pass: CapturePass, surface: SurfaceKey?, auto: Bool,
+                         hit: SIMD3<Float>? = nil) {
         let quality = FrameQuality.measure(frame.capturedImage)
         let q = settings.qualite
         var history = sharpnessByPass[pass] ?? []
-        if q.rejeter_floues, history.count >= 3 {
+        if q.rejeter_floues, history.count >= 3, pass != .accroches {
             let median = history.sorted()[history.count / 2]
             if quality.sharpness < median * q.nettete_min_relative {
                 capturing = false
@@ -325,24 +431,191 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
                               cx: frame.camera.intrinsics[2][0], cy: frame.camera.intrinsics[2][1],
                               width: Float(frame.camera.imageResolution.width),
                               height: Float(frame.camera.imageResolution.height))
+        let ray = pass == .accroches ? centerRay(frame) : nil
         store.save(frame: frame, pass: pass, surface: surface, quality: quality,
-                   depthFrame: lastDepthFrame) { [weak self] _ in
+                   depthFrame: lastDepthFrame) { [weak self] rec in
             guard let self = self else { return }
+            self.frameCameras.append(cam)
             for c in self.coverages.values { c.integrate(cam, rules: self.rules) }
+            if let ray = ray { self.addSighting(origin: ray.0, dir: ray.1, hit: hit, photo: rec.file) }
             self.capturing = false
             if !auto { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            self.photosSinceMap += 1
+            if self.photosSinceMap >= max(1, self.settings.reprise.carte_ar_toutes_les_n_photos) {
+                self.saveWorldMap()
+            }
         }
     }
 
     func undoLast() {
         store.removeLast()
-        message = "Dernière photo supprimée (la carte de couverture n'est pas recalculée)"
+        rebuildCoverage()
+        if let d = rigDraft { rigDraft = store.points.first { $0.id == d.id } }
+        refreshRigNodes()
+        message = "Dernière photo supprimée"
     }
 
     private func passChanged() {
         lastShotTransform = nil
         message = nil
         for c in coverages.values { c.dirty = true }
+    }
+
+    // MARK: Points d'accroche et IPN
+
+    /// Rayon passant par la croix centrale, dans le repère AR, pour la photo prise.
+    private func centerRay(_ frame: ARFrame) -> (SIMD3<Float>, SIMD3<Float>) {
+        let cam = frame.camera
+        let vp = sceneView.bounds.size
+        var n = CGPoint(x: 0.5, y: 0.5)
+        if vp.width > 0, vp.height > 0 {
+            n = n.applying(frame.displayTransform(for: .portrait, viewportSize: vp).inverted())
+        }
+        let res = cam.imageResolution
+        let k = cam.intrinsics
+        let u = Float(n.x) * Float(res.width), v = Float(n.y) * Float(res.height)
+        let dc = SIMD3<Float>((u - k[2][0]) / k[0][0], -(v - k[2][1]) / k[1][1], -1)
+        let t = cam.transform
+        let r = simd_float3x3(SIMD3(t.columns.0.x, t.columns.0.y, t.columns.0.z),
+                              SIMD3(t.columns.1.x, t.columns.1.y, t.columns.1.z),
+                              SIMD3(t.columns.2.x, t.columns.2.y, t.columns.2.z))
+        return (SIMD3(t.columns.3.x, t.columns.3.y, t.columns.3.z), simd_normalize(r * dc))
+    }
+
+    /// Point visé par la croix, si l'AR trouve une surface assez proche.
+    private func centerHit() -> SIMD3<Float>? {
+        let center = CGPoint(x: sceneView.bounds.midX, y: sceneView.bounds.midY)
+        guard let q = sceneView.raycastQuery(from: center, allowing: .estimatedPlane, alignment: .any),
+              let h = sceneView.session.raycast(q).first else { return nil }
+        let p = SIMD3(h.worldTransform.columns.3.x, h.worldTransform.columns.3.y, h.worldTransform.columns.3.z)
+        return simd_length(p - cameraPosition) <= Float(settings.accroches.portee_impact_max_m) ? p : nil
+    }
+
+    func startRig() {
+        let kind = rigKind
+        let p = RigPoint(id: UUID().uuidString, name: store.nextPointName(kind), kind: kind, zone: store.zone,
+                         ends: Array(repeating: RigEnd(), count: kind == .point ? 1 : 2))
+        rigDraft = p
+        rigEnd = 0
+        store.upsert(p)
+        refreshRigNodes()
+    }
+
+    private func addSighting(origin: SIMD3<Float>, dir: SIMD3<Float>, hit: SIMD3<Float>?, photo: String) {
+        if rigDraft == nil { startRig() }
+        guard var p = rigDraft, rigEnd < p.ends.count else { return }
+        let s = Sighting(ar_frame: store.arFrame, origin: [origin.x, origin.y, origin.z].map { Double($0) },
+                         dir: [dir.x, dir.y, dir.z].map { Double($0) },
+                         hit: hit.map { [$0.x, $0.y, $0.z].map { Double($0) } }, photo: photo)
+        p.ends[rigEnd].sightings.append(s)
+        updateEstimate(&p.ends[rigEnd])
+        rigDraft = p
+        store.upsert(p)
+        refreshRigNodes()
+        if let t = rigTriangulation(rigEnd) {
+            message = rigQualityOK(t) ? "Visée bonne. Validez, ou ajoutez une visée d'un autre endroit."
+                : rigAdvice(t)
+        } else {
+            message = "Déplacez-vous d'au moins \(String(format: "%.0f", max(1, settings.accroches.base_min_m))) m sur le côté et visez le même point."
+        }
+    }
+
+    private func updateEstimate(_ e: inout RigEnd) {
+        guard let t = RigMath.triangulate(e.sightings, frame: store.arFrame) else { return }
+        e.ar_point = [t.point.x, t.point.y, t.point.z].map { Double($0) }
+        e.ar_frame = store.arFrame
+        e.miss_m = Double(t.miss)
+        e.angle_deg = Double(t.angleDeg)
+    }
+
+    func rigTriangulation(_ end: Int) -> Triangulation? {
+        guard let p = rigDraft, end < p.ends.count else { return nil }
+        return RigMath.triangulate(p.ends[end].sightings, frame: store.arFrame)
+    }
+
+    func rigQualityOK(_ t: Triangulation) -> Bool {
+        let a = settings.accroches
+        if t.fromHitOnly { return true }
+        return t.angleDeg >= Float(a.angle_min_deg) && t.baseline >= Float(a.base_min_m) && t.miss <= Float(a.ecart_max_m)
+    }
+
+    func rigAdvice(_ t: Triangulation) -> String {
+        let a = settings.accroches
+        if t.baseline < Float(a.base_min_m) || t.angleDeg < Float(a.angle_min_deg) {
+            return "Visées trop proches : éloignez-vous davantage sur le côté et visez à nouveau."
+        }
+        if t.miss > Float(a.ecart_max_m) {
+            return String(format: "Les visées s'écartent de %.0f cm : visez exactement le même point.", t.miss * 100)
+        }
+        return "Visée à refaire"
+    }
+
+    func nextRigEnd() {
+        guard let p = rigDraft, rigEnd + 1 < p.ends.count else { return }
+        rigEnd += 1
+        message = "Visez maintenant l'autre extrémité de \(p.name)."
+    }
+
+    func renameRig(_ name: String) {
+        guard var p = rigDraft else { return }
+        p.name = name
+        rigDraft = p
+        store.upsert(p)
+    }
+
+    func finishRig() {
+        guard let p = rigDraft else { return }
+        let ok = p.ends.allSatisfy { $0.ar_point != nil }
+        message = ok ? "\(p.name) enregistré." : "\(p.name) enregistré, mais incomplet : ledcap tentera de le situer."
+        rigDraft = nil
+        rigEnd = 0
+        refreshRigNodes()
+    }
+
+    func cancelRig() {
+        if let p = rigDraft { store.removePoint(p.id) }
+        rigDraft = nil
+        rigEnd = 0
+        refreshRigNodes()
+    }
+
+    func deleteRig(_ id: String) {
+        store.removePoint(id)
+        if rigDraft?.id == id { rigDraft = nil; rigEnd = 0 }
+        refreshRigNodes()
+    }
+
+    /// Repères 3D des points du repère AR courant : sphère par extrémité, barre pour les IPN.
+    func refreshRigNodes() {
+        rigRoot.childNodes.forEach { $0.removeFromParentNode() }
+        for p in store.points {
+            let pts: [SIMD3<Float>?] = p.ends.map { e in
+                guard e.ar_frame == store.arFrame, let a = e.ar_point, a.count == 3 else { return nil }
+                return SIMD3(Float(a[0]), Float(a[1]), Float(a[2]))
+            }
+            let draft = p.id == rigDraft?.id
+            let color: UIColor = draft ? .systemYellow : .systemTeal
+            for q in pts.compactMap({ $0 }) {
+                let dist = max(1, simd_length(q - cameraPosition))
+                let sphere = SCNSphere(radius: CGFloat(0.02 * dist))
+                sphere.firstMaterial?.diffuse.contents = color
+                sphere.firstMaterial?.lightingModel = .constant
+                let n = SCNNode(geometry: sphere)
+                n.simdPosition = q
+                rigRoot.addChildNode(n)
+            }
+            if pts.count == 2, let a = pts[0], let b = pts[1] {
+                let len = simd_length(b - a)
+                guard len > 0.01 else { continue }
+                let cyl = SCNCylinder(radius: 0.02, height: CGFloat(len))
+                cyl.firstMaterial?.diffuse.contents = color.withAlphaComponent(0.8)
+                cyl.firstMaterial?.lightingModel = .constant
+                let n = SCNNode(geometry: cyl)
+                n.simdPosition = (a + b) / 2
+                n.simdOrientation = simd_quatf(from: SIMD3<Float>(0, 1, 0), to: simd_normalize(b - a))
+                rigRoot.addChildNode(n)
+            }
+        }
     }
 
     // MARK: Carte de couverture

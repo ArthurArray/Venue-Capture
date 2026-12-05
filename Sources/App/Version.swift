@@ -2,8 +2,8 @@
 
 enum AppVersion {
     /// Version de l'app « Capture LED Wall ».
-    static let app = "0.1.0"
-    /// Version du format capture.json, lu par ledcap-build >= 0.2.0.
-    static let captureFormat = 1
+    static let app = "0.2.0"
+    /// Version du format capture.json, lu par ledcap-build >= 0.3.0 (format 1 : >= 0.2.0).
+    static let captureFormat = 2
     static let name = "Capture LED Wall"
 }

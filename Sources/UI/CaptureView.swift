@@ -13,6 +13,8 @@ struct CaptureView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showInstructions = true
     @State private var showFinish = false
+    @State private var showZones = false
+    @Environment(\.scenePhase) private var scenePhase
 
     init(store: CaptureStore) {
         _store = ObservedObject(wrappedValue: store)
@@ -46,8 +48,14 @@ struct CaptureView: View {
         }
         .onAppear { controller.start() }
         .onDisappear { controller.pause() }
+        .onChange(of: scenePhase) { phase in
+            if phase != .active { controller.saveWorldMap(); store.writeJSON() }
+        }
         .sheet(isPresented: $showFinish) {
             FinishView(store: store, controller: controller) { dismiss() }
+        }
+        .sheet(isPresented: $showZones) {
+            ZoneSheet(store: store, controller: controller)
         }
     }
 
@@ -76,6 +84,12 @@ struct CaptureView: View {
             }
             HStack {
                 Text(controller.pass.title).font(.headline)
+                Button { showZones = true } label: {
+                    Label(store.zoneName, systemImage: "square.stack.3d.up")
+                        .font(.caption)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Color.white.opacity(0.2), in: Capsule())
+                }
                 Spacer()
                 Image(systemName: controller.trackingOK ? "location.fill" : "location.slash")
                     .foregroundStyle(controller.trackingOK ? .green : .orange)
@@ -92,7 +106,16 @@ struct CaptureView: View {
             if showInstructions {
                 Text(controller.pass.instruction).font(.callout).foregroundStyle(.white)
             }
-            if !controller.trackingOK {
+            if controller.relocalizing {
+                HStack {
+                    ProgressView().tint(.white)
+                    Text("Recalage sur la capture précédente…").font(.caption)
+                    Spacer()
+                    Button("Nouveau repère") { controller.restartTracking() }
+                        .font(.caption).buttonStyle(.bordered)
+                }
+                .foregroundStyle(.yellow)
+            } else if !controller.trackingOK {
                 Text("Suivi : \(controller.trackingText)").font(.caption).foregroundStyle(.orange)
             }
             if controller.pass == .preparation {
@@ -123,6 +146,8 @@ struct CaptureView: View {
                 }
             }
             .foregroundStyle(.white)
+        } else if controller.pass == .accroches {
+            RigPanel(store: store, controller: controller)
         } else if controller.pass == .liaison || controller.pass == .entree {
             HStack {
                 Text("Lieu couvert : \(Int(controller.venueProgress * 100)) %")
@@ -219,5 +244,139 @@ struct Crosshair: View {
             }
         }
         .allowsHitTesting(false)
+    }
+}
+
+/// Visée des points d'accroche et des IPN.
+struct RigPanel: View {
+    @ObservedObject var store: CaptureStore
+    @ObservedObject var controller: ARCaptureController
+    @State private var name = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let p = controller.rigDraft {
+                HStack {
+                    TextField("Nom", text: $name, onCommit: { controller.renameRig(name) })
+                        .textFieldStyle(.roundedBorder).foregroundStyle(.primary)
+                        .frame(maxWidth: 140)
+                        .onAppear { name = p.name }
+                    Text(p.kind.label).font(.caption)
+                    Spacer()
+                    Button("Abandonner", role: .destructive) { controller.cancelRig() }.font(.caption)
+                }
+                ForEach(p.ends.indices, id: \.self) { i in
+                    endRow(p, i)
+                }
+                HStack {
+                    if p.kind == .poutre && controller.rigEnd == 0 {
+                        Button("Extrémité B") { controller.nextRigEnd() }.buttonStyle(.bordered)
+                    }
+                    Spacer()
+                    Button("Valider") {
+                        controller.renameRig(name)
+                        controller.finishRig()
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            } else {
+                HStack {
+                    Picker("Type", selection: $controller.rigKind) {
+                        ForEach(RigPoint.Kind.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    Button("Nouveau") { controller.startRig(); name = controller.rigDraft?.name ?? "" }
+                        .buttonStyle(.borderedProminent)
+                }
+                Text("\(store.points.count) repères : " + store.points.map(\.name).joined(separator: ", "))
+                    .font(.caption).lineLimit(2)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(8)
+        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    @ViewBuilder private func endRow(_ p: RigPoint, _ i: Int) -> some View {
+        let label = p.kind == .point ? "Point" : (i == 0 ? "Extrémité A" : "Extrémité B")
+        let n = p.ends[i].sightings.count
+        let t = controller.rigTriangulation(i)
+        HStack {
+            Image(systemName: controller.rigEnd == i ? "scope" : "circle")
+            Text("\(label) : \(n) visée\(n > 1 ? "s" : "")").font(.caption)
+            Spacer()
+            if let t = t {
+                let ok = controller.rigQualityOK(t)
+                Text(t.fromHitOnly ? "surface touchée"
+                     : String(format: "%.0f° · écart %.0f cm · h %.1f m", t.angleDeg, t.miss * 100, t.point.y))
+                    .font(.caption2.monospacedDigit())
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background((ok ? Color.green : Color.orange).opacity(0.8), in: Capsule())
+            }
+        }
+    }
+}
+
+/// Zones d'un lieu sur plusieurs niveaux.
+struct ZoneSheet: View {
+    @ObservedObject var store: CaptureStore
+    @ObservedObject var controller: ARCaptureController
+    @Environment(\.dismiss) private var dismiss
+    @State private var restart = false
+    @State private var custom = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle(isOn: $restart) {
+                        VStack(alignment: .leading) {
+                            Text("Redémarrer le suivi")
+                            Text("À cocher après un ascenseur ou si le suivi est perdu. Sinon, marchez simplement vers la nouvelle zone en continuant à photographier : les zones restent reliées.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Section("Zones de cette capture") {
+                    ForEach(store.zones) { z in
+                        Button {
+                            controller.setZone(z.id, restart: restart)
+                            dismiss()
+                        } label: {
+                            HStack {
+                                Text(z.name)
+                                Spacer()
+                                Text("\(store.photos.filter { ($0.zone ?? 0) == z.id }.count) photos")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                if z.id == store.zone { Image(systemName: "checkmark") }
+                            }
+                        }
+                    }
+                }
+                Section("Nouvelle zone") {
+                    ForEach(store.settings.zones.modeles.filter { m in !store.zones.contains { $0.name == m } },
+                            id: \.self) { m in
+                        Button(m) { add(m) }
+                    }
+                    HStack {
+                        TextField("Autre nom", text: $custom)
+                        Button("Ajouter") { add(custom) }
+                            .disabled(custom.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+                Section {
+                    Text("Pour relier des zones sans passage continu (ascenseur), photographiez depuis chaque zone une mire ou un détail commun, visible des deux côtés.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Zones")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } } }
+        }
+    }
+
+    private func add(_ name: String) {
+        let z = store.addZone(name.trimmingCharacters(in: .whitespaces))
+        controller.setZone(z.id, restart: restart)
+        dismiss()
     }
 }

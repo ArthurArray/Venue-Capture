@@ -52,5 +52,23 @@
   "lidar": {
     "disponible_par_defaut": false,
     "enregistrer_profondeur": true
+  },
+
+  "reprise": {
+    "carte_ar_toutes_les_n_photos": 10,
+    "_aide": "La carte AR est enregistrée toutes les n photos et à chaque pause, pour reprendre une capture interrompue au même endroit."
+  },
+
+  "zones": {
+    "modeles": ["Salle", "Fosse", "Scène", "Gradins bas", "Gradins haut", "Grill", "Passerelles", "Extérieur"],
+    "_aide": "Noms proposés pour les zones d'un lieu sur plusieurs niveaux. Un nom libre reste possible."
+  },
+
+  "accroches": {
+    "angle_min_deg": 6.0,
+    "base_min_m": 0.8,
+    "ecart_max_m": 0.10,
+    "portee_impact_max_m": 8.0,
+    "_aide": "Points d'accroche et IPN : chaque point est visé depuis deux endroits au moins. angle_min_deg = écart d'angle minimal entre deux visées, base_min_m = déplacement minimal, ecart_max_m = écart toléré entre les visées."
   }
 }

@@ -57,12 +57,30 @@ struct CaptureSettings: Codable {
         var enregistrer_profondeur: Bool
     }
 
+    struct Reprise: Codable {
+        var carte_ar_toutes_les_n_photos: Int
+    }
+
+    struct Zones: Codable {
+        var modeles: [String]
+    }
+
+    struct Accroches: Codable {
+        var angle_min_deg: Double
+        var base_min_m: Double
+        var ecart_max_m: Double
+        var portee_impact_max_m: Double
+    }
+
     var mires: Mires
     var couverture: Couverture
     var declenchement: Declenchement
     var qualite: Qualite
     var passes: Passes
     var lidar: Lidar
+    var reprise: Reprise
+    var zones: Zones
+    var accroches: Accroches
 
     static let overrideFileName = "capture_settings.json"
 
@@ -82,7 +100,7 @@ struct CaptureSettings: Codable {
             dict = deepMerge(dict, obj)
             sources.append(overrideFileName)
         }
-        dict = dict.filter { !$0.key.hasPrefix("_") }
+        dict = stripComments(dict)
         do {
             let data = try JSONSerialization.data(withJSONObject: dict)
             return (try JSONDecoder().decode(CaptureSettings.self, from: data), sources)
@@ -126,6 +144,15 @@ func deepMerge(_ base: [String: Any], _ over: [String: Any]) -> [String: Any] {
         } else {
             out[k] = v
         }
+    }
+    return out
+}
+
+/// Retire les clés de commentaire (« _aide », « _lisez_moi »), à tous les niveaux.
+func stripComments(_ d: [String: Any]) -> [String: Any] {
+    var out: [String: Any] = [:]
+    for (k, v) in d where !k.hasPrefix("_") {
+        out[k] = (v as? [String: Any]).map(stripComments) ?? v
     }
     return out
 }

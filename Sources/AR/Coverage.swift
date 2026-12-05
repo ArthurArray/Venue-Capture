@@ -8,6 +8,26 @@ struct PhotoCamera {
     let fx: Float, fy: Float, cx: Float, cy: Float
     let width: Float, height: Float
 
+    /// Caméra d'une photo déjà enregistrée (reprise, recalcul après « Annuler »).
+    init?(record r: PhotoRecord) {
+        guard r.ar_transform.count == 4, r.intrinsics.count == 4, r.size.count == 2 else { return nil }
+        var m = simd_float4x4()
+        for row in 0..<4 {
+            guard r.ar_transform[row].count == 4 else { return nil }
+            for col in 0..<4 { m[col][row] = Float(r.ar_transform[row][col]) }
+        }
+        transform = m
+        fx = Float(r.intrinsics[0]); fy = Float(r.intrinsics[1])
+        cx = Float(r.intrinsics[2]); cy = Float(r.intrinsics[3])
+        width = Float(r.size[0]); height = Float(r.size[1])
+    }
+
+    init(transform: simd_float4x4, fx: Float, fy: Float, cx: Float, cy: Float, width: Float, height: Float) {
+        self.transform = transform
+        self.fx = fx; self.fy = fy; self.cx = cx; self.cy = cy
+        self.width = width; self.height = height
+    }
+
     var position: SIMD3<Float> { SIMD3(transform.columns.3.x, transform.columns.3.y, transform.columns.3.z) }
 
     /// Projette un point monde ; renvoie (u, v en pixels, distance) ou nil s'il est hors champ.
@@ -121,6 +141,11 @@ final class SurfaceCoverage {
         dirty = true
     }
 
+    func resetCells() {
+        cells = [:]
+        dirty = true
+    }
+
     func state(_ c: CellCoverage?, inBand: Bool, rules: CoverageRules) -> CellState {
         guard let c = c, c.views > 0 else { return .sombre }
         if inBand { return c.goodBand >= rules.bandViewsMin ? .ok : .faible }
@@ -176,6 +201,19 @@ final class RoomModel {
         n = simd_normalize(n)
         if simd_dot(n, cameraPosition - ledPoint) < 0 { n = -n }
         ledNormal = n
+    }
+
+    /// Mur LED relu d'une capture reprise.
+    func restore(point: SIMD3<Float>, normal: SIMD3<Float>, floorY: Float?, anchor: UUID?) {
+        ledAnchorID = anchor ?? UUID()
+        ledPoint = point
+        ledNormal = normal
+        self.floorY = floorY
+    }
+
+    func reset() {
+        ledAnchorID = nil
+        floorY = nil
     }
 
     /// Distance d'un point au plan du mur LED (positive dans la salle).
