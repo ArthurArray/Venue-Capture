@@ -83,7 +83,8 @@ struct CaptureView: View {
                 }
             }
             HStack {
-                Text(controller.pass.title).font(.headline)
+                Text(controller.pass == .bandes && !controller.room.isDefined ? "Détail du lieu" : controller.pass.title)
+                    .font(.headline)
                 Button { showZones = true } label: {
                     Label(store.zoneName, systemImage: "square.stack.3d.up")
                         .font(.caption)
@@ -104,7 +105,10 @@ struct CaptureView: View {
             }
             .foregroundStyle(.white)
             if showInstructions {
-                Text(controller.pass.instruction).font(.callout).foregroundStyle(.white)
+                Text(controller.pass == .bandes && !controller.room.isDefined
+                     ? "Pas de mur LED désigné : photographiez de près et de face tout ce qui pourra servir (murs candidats au LED, sol, plafond). Toutes les surfaces sont jugées avec les critères de détail."
+                     : controller.pass.instruction)
+                    .font(.callout).foregroundStyle(.white)
             }
             if controller.relocalizing {
                 HStack {
@@ -130,8 +134,8 @@ struct CaptureView: View {
             if controller.pass == .preparation {
                 Text(controller.room.isDefined
                      ? "Mur LED choisi. Passez à « Échelle » quand les mires sont posées."
-                     : "\(controller.surfacesFound) surfaces détectées. Touchez le mur LED.")
-                    .font(.caption).foregroundStyle(controller.room.isDefined ? .green : .yellow)
+                     : "\(controller.surfacesFound) surfaces détectées. Si le mur LED est connu, touchez-le (facultatif) ; sinon, passez directement à « Échelle ».")
+                    .font(.caption).foregroundStyle(controller.room.isDefined ? .green : .white)
             }
         }
         .padding(10)
@@ -149,7 +153,12 @@ struct CaptureView: View {
     // MARK: Progression
 
     @ViewBuilder private var progressPanel: some View {
-        if controller.pass == .bandes {
+        if controller.pass == .bandes && !controller.room.isDefined {
+            Text("Lieu en détail : \(Int(controller.detailProgress * 100)) %")
+                .font(.caption.weight(.bold)).foregroundStyle(.white)
+                .padding(6).frame(maxWidth: .infinity)
+                .background(progressColor(controller.detailProgress), in: RoundedRectangle(cornerRadius: 8))
+        } else if controller.pass == .bandes {
             HStack(spacing: 6) {
                 ForEach(SurfaceKey.bandSurfaces, id: \.self) { s in
                     let v = controller.bandProgress[s]

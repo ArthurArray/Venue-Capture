@@ -1,4 +1,4 @@
-# Venue Capture — app iPhone 0.2.1
+# Venue Capture — app iPhone 0.2.2
 
 Venue Capture regroupe l'app iPhone (ce dépôt) et le traitement sur le media server
 (`ledcap`, commande `python -m ledcap`). Le paquet produit garde l'extension `.ledcap`,
@@ -9,6 +9,12 @@ App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
 (ledcap-build ≥ 0.3.0 ; le format 1 de l'app 0.1 reste lu).
 
 ## Nouveautés de la 0.2
+- **Mur LED facultatif** : on peut scanner un lieu avant l'installation du mur LED, ou seulement
+  pour Depence. Sans mur désigné, la passe « Bandes » devient « Détail du lieu » : toutes les
+  surfaces sont jugées avec les critères de détail, et le déclenchement automatique fonctionne.
+  Le mur LED se choisit ensuite au traitement : `python -m ledcap <dossier> -o lieu.ledcap
+  --photo-maitresse <photo face au futur mur>` (une photo de niveau, prise à hauteur d'œil).
+  Sans photo maîtresse, le paquet ne contient que le lieu entier.
 - **Reprise d'une capture interrompue** : bouton ▶︎ à côté d'une capture enregistrée. L'app
   enregistre sa carte AR toutes les 10 photos et à chaque pause ; à la reprise, retournez là où
   vous étiez et filmez lentement : elle se recale et restaure la carte de couverture. Si le
@@ -37,7 +43,7 @@ App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
 
 ## Ce que fait la 0.1.0
 - Réalité augmentée ARKit : chaque photo est située (position, orientation, gravité).
-- Préparation : détection des surfaces, choix du mur LED d'une touche, verrouillage de l'exposition.
+- Préparation : détection des surfaces, choix du mur LED d'une touche (facultatif), verrouillage de l'exposition.
 - Passes guidées : Échelle, Photo maîtresse (niveau à l'écran), Bandes à prolonger, Liaison, Mur d'entrée.
 - Carte de couverture en direct, peinte sur les murs, le sol et le plafond :
   sombre = pas encore photographié, orange = vu mais trop loin ou trop en biais, vert = ok.

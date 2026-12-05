@@ -13,18 +13,27 @@ struct FinishView: View {
         let id = UUID()
         let ok: Bool
         let text: String
+        var info = false
     }
 
     private var checks: [Check] {
         let s = store.settings
         var out: [Check] = []
-        out.append(Check(ok: controller.room.isDefined, text: "Mur LED désigné"))
+        let led = controller.room.isDefined
+        out.append(led ? Check(ok: true, text: "Mur LED désigné")
+                       : Check(ok: true, text: "Mur LED : à choisir plus tard (photo face au futur mur, puis ledcap --photo-maitresse). Sans lui : lieu entier seulement.", info: true))
         let minScale = s.mires.photos_min_par_mire * s.mires.mires.count
         out.append(Check(ok: store.count(.echelle) >= minScale,
                          text: "Échelle : \(store.count(.echelle)) / \(minScale) photos de mires"))
-        out.append(Check(ok: store.count(.maitresse) >= s.passes.photos_maitresse_min,
-                         text: "Photo maîtresse : \(store.count(.maitresse))"))
-        for surf in SurfaceKey.bandSurfaces {
+        if led || store.count(.maitresse) > 0 {
+            out.append(Check(ok: store.count(.maitresse) >= s.passes.photos_maitresse_min,
+                             text: "Photo maîtresse : \(store.count(.maitresse))"))
+        }
+        if !led {
+            out.append(Check(ok: controller.detailProgress >= 0.8,
+                             text: "Lieu en détail : \(Int(controller.detailProgress * 100)) %, \(store.count(.bandes)) photos"))
+        }
+        for surf in SurfaceKey.bandSurfaces where led {
             let v = controller.bandProgress[surf] ?? 0
             out.append(Check(ok: v >= 0.95,
                              text: "Bande \(surf.label) : \(Int(v * 100)) % couverte, \(store.count(surface: surf)) photos"))
@@ -52,8 +61,9 @@ struct FinishView: View {
             List {
                 Section("Bilan") {
                     ForEach(checks) { c in
-                        Label(c.text, systemImage: c.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                            .foregroundStyle(c.ok ? Color.green : Color.orange)
+                        Label(c.text, systemImage: c.info ? "info.circle.fill"
+                              : (c.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"))
+                            .foregroundStyle(c.info ? Color.blue : (c.ok ? Color.green : Color.orange))
                     }
                 }
                 Section("Export") {
