@@ -1,4 +1,4 @@
-# Venue Capture — traitement (ledcap-build 0.4.0)
+# Venue Capture — traitement (ledcap-build 0.5.0)
 
 Transforme les photos d'un lieu en paquet `.ledcap` pour l'add-on Blender LED Wall (≥ 0.2.0),
 et en maillage du lieu entier (OBJ, glTF ; FBX via Blender) pour le stage design.
@@ -13,6 +13,12 @@ Actions du dépôt, ou release `desktop-v*`). Notice : `packaging/LISEZMOI.txt`.
 Fenêtre : `Venue Capture.app` / `VenueCapture.exe` ; ligne de commande : `venuecapture-cli`.
 Compiler soi-même : `pip install -r requirements-build.txt` puis `pyinstaller packaging/venuecapture.spec`.
 `--verifier` contrôle l'installation (bibliothèques + mini-alignement de test).
+
+GPU sous Windows : pycolmap n'a pas CUDA sous Windows ; la version Windows embarque donc COLMAP
+CUDA officiel (`colmap/bin/colmap.exe`, même version que pycolmap) pour l'extraction et
+l'appariement sur la carte NVIDIA (`ledcap/colmap_exe.py`). Sans carte NVIDIA, ou si colmap.exe
+échoue, tout repasse sur le processeur. Depuis les sources : `VENUECAPTURE_COLMAP=chemin\colmap.exe`
+ou `[alignement] colmap_exe = "…"`.
 
 ## Installation (depuis les sources)
     python -m venv .venv && .venv/bin/pip install -r requirements.txt
@@ -33,11 +39,24 @@ Compiler soi-même : `pip install -r requirements-build.txt` puis `pyinstaller p
 - **Points d'accroche et IPN** : les visées de l'app sont ramenées dans le repère de la salle et
   triangulées ensemble (manifeste : `rigging`) ; l'add-on 0.3 les importe.
 
-## Modèle détaillé (0.4)
+## Mur LED facultatif (lieu seul, ou mur choisi plus tard)
+
+On peut scanner un lieu sans désigner de mur LED : pour Depence seulement, ou avant que le
+mur soit installé. Sans photo maîtresse ni surfaces étiquetées, le repère de la salle est
+trouvé par les plans dominants du nuage (sol, plafond, murs) et le paquet contient le lieu
+entier (`content: "lieu"`, `led_wall: null`, pas de textures de bandes).
+
+Pour choisir le mur plus tard, sans refaire de capture : `--photo-maitresse img_042.jpg`
+(ou `[lieu] photo_maitresse` dans `ledcap.toml`). La photo choisie, prise de niveau et face
+au futur mur, devient la photo maîtresse ; les textures des murs sont calculées avec toutes
+les photos alignées. On peut aussi reprendre la capture dans l'app et faire la photo
+maîtresse une fois le mur connu.
+
+## Modèle détaillé (0.5)
 En plus de la boîte du lieu entier (6 faces), le paquet contient un **vrai maillage** du lieu
 (gradins, piliers, scène, régie, balcons…), texturé par les photos, en mètres dans le repère de
 la salle : `venue/lieu_detaille/` (version pleine, Blender) et `venue/lieu_leger/` (version
-allégée, Depence), chacun en OBJ + MTL + PNG et en glTF (.glb). Add-on Blender ≥ 0.7.0 pour l'import.
+allégée, Depence), chacun en OBJ + MTL + PNG et en glTF (.glb). Add-on Blender ≥ 0.8.0 pour l'import.
 
 Étapes : photos redressées, cartes de profondeur, fusion des profondeurs cohérentes entre photos,
 maillage de Poisson, nettoyage, **plans redressés** (murs, sol, marches, faces de scène rendus
@@ -91,6 +110,7 @@ fichier passé par `--config`. Les réglages utilisés sont recopiés dans le ma
 | `ledcap/dossier.py` | lecture de la capture (mode app ou mode dossiers), préparation des photos |
 | `ledcap/plan.py` | plan coté : échelle, pose au sol |
 | `ledcap/ar.py` | poses AR de l'app : recalage, paires guidées, points d'accroche |
+| `ledcap/colmap_exe.py` | calcul GPU par COLMAP CUDA (colmap.exe) quand pycolmap n'a pas CUDA |
 | `ledcap/pipeline.py` | alignement, échelle, repère, géométrie, textures, export, rapport |
 | `ledcap/dense.py` | modèle détaillé : profondeurs, fusion, maillage, plans, texture, versions |
 | `tools/mires_pdf.py` | mires ChArUco à imprimer |

@@ -26,7 +26,11 @@ jobs:
           - os: windows-2025
             nom: windows-x64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
+    env:
+      # COLMAP CUDA officiel pour Windows : même version que pycolmap (requirements.txt)
+      COLMAP_VERSION: "4.2.1"
+      COLMAP_SHA256: "e9c5cbd84c2ea986d2e970a2473fc2d2e6b34a2cdcf5d3df2765c319a63af881"
     defaults:
       run:
         shell: bash
@@ -49,6 +53,20 @@ jobs:
 
       - name: PyInstaller
         run: pyinstaller --noconfirm --clean packaging/venuecapture.spec
+
+      - name: COLMAP CUDA (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          curl -sSfL -o colmap.zip "https://github.com/colmap/colmap/releases/download/${COLMAP_VERSION}/colmap-x64-windows-cuda.zip"
+          echo "${COLMAP_SHA256}  colmap.zip" | sha256sum -c -
+          7z x colmap.zip -ocolmap_tmp > /dev/null
+          # retirés : tests, symboles de débogage, moteur ONNX CUDA (350 Mo, inutile pour SIFT)
+          rm -f colmap_tmp/bin/*_test.exe colmap_tmp/bin/onnxruntime_providers_cuda.dll colmap_tmp/RUN_TESTS.bat
+          find colmap_tmp -name "*.pdb" -delete
+          cp packaging/COLMAP_LICENCE.txt colmap_tmp/
+          mv colmap_tmp dist/VenueCapture/colmap
+          du -sh dist/VenueCapture/colmap
+          rm colmap.zip
 
       - name: Vérification de l'exécutable
         run: |

@@ -21,6 +21,7 @@ import pycolmap
 
 from . import FORMAT_VERSION, __version__
 from . import ar as arm
+from . import colmap_exe as cmx
 from . import plan as planm
 from .dossier import load_capture
 
@@ -108,14 +109,39 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
             reader.camera_params = f"{f},{cx},{cy}{extra}"
             camera_mode = "SINGLE"
             log(f"intrinsèques de l'app : f={f:.1f} px, centre ({cx:.1f}, {cy:.1f})")
-    ext = pycolmap.FeatureExtractionOptions()
-    ext.num_threads = threads
-    ext.sift.max_num_features = al["points_par_photo"]
-    pycolmap.extract_features(db, image_dir, camera_mode=getattr(pycolmap.CameraMode, camera_mode),
-                              reader_options=reader, extraction_options=ext, device=dev)
-    log("points d'intérêt extraits")
+    # GPU par COLMAP CUDA (colmap.exe) quand pycolmap n'a pas CUDA (Windows) ; repli processeur
+    gpu = None if dev == pycolmap.Device.cuda else cmx.choisir(cfg, log)
+    gi = al.get("gpu_index", 0)
+    if gpu:
+        try:
+            cmx.extraire(gpu, db, image_dir, al["modele_camera"], camera_mode,
+                        reader.camera_params, masks if os.path.isdir(masks) else "",
+                        al["points_par_photo"], log, gi)
+        except Exception as e:  # noqa: BLE001
+            log(f"COLMAP CUDA en échec ({e}) : extraction refaite sur le processeur")
+            gpu = None
+            if os.path.exists(db):
+                os.remove(db)
+    if not gpu:
+        ext = pycolmap.FeatureExtractionOptions()
+        ext.num_threads = threads
+        ext.sift.max_num_features = al["points_par_photo"]
+        pycolmap.extract_features(db, image_dir, camera_mode=getattr(pycolmap.CameraMode, camera_mode),
+                                  reader_options=reader, extraction_options=ext, device=dev)
+    log("points d'intérêt extraits" + (" (GPU)" if gpu else ""))
     mopt = pycolmap.FeatureMatchingOptions()
     mopt.num_threads = threads
+
+    def apparier(sur_gpu, sur_cpu):
+        nonlocal gpu
+        if gpu:
+            try:
+                sur_gpu()
+                return
+            except Exception as e:  # noqa: BLE001
+                log(f"COLMAP CUDA en échec ({e}) : appariement sur le processeur")
+                gpu = None
+        sur_cpu()
     if mode == "ar" and poses:
         pairs = arm.ar_pairs(cap, poses, al["voisins_ar"], al["angle_voisins_ar_deg"],
                              seq_overlap=5, junction=al["raccord_photos"])
@@ -126,7 +152,8 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
         log(f"appariement guidé par les poses AR : {len(pairs)} paires (exhaustif : {n * (n - 1) // 2})")
         po = pycolmap.ImportedPairingOptions()
         po.match_list_path = pp
-        pycolmap.match_image_pairs(db, matching_options=mopt, pairing_options=po, device=dev)
+        apparier(lambda: cmx.apparier_paires(gpu, db, pp, log, gi),
+                 lambda: pycolmap.match_image_pairs(db, matching_options=mopt, pairing_options=po, device=dev))
         frames = {p[0] for p in poses.values()}
         if al["raccord_images_semblables"] > 0 and (len(frames) > 1 or len(poses) < n):
             tree = vocab_tree(al["arbre_vocabulaire"])
@@ -134,15 +161,19 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
                 vo = pycolmap.VocabTreePairingOptions()
                 vo.vocab_tree_path = tree
                 vo.num_images = al["raccord_images_semblables"]
-                pycolmap.match_vocabtree(db, matching_options=mopt, pairing_options=vo, device=dev)
+                apparier(lambda: cmx.apparier_semblables(gpu, db, tree, vo.num_images, log, gi),
+                         lambda: pycolmap.match_vocabtree(db, matching_options=mopt, pairing_options=vo,
+                                                          device=dev))
                 log(f"raccord entre repères AR : {vo.num_images} images semblables par photo")
     elif mode == "sequential":
         po = pycolmap.SequentialPairingOptions()
         po.overlap = al["recouvrement_sequentiel"]
         po.quadratic_overlap = True
-        pycolmap.match_sequential(db, matching_options=mopt, pairing_options=po, device=dev)
+        apparier(lambda: cmx.apparier_sequentiel(gpu, db, po.overlap, True, log, gi),
+                 lambda: pycolmap.match_sequential(db, matching_options=mopt, pairing_options=po, device=dev))
     else:
-        pycolmap.match_exhaustive(db, matching_options=mopt, device=dev)
+        apparier(lambda: cmx.apparier_exhaustif(gpu, db, log, gi),
+                 lambda: pycolmap.match_exhaustive(db, matching_options=mopt, device=dev))
     log("appariement terminé")
     recs = pycolmap.incremental_mapping(db, image_dir, sparse)
     rec = max(recs.values(), key=lambda r: r.num_reg_images())
@@ -266,6 +297,27 @@ def surface_points(rec, image_ids):
     return np.array(pts)
 
 
+def segment_planes(P, Z, tol, iters, min_pts, max_planes=10):
+    """Plans dominants d'un nuage sans surfaces étiquetées : RANSAC successif.
+
+    Renvoie [(n, c, points, horizontal)] du plus grand au plus petit.
+    """
+    out, rest = [], P
+    rng = np.random.default_rng(1)
+    for _ in range(max_planes):
+        if len(rest) < max(min_pts, 30):
+            break
+        n, c, inl = ransac_plane(rest, tol, iters, rng=rng)
+        if inl.sum() < min_pts:
+            break
+        horiz = abs(n @ Z) > 0.95
+        vert = abs(n @ Z) < 0.15
+        if horiz or vert:
+            out.append((n, c, rest[inl], horiz))
+        rest = rest[~inl]
+    return out
+
+
 def _surfaces_requises(planes, keys, ids_for):
     """Arrêt explicite (au lieu d'une KeyError) quand une surface n'a pas assez de points."""
     manque = [k for k in keys if k not in planes]
@@ -289,12 +341,17 @@ def room_frame(rec, cams, cap, s, cfg):
         grav = meta.get(cam.name, {}).get("gravity_cam")
         if grav:
             downs.append(cam.R.T @ np.array(grav))
-    hero = next(cams[by_name[e["file"]]] for e in cap["images"]
-                if e["role"] == "hero" and e["file"] in by_name)
+    hero = next((cams[by_name[e["file"]]] for e in cap["images"]
+                 if e["role"] == "hero" and e["file"] in by_name), None)
+    if hero is None and not downs:
+        raise SystemExit("Ni photo maîtresse ni gravité mesurée : impossible de trouver la verticale")
 
     def ids_for(surface):
         return [by_name[e["file"]] for e in cap["images"]
                 if e.get("surface") == surface and e["file"] in by_name]
+
+    # surfaces étiquetées par l'app (passe Bandes) ; sinon, découpage géométrique du nuage
+    tagged = all(ids_for(k) for k in ("sol", "plafond", "mur_fond")) and hero is not None
 
     if downs:
         down = np.mean(downs, 0)
@@ -316,6 +373,8 @@ def room_frame(rec, cams, cap, s, cfg):
                 vertical_method = "plan du sol"
 
     planes = {}
+    if not tagged:
+        return _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method)
 
     def fit(key, normal_ok):
         ids = ids_for(key)
@@ -376,6 +435,69 @@ def room_frame(rec, cams, cap, s, cfg):
             for k, v in planes.items()}
     return A, t, dims, dict(entry=entry, back_wall=back_method, vertical=vertical_method, plane_tilt_deg=tilt,
                             plane_points={k: v["count"] for k, v in planes.items()})
+
+
+def _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method):
+    """Repère et dimensions sans surfaces étiquetées (capture sans mur LED, ou mur choisi après coup).
+
+    Sol = plan horizontal le plus bas, plafond = le plus haut. Axe Y : visée de la photo
+    maîtresse si elle existe (mur LED devant), sinon normale du plus grand mur.
+    """
+    g = cfg["geometrie"]
+    P = np.array([p.xyz for p in rec.points3D.values()]) * s
+    segs = segment_planes(P, Z, g["tolerance_plan_m"], g["iterations_ransac"], g["points_min_plan"])
+    hz = [x for x in segs if x[3]]
+    vt = [x for x in segs if not x[3]]
+    if not hz or not vt:
+        raise SystemExit("Sol ou murs introuvables dans le nuage de points")
+    heights = [float(np.median(x[2] @ Z)) for x in hz]
+    z_floor = min(heights)
+    floor = hz[int(np.argmin(heights))]
+    ceils = [(h, x) for h, x in zip(heights, hz) if h > z_floor + 1.5]
+    cams_C = np.array([c.C for c in cams.values()]) * s
+    if hero is not None:
+        fwd = hero.R.T @ np.array([0.0, 0.0, 1.0])
+        axis_method = "visée de la photo maîtresse (mur LED devant)"
+    else:
+        n0 = vt[0][0]
+        fwd = n0
+        axis_method = "plus grand mur (pas de mur LED désigné)"
+    yh = fwd - (fwd @ Z) * Z
+    Y = yh / np.linalg.norm(yh)
+    # aligne Y sur le mur vertical le plus proche de cette direction
+    best = max(vt, key=lambda x: abs(x[0] @ Y) * len(x[2]) if abs(x[0] @ Y) > 0.9 else 0)
+    if abs(best[0] @ Y) > 0.9:
+        nb = best[0] - (best[0] @ Z) * Z
+        nb /= np.linalg.norm(nb)
+        Y = nb if nb @ Y > 0 else -nb
+    X = np.cross(Y, Z)
+    A = np.vstack([X, Y, Z])
+    centre = (A @ (hero.C * s)) if hero is not None else (cams_C @ A.T).mean(0)
+    walls = {"x": [], "y": []}
+    for n, c, pts, _ in vt:
+        q = pts @ A.T
+        if abs(n @ X) > 0.9:
+            walls["x"].append(float(np.median(q[:, 0])))
+        elif abs(n @ Y) > 0.9:
+            walls["y"].append(float(np.median(q[:, 1])))
+    xs, ys = walls["x"], walls["y"]
+    qa = P @ A.T
+    def side(vals, c, sign, coord):
+        cand = [v for v in vals if (v - c) * sign > 0.3]
+        if cand:
+            return (min if sign > 0 else max)(cand), "plan"
+        return float(np.percentile(qa[:, coord], 99.5 if sign > 0 else 0.5)), "extrémité du nuage"
+    xl, ml = side(xs, centre[0], -1, 0)
+    xr, mr = side(xs, centre[0], 1, 0)
+    yb, mb = side(ys, centre[1], 1, 1)
+    ye, me = side(ys, centre[1], -1, 1)
+    z0 = float(np.median(floor[2] @ Z))
+    Hh = (min(h for h, _ in ceils) - z0) if ceils else float(np.percentile(qa[:, 2], 99.5)) - z0
+    t = -np.array([(xl + xr) / 2, ye, z0])
+    dims = dict(width=float(xr - xl), height=float(Hh), depth=float(yb - ye))
+    return A, t, dims, dict(entry=me, back_wall=mb, vertical=vertical_method, axis=axis_method,
+                            segmentation="géométrique (surfaces non étiquetées)",
+                            plane_points={f"plan_{i}": int(len(x[2])) for i, x in enumerate(segs)})
 
 
 class Frame:
@@ -575,6 +697,18 @@ def build(cap_dir, out_path, cfg, work=None):
     work = work or tempfile.mkdtemp(prefix="ledcap_")
     os.makedirs(work, exist_ok=True)
     image_dir, cap = load_capture(cap_dir, work, cfg, log)
+    chosen = cfg["lieu"].get("photo_maitresse") or ""
+    if chosen:
+        # mur LED choisi après la capture : une photo prise face au futur mur LED, de niveau
+        names = {os.path.splitext(e["file"])[0]: e for e in cap["images"]}
+        e = names.get(os.path.splitext(os.path.basename(chosen))[0])
+        if e is None:
+            raise SystemExit(f"Photo maîtresse « {chosen} » absente de la capture")
+        for x in cap["images"]:
+            if x["role"] == "hero":
+                x["role"] = "link"
+        e["role"] = "hero"
+        log(f"photo maîtresse choisie : {e['file']} (le mur LED est celui qu'elle vise)")
     sparse = os.path.join(work, "sparse")
     models = [os.path.join(sparse, d) for d in sorted(os.listdir(sparse))
               if os.path.exists(os.path.join(sparse, d, "images.bin"))] if os.path.isdir(sparse) else []
@@ -661,6 +795,9 @@ def build(cap_dir, out_path, cfg, work=None):
                             "des personnes ; elles resteront visibles dans la projection.")
     heroes = []
     hero_cams = [c for c in cams.values() if meta[c.name]["role"] == "hero"]
+    led_mode = bool(hero_cams)
+    if not led_mode:
+        log("pas de photo maîtresse : paquet « lieu entier » seulement (mur LED à choisir plus tard)")
     for i, cam in enumerate(hero_cams):
         hid = f"hero_{i + 1:02d}"
         h = export_hero(cam, frame, image_dir, os.path.join(stage, "hero", hid + ".png"))
@@ -670,8 +807,17 @@ def build(cap_dir, out_path, cfg, work=None):
     # raccord colorimétrique : gain des photos de bandes vers la photo maîtresse
     band_cams = {k: [c for c in cams.values() if meta[c.name]["role"] == "band"
                      and meta[c.name].get("surface") == k] for k in SURFACES}
+    if led_mode:
+        for k in SURFACES:
+            if not band_cams[k]:
+                # pas de photos de bande pour cette surface (mur LED choisi après la capture) :
+                # toutes les photos, les plus proches et les plus frontales l'emportent
+                band_cams[k] = [c for c in cams.values() if meta[c.name]["role"] != "hero"]
+                warnings.append(f"Bande {k} : pas de photos dédiées, texture tirée de toutes les photos.")
+    else:
+        band_cams = {k: [] for k in SURFACES}
     surfs = band_surfaces(W, H, D, band)
-    hero0 = hero_cams[0]
+    hero0 = hero_cams[0] if hero_cams else None
     ratios = []
     raw = {}
     for key, (o, u, v, n) in surfs.items():
@@ -694,7 +840,7 @@ def build(cap_dir, out_path, cfg, work=None):
 
     gains = {c.name: gain.astype(np.float32) for c in cams.values() if meta[c.name]["role"] == "band"}
     # mires dans une bande : elles seraient répétées sur toute l'extension
-    if corners:
+    if corners and led_mode:
         cr = frame.to_room(np.array(list(corners.values())))
         in_band = (cr[:, 1] > D - band) & (cr[:, 1] < D + 0.05)
         if in_band.any():
@@ -765,7 +911,7 @@ def build(cap_dir, out_path, cfg, work=None):
             if venue_json is None:
                 venue_json = {}
             venue_json["detailed"] = {k: f"venue/{v}" for k, v in files.items()}
-            if detail_q.get("texels_sans_photo_pct", 0) > 10:
+            if detail_q.get("texels_sans_photo_pct", 0) > 25:
                 warnings.append(f"Modèle détaillé : {detail_q['texels_sans_photo_pct']:.0f} % de la surface "
                                 "sans photo nette (texture complétée) : compléter la couverture.")
         except Exception as e:  # le modèle détaillé ne doit pas empêcher le paquet
@@ -842,7 +988,8 @@ def build(cap_dir, out_path, cfg, work=None):
         settings_sources=cfg["_sources"], units="m",
         axes="X largeur centrée, Y profondeur (0 = mur d'entrée), Z haut",
         room=dict(type="box", **{k: round(v, 4) for k, v in dims.items()}),
-        led_wall=cap.get("led_wall", cfg["lieu"]["mur_led"]),
+        led_wall=cap.get("led_wall", cfg["lieu"]["mur_led"]) if led_mode else None,
+        content="mur_led" if led_mode else "lieu",
         band_depth=band,
         scale=dict(method=scale_method, residual_pct=round(scale_resid, 3)),
         zones=zones,

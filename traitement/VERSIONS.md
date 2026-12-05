@@ -7,14 +7,38 @@ Les documents (fiche, mires) prennent une lettre de révision (rév. A, B, C…)
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
 | Add-on Blender `ledwall_extension` | 0.6.2 | format .ledcap 1 (points d'accroche et plan coté lus) |
-| Venue Capture, traitement (`ledcap-build`) | 0.3.2 | lit les formats de capture 1 et 2, produit le format .ledcap 1 |
+| Venue Capture, traitement (`ledcap-build`) | 0.4.1 | lit les formats de capture 1 et 2, produit le format .ledcap 1 |
 | Format de paquet `.ledcap` | 1 (champs ajoutés : zones, rigging, plan) | add-on ≥ 0.2.0 ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | ledcap-build ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M1 rév. A | réglages par défaut : carré 50 mm (A3) |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.1.0 | embarque ledcap-build 0.3.2 |
-| Venue Capture, app iPhone (ex « Capture LED Wall ») | 0.2.1 (compilée, pas encore essayée sur iPhone) | écrit le format de capture 2, lu par ledcap-build ≥ 0.3.0 |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.2.1 | embarque ledcap-build 0.4.1 ; Windows : COLMAP CUDA 4.2.1 |
+| Venue Capture, app iPhone (ex « Capture LED Wall ») | 0.2.2 (compilée, pas encore essayée sur iPhone) | écrit le format de capture 2, lu par ledcap-build ≥ 0.3.0 |
 
 ## Historique
+
+### 2026-12-05 (nuit, application bureau 0.2.1)
+- Application bureau 0.2.1 : embarque ledcap-build 0.4.1 ; champ « Photo maîtresse (facultatif) »
+  dans la fenêtre (= `--photo-maitresse`, mur LED choisi après la capture ; vide = paquet « lieu
+  seul » s'il n'y a pas de photo maîtresse dans la capture).
+
+### 2026-12-05 (nuit, mur LED facultatif)
+- App iPhone 0.2.2 (build 4) : désigner le mur LED devient facultatif (scan pour Depence seul,
+  ou lieu scanné avant l'installation du mur). Passe « Détail du lieu » quand aucun mur n'est
+  choisi, déclenchement automatique sans mur, bilan adapté (mur LED « non désigné » en info).
+- ledcap-build 0.4.1 (sur la 0.4.0) : sans photo maîtresse ni surfaces étiquetées, repère de la
+  salle par les plans dominants du nuage et paquet « lieu seul » (`content: "lieu"`,
+  `led_wall: null`, `heroes` vide). Option `--photo-maitresse` / `[lieu] photo_maitresse` :
+  choisir le mur LED après la capture. Salle de synthèse sans mur désigné : 6,003 × 3,001 ×
+  8,005 m, accroche P1 à 1 cm près ; non-régression du cas étiqueté : 6,003 × 3,001 × 7,994 m.
+
+### 2026-12-05 (soir, GPU sous Windows)
+- ledcap-build 0.4.0 : calcul GPU sous Windows par COLMAP CUDA officiel (colmap.exe, même version
+  4.2.1 que pycolmap, donc même base) pour l'extraction et l'appariement ; reconstruction par pycolmap.
+  Carte NVIDIA détectée par nvidia-smi ; sans carte, ou si colmap.exe échoue, repli automatique sur
+  le processeur. Nouveaux réglages `[alignement] colmap_exe` et `gpu_index`. `--verifier` essaie
+  colmap.exe (sur le GPU s'il y en a un). Choix d'Arthur : rester 100 % Windows (pas de WSL2).
+- Application bureau 0.2.0 : la version Windows embarque COLMAP CUDA 4.2.1 (dossier colmap\,
+  sans les tests ni le moteur ONNX CUDA). Mac inchangé à part le numéro (pas de CUDA sur Mac).
 
 ### 2026-12-05 (application bureau)
 - Venue Capture, application bureau 0.1.0 : exécutables autonomes (sans Python) pour Mac Apple Silicon

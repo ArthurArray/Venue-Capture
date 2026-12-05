@@ -9,6 +9,10 @@
 [lieu]
 # Surface qui reçoit le mur LED (clé de surface de l'add-on).
 mur_led = "mur_fond"
+# Mur LED choisi après la capture : nom d'une photo prise face au futur mur LED, de niveau
+# (elle devient la photo maîtresse). Vide = celle de la capture, s'il y en a une ;
+# sans photo maîtresse, le paquet ne contient que le lieu entier (Depence).
+photo_maitresse = ""
 
 [echelle]
 # Mires ChArUco imprimées (voir mires_charuco_A3.pdf).
@@ -59,6 +63,11 @@ raccord_images_semblables = 25
 arbre_vocabulaire = "https://github.com/colmap/colmap/releases/download/3.11.1/vocab_tree_faiss_flickr100K_words32K.bin"
 # Utiliser le GPU (CUDA) si disponible : "auto", "cuda" ou "cpu".
 calcul = "auto"
+# Windows : pycolmap n'a pas CUDA ; l'extraction et l'appariement passent alors par COLMAP CUDA
+# (colmap.exe, embarqué dans l'application bureau) si une carte NVIDIA est détectée.
+# Chemin d'un autre colmap.exe (vide = celui de l'application) et numéro de la carte à utiliser.
+colmap_exe = ""
+gpu_index = 0
 
 [ar]
 # Recalage des poses AR de l'app sur l'alignement photo (un recalage par repère AR).
@@ -79,6 +88,8 @@ tolerance_angle_deg = 8.0
 # En dessous de ce nombre de points, le mur du fond est situé par
 # l'extrémité du sol, du plafond et des murs latéraux.
 points_min_mur_fond = 500
+# Découpage géométrique (capture sans surfaces étiquetées) : points minimum par plan.
+points_min_plan = 150
 # Percentile de profondeur utilisé dans ce cas.
 percentile_extremite = 99.7
 

@@ -7,7 +7,8 @@ géométrie (gradins, piliers, scène, régie, balcons…) :
 2. cartes de profondeur, selon le moteur :
    - « openmvs » : OpenMVS (DensifyPointCloud, ReconstructMesh, RefineMesh), le plus fidèle,
      CUDA si disponible (binaires Windows publiés par OpenMVS), CPU sinon ;
-   - « colmap » : PatchMatch de COLMAP (exige pycolmap compilé avec CUDA, Linux / WSL2) ;
+   - « colmap » : PatchMatch de COLMAP sur la carte NVIDIA : COLMAP CUDA embarqué dans
+     l'application bureau Windows (colmap.exe), ou pycolmap compilé avec CUDA (Linux) ;
    - « integre » : stéréo semi-globale OpenCV par paires de photos, CPU, sans outil externe ;
    + profondeur LiDAR de l'app (mode LiDAR), ajoutée aux cartes des moteurs colmap et integre ;
 3. fusion des cartes cohérentes entre photos, maillage de Poisson ;
@@ -56,21 +57,31 @@ def _exe(path):
     return any(os.path.isfile(path + ext) for ext in ("", ".exe"))
 
 
-def colmap_cuda():
-    return bool(getattr(pycolmap, "has_cuda", False))
+def colmap_cuda(cfg=None, quiet=True):
+    """("pycolmap", None) si pycolmap a CUDA, ("exe", chemin) si COLMAP CUDA (colmap.exe) et une
+    carte NVIDIA sont là, sinon None."""
+    if getattr(pycolmap, "has_cuda", False):
+        return ("pycolmap", None)
+    if cfg is not None:
+        from . import colmap_exe as cmx
+        exe = cmx.choisir(cfg, (lambda *a: None) if quiet else _log)
+        if exe:
+            return ("exe", exe)
+    return None
 
 
-def choose_engine(md):
+def choose_engine(cfg):
+    md = cfg["modele_detaille"]
     m = md["moteur"]
     if m == "auto":
         if find_openmvs(md):
             return "openmvs"
-        return "colmap" if colmap_cuda() else "integre"
+        return "colmap" if colmap_cuda(cfg) else "integre"
     if m == "openmvs" and not find_openmvs(md):
-        raise SystemExit("Moteur openmvs demandé, binaires OpenMVS introuvables "
-                         "(réglage modele_detaille.openmvs_dossier ou variable OPENMVS_BIN)")
-    if m == "colmap" and not colmap_cuda():
-        raise SystemExit("Moteur colmap demandé, mais pycolmap n'a pas CUDA (Linux ou WSL2 + pycolmap-cuda12)")
+        raise RuntimeError("moteur openmvs demandé, binaires OpenMVS introuvables "
+                           "(réglage modele_detaille.openmvs_dossier ou variable OPENMVS_BIN)")
+    if m == "colmap" and not colmap_cuda(cfg):
+        raise RuntimeError("moteur colmap demandé, mais ni COLMAP CUDA ni carte NVIDIA")
     return m
 
 
@@ -599,25 +610,51 @@ def openmvs_mesh(dense_dir, md, mask_dir):
     return np.asarray(m.vertices, float), np.asarray(m.faces, np.int64)
 
 
-def colmap_points(dense_dir, md):
-    pmo = pycolmap.PatchMatchOptions()
-    pmo.max_image_size = int(md["stereo_px"])
-    pmo.geom_consistency = True
-    pycolmap.patch_match_stereo(dense_dir, options=pmo)
-    fo = pycolmap.StereoFusionOptions()
-    fo.min_num_pixels = int(md["vues_coherentes_min"]) + 1
+def read_ply_points(path):
+    """Nuage PLY binaire de COLMAP (x y z nx ny nz red green blue)."""
+    with open(path, "rb") as f:
+        n, props = 0, []
+        while True:
+            line = f.readline().decode("ascii", "replace").strip()
+            if line.startswith("element vertex"):
+                n = int(line.split()[-1])
+            elif line.startswith("property"):
+                _, t, name = line.split()
+                props.append((name, {"float": "<f4", "double": "<f8", "uchar": "u1", "int": "<i4"}[t]))
+            elif line == "end_header":
+                break
+        data = np.frombuffer(f.read(n * np.dtype(props).itemsize), dtype=props, count=n)
+    P = np.column_stack([data["x"], data["y"], data["z"]]).astype(float)
+    N = np.column_stack([data["nx"], data["ny"], data["nz"]]).astype(float)
+    C = np.column_stack([data["red"], data["green"], data["blue"]]).astype(np.uint8)
+    return P, N, C
+
+
+def colmap_points(dense_dir, cfg):
+    """PatchMatch multi-vues + fusion de COLMAP, sur la carte NVIDIA."""
+    md = cfg["modele_detaille"]
+    kind, exe = colmap_cuda(cfg, quiet=False)
     out = os.path.join(dense_dir, "fused.ply")
-    pycolmap.stereo_fusion(out, dense_dir, options=fo, output_type="PLY")
-    import trimesh
-    pc = trimesh.load(out, process=False)
-    data = pc.metadata.get("_ply_raw", {}).get("vertex", {}).get("data")
-    P = np.asarray(pc.vertices, float)
-    if data is not None and "nx" in data.dtype.names:
-        N = np.column_stack([data["nx"], data["ny"], data["nz"]]).astype(float)
+    if kind == "exe":
+        from . import colmap_exe as cmx
+        gpu = str(cfg["alignement"].get("gpu_index", 0))
+        cmx.lancer(exe, "patch_match_stereo", [
+            "--workspace_path", dense_dir, "--workspace_format", "COLMAP",
+            "--PatchMatchStereo.max_image_size", int(md["stereo_px"]),
+            "--PatchMatchStereo.geom_consistency", "true", "--PatchMatchStereo.gpu_index", gpu], _log)
+        cmx.lancer(exe, "stereo_fusion", [
+            "--workspace_path", dense_dir, "--workspace_format", "COLMAP", "--input_type", "geometric",
+            "--output_type", "PLY", "--output_path", out,
+            "--StereoFusion.min_num_pixels", int(md["vues_coherentes_min"]) + 1], _log)
     else:
-        raise RuntimeError("fused.ply sans normales")
-    C = np.asarray(pc.colors)[:, :3] if hasattr(pc, "colors") and len(pc.colors) else np.full((len(P), 3), 128)
-    return P, N, C.astype(np.uint8)
+        pmo = pycolmap.PatchMatchOptions()
+        pmo.max_image_size = int(md["stereo_px"])
+        pmo.geom_consistency = True
+        pycolmap.patch_match_stereo(dense_dir, options=pmo)
+        fo = pycolmap.StereoFusionOptions()
+        fo.min_num_pixels = int(md["vues_coherentes_min"]) + 1
+        pycolmap.stereo_fusion(out, dense_dir, options=fo, output_type="PLY")
+    return read_ply_points(out)
 
 
 # ---------------------------------------------------------------------------
@@ -956,7 +993,7 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
                    lin_to_srgb, out_dir):
     md = cfg["modele_detaille"]
     t0 = time.time()
-    engine = choose_engine(md)
+    engine = choose_engine(cfg)
     _log(f"modèle détaillé : moteur {engine}")
     dense_dir, urec, pcams = undistort(rec, image_dir, work, md["photos_px"])
     mask_dir = undistort_masks(work, dense_dir, orig_cams, pcams)
@@ -970,7 +1007,7 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
     else:
         acc = VoxelAccumulator(md["voxel_m"] / s)
         if engine == "colmap":
-            P0, N0, C0 = colmap_points(dense_dir, md)
+            P0, N0, C0 = colmap_points(dense_dir, cfg)
             acc.add(P0, N0, C0)
             del P0, N0, C0
             small = pcams

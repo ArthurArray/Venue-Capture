@@ -1,0 +1,8 @@
+Ce dossier contient COLMAP (version CUDA officielle pour Windows), utilisé par Venue Capture
+pour l'extraction et l'appariement des points sur la carte NVIDIA.
+
+COLMAP — https://colmap.github.io — licence BSD (3 clauses).
+Auteurs et copyright : voir le fichier de licence ci-dessous.
+Texte complet de la licence : https://github.com/colmap/colmap/blob/main/LICENSE.txt
+Fichiers retirés de l'archive officielle : programmes de test, symboles de débogage (.pdb)
+et onnxruntime_providers_cuda.dll (réseaux de neurones, non utilisés par Venue Capture).

@@ -1,11 +1,11 @@
-VENUE CAPTURE — application bureau 0.1.0 (traitement ledcap-build 0.3.2, format .ledcap 1)
+VENUE CAPTURE — application bureau 0.2.1 (traitement ledcap-build 0.4.1, format .ledcap 1)
 ==========================================================================================
 
 Transforme une capture (export de l'app iPhone, ou mode dossiers) en paquet .ledcap pour
 l'add-on Blender LED Wall, et en maillage du lieu entier. Aucune installation de Python.
 
 MAC (Apple Silicon : M1, M2, M3, M4 et suivants ; macOS 13 ou plus récent)
-  1. Dézipper VenueCapture-0.1.0-mac-arm64.zip, glisser « Venue Capture.app » dans Applications.
+  1. Dézipper VenueCapture-0.2.1-mac-arm64.zip, glisser « Venue Capture.app » dans Applications.
   2. Premier lancement : l'app n'est pas signée par Apple. Double-cliquer, fermer l'alerte,
      puis Réglages Système > Confidentialité et sécurité > « Ouvrir quand même ».
      (Ou, dans le Terminal : xattr -dr com.apple.quarantine "/Applications/Venue Capture.app")
@@ -13,11 +13,14 @@ MAC (Apple Silicon : M1, M2, M3, M4 et suivants ; macOS 13 ou plus récent)
      "/Applications/Venue Capture.app/Contents/MacOS/venuecapture-cli" <capture> -o lieu.ledcap
 
 WINDOWS (10 ou 11, 64 bits)
-  1. Dézipper VenueCapture-0.1.0-windows-x64.zip (par ex. dans C:\Programmes\VenueCapture).
+  1. Dézipper VenueCapture-0.2.1-windows-x64.zip (par ex. dans C:\Programmes\VenueCapture).
   2. Lancer VenueCapture.exe. SmartScreen : « Informations complémentaires » > « Exécuter quand même ».
   3. Ligne de commande (facultatif) : venuecapture-cli.exe <capture> -o lieu.ledcap
-  Calcul : sur Windows, l'alignement COLMAP tourne sur le processeur (pas de version CUDA
-  de pycolmap pour Windows) : plus long qu'avec un GPU, mais le résultat est identique.
+  Calcul GPU : avec une carte NVIDIA (pilote à jour), l'extraction et l'appariement des points
+  passent par COLMAP CUDA, embarqué dans le dossier colmap\. Sans carte NVIDIA, ou en cas d'échec,
+  le traitement repasse tout seul sur le processeur. « Vérifier l'installation » indique la carte
+  vue et fait un essai sur le GPU. Réglages : [alignement] calcul = "auto" | "cuda" | "cpu",
+  gpu_index (numéro de la carte s'il y en a plusieurs).
 
 UTILISATION
   - « Dossier de capture » : le dossier dézippé de l'app (images/ + capture.json),
@@ -25,6 +28,8 @@ UTILISATION
   - Le paquet .ledcap et le dossier de travail se remplissent tout seuls à côté.
     Le dossier de travail garde l'alignement : relancer avec d'autres réglages ne refait pas COLMAP.
     Il contient aussi journal.txt (journal complet de chaque traitement).
+  - « Photo maîtresse » : facultatif. Photo prise face au futur mur LED quand le mur est choisi
+    après la capture. Sans photo maîtresse, le paquet ne contient que le lieu entier (Depence).
   - « Réglages .toml » : facultatif, mêmes réglages que defaults.toml (voir README du traitement).
     Un ledcap.toml placé dans le dossier de capture est toujours lu.
   - « Vérifier l'installation » : contrôle les bibliothèques et fait un mini-alignement de test.
