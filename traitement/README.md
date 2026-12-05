@@ -1,4 +1,4 @@
-# Venue Capture — traitement (ledcap-build 0.3.2)
+# Venue Capture — traitement (ledcap-build 0.4.0)
 
 Transforme les photos d'un lieu en paquet `.ledcap` pour l'add-on Blender LED Wall (≥ 0.2.0),
 et en maillage du lieu entier (OBJ, glTF ; FBX via Blender) pour le stage design.
@@ -13,6 +13,12 @@ Actions du dépôt, ou release `desktop-v*`). Notice : `packaging/LISEZMOI.txt`.
 Fenêtre : `Venue Capture.app` / `VenueCapture.exe` ; ligne de commande : `venuecapture-cli`.
 Compiler soi-même : `pip install -r requirements-build.txt` puis `pyinstaller packaging/venuecapture.spec`.
 `--verifier` contrôle l'installation (bibliothèques + mini-alignement de test).
+
+GPU sous Windows : pycolmap n'a pas CUDA sous Windows ; la version Windows embarque donc COLMAP
+CUDA officiel (`colmap/bin/colmap.exe`, même version que pycolmap) pour l'extraction et
+l'appariement sur la carte NVIDIA (`ledcap/colmap_exe.py`). Sans carte NVIDIA, ou si colmap.exe
+échoue, tout repasse sur le processeur. Depuis les sources : `VENUECAPTURE_COLMAP=chemin\colmap.exe`
+ou `[alignement] colmap_exe = "…"`.
 
 ## Installation (depuis les sources)
     python -m venv .venv && .venv/bin/pip install -r requirements.txt
@@ -66,6 +72,7 @@ fichier passé par `--config`. Les réglages utilisés sont recopiés dans le ma
 | `ledcap/dossier.py` | lecture de la capture (mode app ou mode dossiers), préparation des photos |
 | `ledcap/plan.py` | plan coté : échelle, pose au sol |
 | `ledcap/ar.py` | poses AR de l'app : recalage, paires guidées, points d'accroche |
+| `ledcap/colmap_exe.py` | calcul GPU par COLMAP CUDA (colmap.exe) quand pycolmap n'a pas CUDA |
 | `ledcap/pipeline.py` | alignement, échelle, repère, géométrie, textures, export, rapport |
 | `tools/mires_pdf.py` | mires ChArUco à imprimer |
 | `tests/` | salle de synthèse, poses AR simulées (`ajout_ar.py`), tests de bout en bout |

@@ -21,6 +21,7 @@ import pycolmap
 
 from . import FORMAT_VERSION, __version__
 from . import ar as arm
+from . import colmap_exe as cmx
 from . import plan as planm
 from .dossier import load_capture
 
@@ -108,14 +109,39 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
             reader.camera_params = f"{f},{cx},{cy}{extra}"
             camera_mode = "SINGLE"
             log(f"intrinsèques de l'app : f={f:.1f} px, centre ({cx:.1f}, {cy:.1f})")
-    ext = pycolmap.FeatureExtractionOptions()
-    ext.num_threads = threads
-    ext.sift.max_num_features = al["points_par_photo"]
-    pycolmap.extract_features(db, image_dir, camera_mode=getattr(pycolmap.CameraMode, camera_mode),
-                              reader_options=reader, extraction_options=ext, device=dev)
-    log("points d'intérêt extraits")
+    # GPU par COLMAP CUDA (colmap.exe) quand pycolmap n'a pas CUDA (Windows) ; repli processeur
+    gpu = None if dev == pycolmap.Device.cuda else cmx.choisir(cfg, log)
+    gi = al.get("gpu_index", 0)
+    if gpu:
+        try:
+            cmx.extraire(gpu, db, image_dir, al["modele_camera"], camera_mode,
+                        reader.camera_params, masks if os.path.isdir(masks) else "",
+                        al["points_par_photo"], log, gi)
+        except Exception as e:  # noqa: BLE001
+            log(f"COLMAP CUDA en échec ({e}) : extraction refaite sur le processeur")
+            gpu = None
+            if os.path.exists(db):
+                os.remove(db)
+    if not gpu:
+        ext = pycolmap.FeatureExtractionOptions()
+        ext.num_threads = threads
+        ext.sift.max_num_features = al["points_par_photo"]
+        pycolmap.extract_features(db, image_dir, camera_mode=getattr(pycolmap.CameraMode, camera_mode),
+                                  reader_options=reader, extraction_options=ext, device=dev)
+    log("points d'intérêt extraits" + (" (GPU)" if gpu else ""))
     mopt = pycolmap.FeatureMatchingOptions()
     mopt.num_threads = threads
+
+    def apparier(sur_gpu, sur_cpu):
+        nonlocal gpu
+        if gpu:
+            try:
+                sur_gpu()
+                return
+            except Exception as e:  # noqa: BLE001
+                log(f"COLMAP CUDA en échec ({e}) : appariement sur le processeur")
+                gpu = None
+        sur_cpu()
     if mode == "ar" and poses:
         pairs = arm.ar_pairs(cap, poses, al["voisins_ar"], al["angle_voisins_ar_deg"],
                              seq_overlap=5, junction=al["raccord_photos"])
@@ -126,7 +152,8 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
         log(f"appariement guidé par les poses AR : {len(pairs)} paires (exhaustif : {n * (n - 1) // 2})")
         po = pycolmap.ImportedPairingOptions()
         po.match_list_path = pp
-        pycolmap.match_image_pairs(db, matching_options=mopt, pairing_options=po, device=dev)
+        apparier(lambda: cmx.apparier_paires(gpu, db, pp, log, gi),
+                 lambda: pycolmap.match_image_pairs(db, matching_options=mopt, pairing_options=po, device=dev))
         frames = {p[0] for p in poses.values()}
         if al["raccord_images_semblables"] > 0 and (len(frames) > 1 or len(poses) < n):
             tree = vocab_tree(al["arbre_vocabulaire"])
@@ -134,15 +161,19 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
                 vo = pycolmap.VocabTreePairingOptions()
                 vo.vocab_tree_path = tree
                 vo.num_images = al["raccord_images_semblables"]
-                pycolmap.match_vocabtree(db, matching_options=mopt, pairing_options=vo, device=dev)
+                apparier(lambda: cmx.apparier_semblables(gpu, db, tree, vo.num_images, log, gi),
+                         lambda: pycolmap.match_vocabtree(db, matching_options=mopt, pairing_options=vo,
+                                                          device=dev))
                 log(f"raccord entre repères AR : {vo.num_images} images semblables par photo")
     elif mode == "sequential":
         po = pycolmap.SequentialPairingOptions()
         po.overlap = al["recouvrement_sequentiel"]
         po.quadratic_overlap = True
-        pycolmap.match_sequential(db, matching_options=mopt, pairing_options=po, device=dev)
+        apparier(lambda: cmx.apparier_sequentiel(gpu, db, po.overlap, True, log, gi),
+                 lambda: pycolmap.match_sequential(db, matching_options=mopt, pairing_options=po, device=dev))
     else:
-        pycolmap.match_exhaustive(db, matching_options=mopt, device=dev)
+        apparier(lambda: cmx.apparier_exhaustif(gpu, db, log, gi),
+                 lambda: pycolmap.match_exhaustive(db, matching_options=mopt, device=dev))
     log("appariement terminé")
     recs = pycolmap.incremental_mapping(db, image_dir, sparse)
     rec = max(recs.values(), key=lambda r: r.num_reg_images())

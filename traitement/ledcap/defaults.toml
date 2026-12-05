@@ -59,6 +59,11 @@ raccord_images_semblables = 25
 arbre_vocabulaire = "https://github.com/colmap/colmap/releases/download/3.11.1/vocab_tree_faiss_flickr100K_words32K.bin"
 # Utiliser le GPU (CUDA) si disponible : "auto", "cuda" ou "cpu".
 calcul = "auto"
+# Windows : pycolmap n'a pas CUDA ; l'extraction et l'appariement passent alors par COLMAP CUDA
+# (colmap.exe, embarqué dans l'application bureau) si une carte NVIDIA est détectée.
+# Chemin d'un autre colmap.exe (vide = celui de l'application) et numéro de la carte à utiliser.
+colmap_exe = ""
+gpu_index = 0
 
 [ar]
 # Recalage des poses AR de l'app sur l'alignement photo (un recalage par repère AR).

@@ -49,6 +49,42 @@ def _vues(dossier, n=6):
         cv2.imwrite(os.path.join(dossier, f"vue_{i}.jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 92])
 
 
+def _test_colmap_exe(tmp):
+    """COLMAP CUDA (colmap.exe) : extraction + appariement par le programme, reconstruction par pycolmap.
+    Sur le GPU si une carte NVIDIA est là, sinon le programme est essayé en mode processeur
+    (contrôle des options et de la base de données). Renvoie le nombre d'erreurs."""
+    from . import colmap_exe as cx
+    from .config import load
+    exe = cx.chemin(load())
+    if not exe:
+        print("[verif] -       COLMAP CUDA : non embarqué (normal hors Windows)", flush=True)
+        return 0
+    cartes = cx.cartes_nvidia()
+    print(f"[verif] cartes NVIDIA : {', '.join(cartes) if cartes else 'aucune'}", flush=True)
+    d = os.path.join(tmp, "colmap_exe")
+    imgs = os.path.join(d, "images")
+    os.makedirs(imgs)
+    try:
+        import pycolmap
+        _vues(imgs)
+        db = os.path.join(d, "base.db")
+        journal = []
+        cx.extraire(exe, db, imgs, "RADIAL", "SINGLE", "", "", 4096, journal.append, gpu=bool(cartes))
+        cx.apparier_exhaustif(exe, db, journal.append, gpu=bool(cartes))
+        sparse = os.path.join(d, "sparse")
+        os.makedirs(sparse)
+        recs = pycolmap.incremental_mapping(db, imgs, sparse)
+        n = max((r.num_reg_images() for r in recs.values()), default=0)
+        mode = "GPU" if cartes else "processeur (pas de carte NVIDIA)"
+        if n >= 3:
+            _ok(f"COLMAP CUDA, {mode}", f"({n}/6 vues alignées)")
+            return 0
+        _ko(f"COLMAP CUDA, {mode}", f"{n}/6 vues alignées")
+    except Exception as e:  # noqa: BLE001
+        _ko("COLMAP CUDA (colmap.exe)", e)
+    return 1
+
+
 def verifier():
     """Renvoie 0 si tout fonctionne, 1 sinon."""
     from . import FORMAT_VERSION, __version__
@@ -92,6 +128,7 @@ def verifier():
         erreurs += 1
 
     tmp = tempfile.mkdtemp(prefix="venuecapture_verif_")
+    erreurs += _test_colmap_exe(tmp)
     try:
         import pycolmap
         imgs = os.path.join(tmp, "images")
