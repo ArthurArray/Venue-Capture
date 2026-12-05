@@ -53,11 +53,11 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
     var instruction: String {
         switch self {
         case .preparation:
-            return "Balayez lentement le sol et les murs pour que l'app les détecte, puis touchez le mur qui recevra le LED. Posez les mires au sol, à plus de 2 m de ce mur. Verrouillez l'exposition."
+            return "Balayez lentement le sol et les murs pour que l'app les détecte. Si vous savez déjà où ira le mur LED, touchez ce mur (facultatif : sinon il se choisit après coup). Posez les mires au sol, loin des murs candidats. Verrouillez l'exposition."
         case .echelle:
             return "Au-dessus de chaque mire, à environ 1,3 m : une photo de face, deux penchées, trois en tournant autour."
         case .maitresse:
-            return "Au sweet spot, à hauteur d'œil, téléphone à l'horizontale. Tout le mur LED et ses jonctions doivent être dans le cadre. Déclenchez quand le niveau est vert."
+            return "Au sweet spot, à hauteur d'œil, téléphone à l'horizontale, face au mur LED (ou à chaque mur candidat). Tout le mur et ses jonctions dans le cadre. Déclenchez quand le niveau est vert. Facultatif pour un scan destiné à Depence seul."
         case .bandes:
             return "Photographiez de face les zones sombres le long du mur LED : sol, plafond, murs latéraux, puis le mur LED. Le déclenchement est automatique quand l'angle et la distance sont bons."
         case .liaison:

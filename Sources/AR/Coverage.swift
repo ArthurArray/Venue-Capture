@@ -297,7 +297,8 @@ final class RoomModel {
 
     /// Le point appartient-il à la bande à prolonger de sa surface ?
     func inBand(_ p: SIMD3<Float>, surface: SurfaceKey, depth: Float) -> Bool {
-        guard isDefined else { return false }
+        // sans mur LED (lieu scanné avant l'installation, ou pour Depence) : tout le lieu en détail
+        guard isDefined else { return true }
         switch surface {
         case .mur_fond: return true
         case .sol, .plafond, .mur_gauche, .mur_droit:

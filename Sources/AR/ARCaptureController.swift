@@ -30,6 +30,8 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     @Published var aimGsdMm: Float?
     @Published var aimInBand = false
     @Published var bandProgress: [SurfaceKey: Double] = [:]
+    /// Sans mur LED : part du lieu couverte avec les critères de détail (passe « Détail »).
+    @Published var detailProgress: Double = 0
     @Published var venueProgress: Double = 0
     /// Surface masquée (m²) : vue nulle part, cachée par un objet. Il faut en faire le tour.
     @Published var maskedArea: Double = 0
@@ -361,12 +363,12 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     // MARK: Déclenchement
 
     private func shouldAutoCapture(now: TimeInterval, camera: ARCamera) -> Bool {
-        guard autoCapture, pass.allowsAuto, trackingOK, stable, !capturing, room.isDefined else { return false }
+        guard autoCapture, pass.allowsAuto, trackingOK, stable, !capturing else { return false }
         let d = settings.declenchement
         guard now - lastShotTime > d.intervalle_min_s else { return false }
         if let pp = peoplePct, pp > settings.personnes.bloquer_auto_pct { return false }
         if pass == .bandes {
-            guard let s = aimSurface, SurfaceKey.bandSurfaces.contains(s), aimInBand,
+            guard let s = aimSurface, SurfaceKey.bandSurfaces.contains(s) || !room.isDefined, aimInBand,
                   let ang = aimAngleDeg, ang <= Float(settings.couverture.bande_angle_max_deg),
                   let g = aimGsdMm, g <= Float(settings.couverture.bande_mm_par_px_max),
                   let dist = aimDistance else { return false }
@@ -696,6 +698,8 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         var bp: [SurfaceKey: Double] = [:]
         for (k, tot) in bandTotal where tot > 0 { bp[k] = Double(bandOk[k] ?? 0) / Double(tot) }
         bandProgress = bp
+        let allTot = bandTotal.values.reduce(0, +)
+        detailProgress = allTot > 0 ? Double(bandOk.values.reduce(0, +)) / Double(allTot) : 0
         venueProgress = venueTotal > 0 ? Double(venueOk) / Double(venueTotal) : 0
         let cs = settings.couverture.taille_cellule_m
         maskedArea = Double(masked) * cs * cs
