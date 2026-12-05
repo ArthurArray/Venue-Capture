@@ -22,6 +22,14 @@ struct PhotoRecord: Codable {
     var timestamp: Double
     var depth: String?
     var depth_size: [Int]?
+    /// Zone du lieu (format 2) et repère AR de la pose (change si le suivi a été redémarré).
+    var zone: Int?
+    var ar_frame: Int?
+    /// Distance de la surface visée au centre de l'image (m), si l'AR la connaît.
+    var aim_m: Double?
+    /// Masque des personnes (PNG, orientation du capteur, 255 = personne) et part de l'image couverte.
+    var people_mask: String?
+    var people_pct: Double?
 }
 
 /// Lieu où l'on capture : un dossier par capture dans Documents/Captures.
@@ -55,6 +63,11 @@ final class CaptureLibrary: ObservableObject {
         refresh()
         return store
     }
+
+    /// Rouvre une capture enregistrée pour la compléter.
+    func resume(_ folder: URL) -> CaptureStore? {
+        CaptureStore(resume: folder, settings: settings, sources: settingsSources)
+    }
 }
 
 /// Une capture en cours : photos, métadonnées, écriture de capture.json au fil de l'eau.
@@ -65,10 +78,21 @@ final class CaptureStore: ObservableObject {
     let imagesURL: URL
     let settings: CaptureSettings
     let sources: [String]
-    let created = Date()
+    let created: Date
+    let resumed: Bool
 
     @Published private(set) var photos: [PhotoRecord] = []
+    @Published var zones: [CaptureZone] = [CaptureZone(id: 0, name: "Salle")]
+    @Published var zone = 0
+    /// Repère AR courant : il change quand le suivi est redémarré sans relocalisation.
+    @Published var arFrame = 0
+    @Published var points: [RigPoint] = []
     var room: RoomModel?
+    /// Repère AR dans lequel le mur LED a été désigné.
+    var roomFrame: Int?
+    /// Mur LED relu d'une capture reprise (repère AR roomFrame).
+    var savedRoom: (point: SIMD3<Float>, normal: SIMD3<Float>, floorY: Float?, anchor: UUID?)?
+    private var nextIndex = 0
 
     private let ioQueue = DispatchQueue(label: "capture.io")
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
@@ -78,6 +102,8 @@ final class CaptureStore: ObservableObject {
         self.lidar = lidar
         self.settings = settings
         self.sources = sources
+        self.created = Date()
+        self.resumed = false
         let f = DateFormatter()
         f.dateFormat = "yyyyMMdd-HHmm"
         let safe = venue.isEmpty ? "lieu" : venue
@@ -88,6 +114,93 @@ final class CaptureStore: ObservableObject {
         try? FileManager.default.createDirectory(at: imagesURL, withIntermediateDirectories: true)
     }
 
+    /// Reprise : relit capture.json (format 1 ou 2).
+    init?(resume folder: URL, settings: CaptureSettings, sources: [String]) {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("capture.json")),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        self.folder = folder
+        self.imagesURL = folder.appendingPathComponent("images", isDirectory: true)
+        self.settings = settings
+        self.sources = sources
+        self.resumed = true
+        venue = dict["venue"] as? String ?? folder.lastPathComponent
+        lidar = dict["lidar"] as? Bool ?? false
+        created = (dict["created"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) } ?? Date()
+        let dec = JSONDecoder()
+        func decode<T: Decodable>(_ type: T.Type, _ obj: Any?) -> T? {
+            guard let obj = obj, let d = try? JSONSerialization.data(withJSONObject: obj) else { return nil }
+            return try? dec.decode(type, from: d)
+        }
+        photos = decode([PhotoRecord].self, dict["images"]) ?? []
+        if let z = decode([CaptureZone].self, dict["zones"]), !z.isEmpty { zones = z }
+        points = decode([RigPoint].self, dict["points"]) ?? []
+        zone = dict["current_zone"] as? Int ?? photos.last?.zone ?? 0
+        arFrame = dict["current_ar_frame"] as? Int ?? photos.last?.ar_frame ?? 0
+        if let r = dict["room_ar"] as? [String: Any], let p = r["led_point_ar"] as? [Double],
+           let n = r["led_normal_ar"] as? [Double], p.count == 3, n.count == 3 {
+            savedRoom = (SIMD3(Float(p[0]), Float(p[1]), Float(p[2])), SIMD3(Float(n[0]), Float(n[1]), Float(n[2])),
+                         (r["floor_y_ar"] as? Double).map { Float($0) },
+                         (r["led_anchor"] as? String).flatMap { UUID(uuidString: $0) })
+            roomFrame = r["ar_frame"] as? Int ?? 0
+        }
+        nextIndex = (photos.compactMap { Int($0.file.prefix(4)) }.max() ?? -1) + 1
+        try? FileManager.default.createDirectory(at: imagesURL, withIntermediateDirectories: true)
+    }
+
+    // MARK: Zones et repères AR
+
+    func addZone(_ name: String) -> CaptureZone {
+        let z = CaptureZone(id: (zones.map(\.id).max() ?? -1) + 1, name: name)
+        zones.append(z)
+        return z
+    }
+
+    var zoneName: String { zones.first { $0.id == zone }?.name ?? "Zone \(zone)" }
+
+    /// Nouveau repère AR (suivi redémarré sans relocalisation).
+    func newARFrame() {
+        arFrame = max(arFrame, photos.compactMap(\.ar_frame).max() ?? 0) + 1
+        writeJSON()
+    }
+
+    func worldMapURL(_ frame: Int) -> URL { folder.appendingPathComponent("carte_ar_\(frame).arworldmap") }
+
+    func saveWorldMap(_ map: ARWorldMap, frame: Int) {
+        ioQueue.async { [weak self] in
+            guard let self = self,
+                  let data = try? NSKeyedArchiver.archivedData(withRootObject: map, requiringSecureCoding: true)
+            else { return }
+            try? data.write(to: self.worldMapURL(frame), options: .atomic)
+        }
+    }
+
+    func loadWorldMap(_ frame: Int) -> ARWorldMap? {
+        guard let data = try? Data(contentsOf: worldMapURL(frame)) else { return nil }
+        return try? NSKeyedUnarchiver.unarchivedObject(ofClass: ARWorldMap.self, from: data)
+    }
+
+    /// Photos prises dans un repère AR (pour reconstruire la couverture).
+    func photos(inFrame f: Int) -> [PhotoRecord] { photos.filter { ($0.ar_frame ?? 0) == f } }
+
+    // MARK: Points d'accroche
+
+    func upsert(_ p: RigPoint) {
+        if let i = points.firstIndex(where: { $0.id == p.id }) { points[i] = p } else { points.append(p) }
+        writeJSON()
+    }
+
+    func removePoint(_ id: String) {
+        points.removeAll { $0.id == id }
+        writeJSON()
+    }
+
+    func nextPointName(_ kind: RigPoint.Kind) -> String {
+        let prefix = kind == .point ? "P" : "IPN"
+        var n = points.filter { $0.kind == kind }.count + 1
+        while points.contains(where: { $0.name == "\(prefix)\(n)" }) { n += 1 }
+        return "\(prefix)\(n)"
+    }
+
     func count(_ pass: CapturePass) -> Int { photos.filter { $0.pass == pass.rawValue }.count }
 
     func count(surface: SurfaceKey) -> Int {
@@ -96,8 +209,9 @@ final class CaptureStore: ObservableObject {
 
     /// Enregistre une photo (JPEG + métadonnées). L'écriture se fait hors du fil principal.
     func save(frame: ARFrame, pass: CapturePass, surface: SurfaceKey?, quality: FrameQuality,
-              depthFrame: ARFrame?, completion: @escaping (PhotoRecord) -> Void) {
-        let index = photos.count
+              depthFrame: ARFrame?, aim: Float? = nil, peopleMask: CVPixelBuffer? = nil, completion: @escaping (PhotoRecord) -> Void) {
+        let index = nextIndex
+        nextIndex += 1
         let name = String(format: "%04d_%@", index, pass.rawValue)
         let cam = frame.camera
         let t = cam.transform
@@ -118,7 +232,8 @@ final class CaptureStore: ObservableObject {
             size: [Int(res.width), Int(res.height)],
             sharpness: quality.sharpness, clipped_pct: quality.clippedPct,
             tracking: Self.trackingName(cam.trackingState),
-            timestamp: frame.timestamp, depth: nil, depth_size: nil)
+            timestamp: frame.timestamp, depth: nil, depth_size: nil, zone: zone, ar_frame: arFrame,
+            aim_m: aim.map { Double($0) })
 
         let pixelBuffer = frame.capturedImage
         let depthMap = (lidar && settings.lidar.enregistrer_profondeur) ? depthFrame?.sceneDepth?.depthMap : nil
@@ -130,6 +245,14 @@ final class CaptureStore: ObservableObject {
             let opts = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.92]
             if let jpeg = self.ciContext.jpegRepresentation(of: image, colorSpace: cs, options: opts) {
                 try? jpeg.write(to: self.imagesURL.appendingPathComponent(rec.file))
+            }
+            if let mask = peopleMask, let (png, pct) = Self.maskPNG(mask), pct > 0 {
+                let mn = name + "_personnes.png"
+                try? png.write(to: self.imagesURL.appendingPathComponent(mn))
+                rec.people_mask = mn
+                rec.people_pct = pct
+            } else if peopleMask != nil {
+                rec.people_pct = 0
             }
             if let depth = depthMap, let (data, w, h) = Self.float32Data(depth) {
                 let dn = name + "_depth.f32"
@@ -145,12 +268,20 @@ final class CaptureStore: ObservableObject {
         }
     }
 
-    /// Supprime la dernière photo (bouton « Annuler »).
-    func removeLast() {
-        guard let last = photos.popLast() else { return }
+    /// Supprime la dernière photo (bouton « Annuler »), et la visée qui l'utilisait.
+    @discardableResult
+    func removeLast() -> PhotoRecord? {
+        guard let last = photos.popLast() else { return nil }
+        for i in points.indices {
+            for e in points[i].ends.indices {
+                points[i].ends[e].sightings.removeAll { $0.photo == last.file }
+            }
+        }
         try? FileManager.default.removeItem(at: imagesURL.appendingPathComponent(last.file))
         if let d = last.depth { try? FileManager.default.removeItem(at: imagesURL.appendingPathComponent(d)) }
+        if let m = last.people_mask { try? FileManager.default.removeItem(at: imagesURL.appendingPathComponent(m)) }
         writeJSON()
+        return last
     }
 
     func writeJSON() {
@@ -160,6 +291,18 @@ final class CaptureStore: ObservableObject {
             roomDict = ["led_point_ar": [r.ledPoint.x, r.ledPoint.y, r.ledPoint.z].map { Double($0) },
                         "led_normal_ar": [r.ledNormal.x, r.ledNormal.y, r.ledNormal.z].map { Double($0) }]
             if let fy = r.floorY { roomDict["floor_y_ar"] = Double(fy) }
+            roomDict["ar_frame"] = roomFrame ?? 0
+            if let a = r.ledAnchorID { roomDict["led_anchor"] = a.uuidString }
+        } else if let sr = savedRoom {
+            roomDict = ["led_point_ar": [sr.point.x, sr.point.y, sr.point.z].map { Double($0) },
+                        "led_normal_ar": [sr.normal.x, sr.normal.y, sr.normal.z].map { Double($0) },
+                        "ar_frame": roomFrame ?? 0]
+            if let fy = sr.floorY { roomDict["floor_y_ar"] = Double(fy) }
+            if let a = sr.anchor { roomDict["led_anchor"] = a.uuidString }
+        }
+        func json<T: Encodable>(_ v: T) -> Any? {
+            guard let d = try? JSONEncoder().encode(v) else { return nil }
+            return try? JSONSerialization.jsonObject(with: d)
         }
         let images: [[String: Any]] = photos.compactMap {
             guard let data = try? JSONEncoder().encode($0) else { return nil }
@@ -182,6 +325,12 @@ final class CaptureStore: ObservableObject {
             "settings": settings.asDictionary(),
             "settings_sources": sources,
             "images": images,
+            "zones": json(zones) ?? [Any](),
+            "points": json(points) ?? [Any](),
+            "current_zone": zone,
+            "current_ar_frame": arFrame,
+            "ar_frames": "Chaque photo porte ar_frame : les poses d'un même repère sont cohérentes entre elles. "
+                + "Un nouveau repère commence quand le suivi est redémarré (ascenseur, reprise sans relocalisation).",
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted, .sortedKeys])
         else { return }
@@ -214,6 +363,36 @@ final class CaptureStore: ObservableObject {
             @unknown default: return "limité"
             }
         }
+    }
+
+    /// Part de l'image occupée par des personnes (%), échantillonnée.
+    static func peoplePercent(_ buffer: CVPixelBuffer, step: Int = 4) -> Double {
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return 0 }
+        let w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeight(buffer)
+        let bpr = CVPixelBufferGetBytesPerRow(buffer)
+        let p = base.assumingMemoryBound(to: UInt8.self)
+        var n = 0, k = 0
+        for y in stride(from: 0, to: h, by: step) {
+            for x in stride(from: 0, to: w, by: step) {
+                k += 1
+                if p[y * bpr + x] != 0 { n += 1 }
+            }
+        }
+        return k > 0 ? Double(n) / Double(k) * 100 : 0
+    }
+
+    /// Masque des personnes en PNG (gris 8 bits, 255 = personne) et part couverte (%).
+    private static func maskPNG(_ buffer: CVPixelBuffer) -> (Data, Double)? {
+        let pct = peoplePercent(buffer, step: 1)
+        guard pct > 0 else { return (Data(), 0) }
+        let image = CIImage(cvPixelBuffer: buffer)
+        let ctx = CIContext()
+        guard let cg = ctx.createCGImage(image, from: image.extent, format: .L8,
+                                         colorSpace: CGColorSpaceCreateDeviceGray()) else { return nil }
+        guard let png = UIImage(cgImage: cg).pngData() else { return nil }
+        return (png, pct)
     }
 
     private static func float32Data(_ buffer: CVPixelBuffer) -> (Data, Int, Int)? {

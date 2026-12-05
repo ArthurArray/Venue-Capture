@@ -1,5 +1,5 @@
 {
-  "_lisez_moi": "Réglages par défaut de l'app Capture. Ne pas modifier ce fichier : copier les valeurs à changer dans capture_settings.json, dans le dossier de l'app (app Fichiers > Sur mon iPhone > Capture LED Wall). Seules les clés présentes y sont remplacées.",
+  "_lisez_moi": "Réglages par défaut de l'app Venue Capture. Ne pas modifier ce fichier : copier les valeurs à changer dans capture_settings.json, dans le dossier de l'app (app Fichiers > Sur mon iPhone > Capture LED Wall). Seules les clés présentes y sont remplacées.",
 
   "mires": {
     "dictionnaire": "DICT_5X5_100",
@@ -21,7 +21,10 @@
     "lieu_angle_max_deg": 60.0,
     "lieu_vues_min": 2,
     "marge_image": 0.04,
-    "opacite": 0.45
+    "opacite": 0.45,
+    "occultation_profondeur": true,
+    "occultation_tolerance_m": 0.15,
+    "_aide_occultation": "Zones masquées (violet) : dans le champ mais cachées par un objet. Les surfaces détectées servent toujours d'écran ; sur un iPhone à LiDAR, occultation_profondeur ajoute la profondeur mesurée en direct (rien n'est enregistré hors mode LiDAR). Portée environ 5 m."
   },
 
   "declenchement": {
@@ -52,5 +55,30 @@
   "lidar": {
     "disponible_par_defaut": false,
     "enregistrer_profondeur": true
+  },
+
+  "reprise": {
+    "carte_ar_toutes_les_n_photos": 10,
+    "_aide": "La carte AR est enregistrée toutes les n photos et à chaque pause, pour reprendre une capture interrompue au même endroit."
+  },
+
+  "zones": {
+    "modeles": ["Salle", "Fosse", "Scène", "Gradins bas", "Gradins haut", "Grill", "Passerelles", "Extérieur"],
+    "_aide": "Noms proposés pour les zones d'un lieu sur plusieurs niveaux. Un nom libre reste possible."
+  },
+
+  "accroches": {
+    "angle_min_deg": 6.0,
+    "base_min_m": 0.8,
+    "ecart_max_m": 0.10,
+    "portee_impact_max_m": 8.0,
+    "_aide": "Points d'accroche et IPN : chaque point est visé depuis deux endroits au moins. angle_min_deg = écart d'angle minimal entre deux visées, base_min_m = déplacement minimal, ecart_max_m = écart toléré entre les visées."
+  },
+
+  "personnes": {
+    "masquer": true,
+    "alerte_pct": 1.0,
+    "bloquer_auto_pct": 1.0,
+    "_aide": "Personnes : l'app enregistre avec chaque photo un masque des personnes (iPhone XS et plus récent) ; le traitement ignore ces zones. alerte_pct : part de l'image occupée par des personnes au-delà de laquelle l'app prévient ; bloquer_auto_pct : au-delà, le déclenchement automatique attend."
   }
 }

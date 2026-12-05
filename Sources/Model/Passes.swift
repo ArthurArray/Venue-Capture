@@ -22,7 +22,7 @@ enum SurfaceKey: String, Codable, CaseIterable {
 
 /// Les passes du protocole, dans l'ordre.
 enum CapturePass: String, Codable, CaseIterable, Identifiable {
-    case preparation, echelle, maitresse, bandes, liaison, entree
+    case preparation, echelle, maitresse, bandes, liaison, entree, accroches
 
     var id: String { rawValue }
 
@@ -34,6 +34,7 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
         case .bandes: return "Bandes à prolonger"
         case .liaison: return "Liaison"
         case .entree: return "Mur d'entrée"
+        case .accroches: return "Points d'accroche et IPN"
         }
     }
 
@@ -45,6 +46,7 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
         case .bandes: return "Bandes"
         case .liaison: return "Liaison"
         case .entree: return "Entrée"
+        case .accroches: return "Accroches"
         }
     }
 
@@ -62,6 +64,8 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
             return "Marchez lentement du sweet spot vers le mur LED en regardant tout autour. L'app déclenche tous les 50 cm. Visez les zones sombres."
         case .entree:
             return "Retournez-vous au milieu de la salle et photographiez le mur opposé au LED."
+        case .accroches:
+            return "Visez un point d'accroche (ou une extrémité d'IPN) avec la croix et déclenchez. Déplacez-vous d'au moins 1 m sur le côté, visez le même point et déclenchez encore. Validez quand l'écart est vert."
         }
     }
 

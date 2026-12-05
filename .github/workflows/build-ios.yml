@@ -30,27 +30,27 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild \
-            -project CaptureLEDWall.xcodeproj \
-            -scheme CaptureLEDWall \
+            -project VenueCapture.xcodeproj \
+            -scheme VenueCapture \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build 2>&1 | tee build.log | grep -E "error:|warning:|BUILD" || true
-          test -d build/Build/Products/Release-iphoneos/CaptureLEDWall.app
+          test -d build/Build/Products/Release-iphoneos/VenueCapture.app
 
       - name: Paquet IPA
         run: |
           VERSION=$(grep -m1 'MARKETING_VERSION: "' project.yml | sed 's/.*"\(.*\)".*/\1/')
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/CaptureLEDWall.app Payload/
-          zip -qry "CaptureLEDWall-${VERSION}-${GITHUB_RUN_NUMBER}.ipa" Payload
+          cp -R build/Build/Products/Release-iphoneos/VenueCapture.app Payload/
+          zip -qry "VenueCapture-${VERSION}-${GITHUB_RUN_NUMBER}.ipa" Payload
           ls -la *.ipa
 
       - uses: actions/upload-artifact@v4
         with:
-          name: CaptureLEDWall-ipa
+          name: VenueCapture-ipa
           path: "*.ipa"
 
       - uses: actions/upload-artifact@v4

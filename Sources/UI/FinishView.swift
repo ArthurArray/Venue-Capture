@@ -34,6 +34,16 @@ struct FinishView: View {
         out.append(Check(ok: store.count(.entree) > 0 || !s.passes.mur_entree_obligatoire,
                          text: "Mur d'entrée : \(store.count(.entree)) photos"
                             + (store.count(.entree) == 0 ? " (profondeur estimée)" : "")))
+        if store.zones.count > 1 {
+            let frames = Set(store.photos.map { $0.ar_frame ?? 0 }).count
+            out.append(Check(ok: true, text: "Zones : " + store.zones.map(\.name).joined(separator: ", ")
+                             + (frames > 1 ? " (\(frames) repères AR, à relier par mires ou liaison)" : "")))
+        }
+        if !store.points.isEmpty {
+            let complete = store.points.filter { p in p.ends.allSatisfy { $0.sightings.count >= 2 || $0.ar_point != nil } }
+            out.append(Check(ok: complete.count == store.points.count,
+                             text: "Points d'accroche : \(complete.count) / \(store.points.count) bien visés"))
+        }
         return out
     }
 

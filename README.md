@@ -1,8 +1,39 @@
-# Capture LED Wall — app iPhone (Capture 0.1.0)
+# Venue Capture — app iPhone 0.2.1
+
+Venue Capture regroupe l'app iPhone (ce dépôt) et le traitement sur le media server
+(`ledcap`, commande `python -m ledcap`). Le paquet produit garde l'extension `.ledcap`,
+lue par l'add-on Blender LED Wall. Jusqu'à la 0.2.0, l'app s'appelait « Capture LED Wall ».
 
 App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
-`images/` + `capture.json` (format de capture 1), lu tel quel par `python -m ledcap`
-(ledcap-build ≥ 0.2.0).
+`images/` + `capture.json` (format de capture 2), lu tel quel par `python -m ledcap`
+(ledcap-build ≥ 0.3.0 ; le format 1 de l'app 0.1 reste lu).
+
+## Nouveautés de la 0.2
+- **Reprise d'une capture interrompue** : bouton ▶︎ à côté d'une capture enregistrée. L'app
+  enregistre sa carte AR toutes les 10 photos et à chaque pause ; à la reprise, retournez là où
+  vous étiez et filmez lentement : elle se recale et restaure la carte de couverture. Si le
+  recalage échoue, « Nouveau repère » repart de zéro pour la couverture, les photos déjà prises
+  restent utilisées.
+- **Zones** (lieux sur plusieurs niveaux : fosse, scène, gradins, grill, passerelles…) : bouton de
+  zone en haut de l'écran. En marchant d'une zone à l'autre, on continue simplement. Après un
+  ascenseur, cocher « Redémarrer le suivi » : un nouveau repère AR commence, relié aux autres
+  au traitement par les mires et les photos communes.
+- **Points d'accroche et IPN** (passe « Accroches ») : on vise un point avec la croix depuis deux
+  endroits distants d'au moins 1 m ; l'app calcule sa position et affiche l'angle et l'écart entre
+  les visées (vert = bon). Une poutre IPN = deux extrémités visées. Les repères sont nommés (P1,
+  IPN1…, modifiables) et exportés jusqu'à Blender et Depence.
+- La couverture tient compte des surfaces détectées après les photos, et « Annuler » la recalcule.
+- **Zones masquées (violet)** : une zone dans le champ d'une photo mais cachée par un objet
+  (pilier, enceinte, régie…) passe en violet tant qu'aucune photo ne la voit vraiment : il faut
+  faire le tour de l'objet. Les surfaces détectées servent toujours d'écran ; sur un iPhone à
+  LiDAR, la profondeur mesurée en direct repère aussi les objets (portée ~5 m, rien n'est
+  enregistré hors mode LiDAR ; réglage `occultation_profondeur`).
+- Légende de la carte : non couvert (sombre), à compléter (orange), couvert (vert), masqué (violet).
+- **Personnes** : avec chaque photo, l'app enregistre un masque des personnes (segmentation
+  ARKit, iPhone XS et plus récents). Le traitement ignore ces zones pour l'alignement et les
+  textures. « Personne dans le champ » s'affiche au viseur et le déclenchement automatique
+  attend que le champ soit libre. Une personne immobile longtemps au même endroit cache ce qui
+  est derrière elle : il faut photographier cette zone une fois libre. Réglages : `personnes`.
 
 ## Ce que fait la 0.1.0
 - Réalité augmentée ARKit : chaque photo est située (position, orientation, gravité).
@@ -19,17 +50,17 @@ App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
 
 ## Compiler et installer (Mac + Xcode)
 1. Installer Xcode (App Store) et XcodeGen : `brew install xcodegen`.
-2. Dans ce dossier : `xcodegen` → ouvre `CaptureLEDWall.xcodeproj`.
-3. Cible CaptureLEDWall > Signing & Capabilities : choisir votre équipe (un Apple ID gratuit suffit ;
-   l'app doit alors être réinstallée tous les 7 jours). Changer l'identifiant `fr.ledwall.capture` si Xcode le refuse.
+2. Dans ce dossier : `xcodegen` → ouvre `VenueCapture.xcodeproj`.
+3. Cible VenueCapture > Signing & Capabilities : choisir votre équipe (un Apple ID gratuit suffit ;
+   l'app doit alors être réinstallée tous les 7 jours). Changer l'identifiant `fr.venuecapture.app` si Xcode le refuse.
 4. Brancher l'iPhone, activer le mode développeur (Réglages > Confidentialité et sécurité), lancer (⌘R).
 
-Sans XcodeGen : créer un projet iOS App SwiftUI nommé CaptureLEDWall, y glisser `Sources/` et
+Sans XcodeGen : créer un projet iOS App SwiftUI nommé VenueCapture, y glisser `Sources/` et
 `Resources/`, et recopier les clés Info.plist listées dans `project.yml`.
 
 ## Réglages
 Tous les seuils sont dans `Resources/capture_defaults.json`. Sur le téléphone, on les surcharge
-sans recompiler : app Fichiers > Sur mon iPhone > Capture LED Wall, renommer
+sans recompiler : app Fichiers > Sur mon iPhone > Venue Capture, renommer
 `capture_settings_exemple.json` en `capture_settings.json` et modifier les valeurs voulues.
 Les réglages utilisés sont recopiés dans chaque `capture.json`.
 
@@ -39,24 +70,28 @@ Les réglages utilisés sont recopiés dans chaque `capture.json`.
 | `App/Version.swift` | version de l'app et du format de capture |
 | `Model/Settings.swift` | lecture et fusion des réglages |
 | `Model/Passes.swift` | passes, consignes, surfaces |
+| `Model/Rigging.swift` | points d'accroche, visées, triangulation, zones |
 | `AR/Coverage.swift` | grille de couverture par surface, repère du mur LED, bandes |
 | `AR/ARCaptureController.swift` | session AR, visée, déclenchement, carte de couverture |
 | `Capture/CaptureStore.swift` | photos, capture.json, zip |
 | `Capture/FrameQuality.swift` | netteté et écrêtage |
 | `UI/` | écrans (accueil, capture, bilan) |
 
-## Limites connues de la 0.1.0
-- Code non encore compilé ni testé sur iPhone : la première compilation peut demander des corrections.
-- La couverture ignore les occultations (un poteau devant un mur ne crée pas d'ombre sur la carte).
+## Limites connues
+- Compilé (Xcode 26.6) mais pas encore essayé sur un iPhone.
+- Sans LiDAR, seuls les murs, sols et plafonds détectés masquent : un pilier isolé n'est pas vu.
+- La carte ne se peint que sur les surfaces qu'ARKit détecte, à environ 5 m au plus : un plafond
+  d'arène ne s'affiche pas depuis la fosse (le photographier reste utile au traitement).
 - Les surfaces sont celles qu'ARKit détecte en plans ; un mur peu texturé peut tarder à apparaître.
-- Pas encore de reprise d'une capture interrompue, ni de sessions multi-niveaux (prévu en 0.2).
+- La reprise dépend du recalage ARKit : il faut revenir dans une partie déjà filmée, avec la même lumière.
+- Les points d'accroche très hauts (> 15 m) demandent des visées espacées de plusieurs mètres.
 - L'interface reste en portrait ; pour la photo maîtresse on tourne le téléphone à l'horizontale.
 
 ## Installer sans Xcode (compilation GitHub + Sideloadly)
 
 Chaque push sur le dépôt compile l'app sur un Mac de GitHub (macOS 26, Xcode 26) et produit une IPA non signée.
 
-1. Dans l'onglet **Actions** du dépôt, ouvrir la dernière compilation verte et télécharger l'artefact `CaptureLEDWall-ipa` (un zip contenant l'IPA). Dézipper.
+1. Dans l'onglet **Actions** du dépôt, ouvrir la dernière compilation verte et télécharger l'artefact `VenueCapture-ipa` (un zip contenant l'IPA). Dézipper.
 2. Installer [Sideloadly](https://sideloadly.io) sur le Mac.
 3. Brancher l'iPhone en USB, le déverrouiller et accepter « Faire confiance à cet ordinateur ».
 4. Dans Sideloadly : glisser l'IPA, choisir l'iPhone, saisir son identifiant Apple (un compte gratuit suffit), cliquer sur Start.
