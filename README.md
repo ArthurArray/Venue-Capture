@@ -1,4 +1,4 @@
-# Venue Capture — app iPhone 0.2.1
+# Venue Capture — app iPhone 0.2.2
 
 Venue Capture regroupe l'app iPhone (ce dépôt) et le traitement sur le media server
 (`ledcap`, commande `python -m ledcap`). Le paquet produit garde l'extension `.ledcap`,
