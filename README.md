@@ -25,6 +25,11 @@ App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
   LiDAR, la profondeur mesurée en direct repère aussi les objets (portée ~5 m, rien n'est
   enregistré hors mode LiDAR ; réglage `occultation_profondeur`).
 - Légende de la carte : non couvert (sombre), à compléter (orange), couvert (vert), masqué (violet).
+- **Personnes** : avec chaque photo, l'app enregistre un masque des personnes (segmentation
+  ARKit, iPhone XS et plus récents). Le traitement ignore ces zones pour l'alignement et les
+  textures. « Personne dans le champ » s'affiche au viseur et le déclenchement automatique
+  attend que le champ soit libre. Une personne immobile longtemps au même endroit cache ce qui
+  est derrière elle : il faut photographier cette zone une fois libre. Réglages : `personnes`.
 
 ## Ce que fait la 0.1.0
 - Réalité augmentée ARKit : chaque photo est située (position, orientation, gravité).

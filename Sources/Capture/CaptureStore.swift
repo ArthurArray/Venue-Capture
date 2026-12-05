@@ -27,6 +27,9 @@ struct PhotoRecord: Codable {
     var ar_frame: Int?
     /// Distance de la surface visée au centre de l'image (m), si l'AR la connaît.
     var aim_m: Double?
+    /// Masque des personnes (PNG, orientation du capteur, 255 = personne) et part de l'image couverte.
+    var people_mask: String?
+    var people_pct: Double?
 }
 
 /// Lieu où l'on capture : un dossier par capture dans Documents/Captures.
@@ -206,7 +209,7 @@ final class CaptureStore: ObservableObject {
 
     /// Enregistre une photo (JPEG + métadonnées). L'écriture se fait hors du fil principal.
     func save(frame: ARFrame, pass: CapturePass, surface: SurfaceKey?, quality: FrameQuality,
-              depthFrame: ARFrame?, aim: Float? = nil, completion: @escaping (PhotoRecord) -> Void) {
+              depthFrame: ARFrame?, aim: Float? = nil, peopleMask: CVPixelBuffer? = nil, completion: @escaping (PhotoRecord) -> Void) {
         let index = nextIndex
         nextIndex += 1
         let name = String(format: "%04d_%@", index, pass.rawValue)
@@ -243,6 +246,14 @@ final class CaptureStore: ObservableObject {
             if let jpeg = self.ciContext.jpegRepresentation(of: image, colorSpace: cs, options: opts) {
                 try? jpeg.write(to: self.imagesURL.appendingPathComponent(rec.file))
             }
+            if let mask = peopleMask, let (png, pct) = Self.maskPNG(mask), pct > 0 {
+                let mn = name + "_personnes.png"
+                try? png.write(to: self.imagesURL.appendingPathComponent(mn))
+                rec.people_mask = mn
+                rec.people_pct = pct
+            } else if peopleMask != nil {
+                rec.people_pct = 0
+            }
             if let depth = depthMap, let (data, w, h) = Self.float32Data(depth) {
                 let dn = name + "_depth.f32"
                 try? data.write(to: self.imagesURL.appendingPathComponent(dn))
@@ -268,6 +279,7 @@ final class CaptureStore: ObservableObject {
         }
         try? FileManager.default.removeItem(at: imagesURL.appendingPathComponent(last.file))
         if let d = last.depth { try? FileManager.default.removeItem(at: imagesURL.appendingPathComponent(d)) }
+        if let m = last.people_mask { try? FileManager.default.removeItem(at: imagesURL.appendingPathComponent(m)) }
         writeJSON()
         return last
     }
@@ -351,6 +363,36 @@ final class CaptureStore: ObservableObject {
             @unknown default: return "limité"
             }
         }
+    }
+
+    /// Part de l'image occupée par des personnes (%), échantillonnée.
+    static func peoplePercent(_ buffer: CVPixelBuffer, step: Int = 4) -> Double {
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return 0 }
+        let w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeight(buffer)
+        let bpr = CVPixelBufferGetBytesPerRow(buffer)
+        let p = base.assumingMemoryBound(to: UInt8.self)
+        var n = 0, k = 0
+        for y in stride(from: 0, to: h, by: step) {
+            for x in stride(from: 0, to: w, by: step) {
+                k += 1
+                if p[y * bpr + x] != 0 { n += 1 }
+            }
+        }
+        return k > 0 ? Double(n) / Double(k) * 100 : 0
+    }
+
+    /// Masque des personnes en PNG (gris 8 bits, 255 = personne) et part couverte (%).
+    private static func maskPNG(_ buffer: CVPixelBuffer) -> (Data, Double)? {
+        let pct = peoplePercent(buffer, step: 1)
+        guard pct > 0 else { return (Data(), 0) }
+        let image = CIImage(cvPixelBuffer: buffer)
+        let ctx = CIContext()
+        guard let cg = ctx.createCGImage(image, from: image.extent, format: .L8,
+                                         colorSpace: CGColorSpaceCreateDeviceGray()) else { return nil }
+        guard let png = UIImage(cgImage: cg).pngData() else { return nil }
+        return (png, pct)
     }
 
     private static func float32Data(_ buffer: CVPixelBuffer) -> (Data, Int, Int)? {

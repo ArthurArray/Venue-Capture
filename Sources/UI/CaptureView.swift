@@ -254,6 +254,9 @@ struct Crosshair: View {
                             .font(.caption2)
                     }
                     if !controller.stable { Text("Ralentissez").font(.caption2) }
+                    if let pp = controller.peoplePct, pp > s.personnes.alerte_pct {
+                        Text("Personne dans le champ").font(.caption2.weight(.bold)).foregroundStyle(.yellow)
+                    }
                 }
                 .padding(6)
                 .background((controller.pass == .bandes && controller.aimInBand

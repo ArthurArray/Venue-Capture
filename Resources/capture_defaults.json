@@ -73,5 +73,12 @@
     "ecart_max_m": 0.10,
     "portee_impact_max_m": 8.0,
     "_aide": "Points d'accroche et IPN : chaque point est visé depuis deux endroits au moins. angle_min_deg = écart d'angle minimal entre deux visées, base_min_m = déplacement minimal, ecart_max_m = écart toléré entre les visées."
+  },
+
+  "personnes": {
+    "masquer": true,
+    "alerte_pct": 1.0,
+    "bloquer_auto_pct": 1.0,
+    "_aide": "Personnes : l'app enregistre avec chaque photo un masque des personnes (iPhone XS et plus récent) ; le traitement ignore ces zones. alerte_pct : part de l'image occupée par des personnes au-delà de laquelle l'app prévient ; bloquer_auto_pct : au-delà, le déclenchement automatique attend."
   }
 }

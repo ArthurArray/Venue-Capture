@@ -59,6 +59,12 @@ struct CaptureSettings: Codable {
         var enregistrer_profondeur: Bool
     }
 
+    struct Personnes: Codable {
+        var masquer: Bool
+        var alerte_pct: Double
+        var bloquer_auto_pct: Double
+    }
+
     struct Reprise: Codable {
         var carte_ar_toutes_les_n_photos: Int
     }
@@ -83,6 +89,7 @@ struct CaptureSettings: Codable {
     var reprise: Reprise
     var zones: Zones
     var accroches: Accroches
+    var personnes: Personnes
 
     static let overrideFileName = "capture_settings.json"
 

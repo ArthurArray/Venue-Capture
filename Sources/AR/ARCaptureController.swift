@@ -33,6 +33,9 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     @Published var venueProgress: Double = 0
     /// Surface masquée (m²) : vue nulle part, cachée par un objet. Il faut en faire le tour.
     @Published var maskedArea: Double = 0
+    /// Part de l'image occupée par des personnes (%), nil si la segmentation est indisponible.
+    @Published var peoplePct: Double?
+    private(set) var peopleSegmentation = false
     @Published var surfacesFound = 0
     @Published var stable = false
     /// Reprise : ARKit cherche à se recaler sur la carte enregistrée.
@@ -115,6 +118,18 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             // profondeur en direct : zones masquées ; enregistrée seulement en mode LiDAR
             config.frameSemantics.insert(.sceneDepth)
         }
+        // personnes : masque enregistré avec chaque photo, ignoré par le traitement
+        if settings.personnes.masquer,
+           ARWorldTrackingConfiguration.supportsFrameSemantics(.personSegmentation) {
+            var want = config.frameSemantics
+            want.insert(.personSegmentation)
+            if !ARWorldTrackingConfiguration.supportsFrameSemantics(want) && !store.lidar {
+                // combinaison refusée : les personnes passent avant la profondeur en direct
+                want.remove(.sceneDepth)
+            }
+            if ARWorldTrackingConfiguration.supportsFrameSemantics(want) { config.frameSemantics = want }
+        }
+        peopleSegmentation = config.frameSemantics.contains(.personSegmentation)
         if store.lidar && lidarSupported {
             if ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) {
                 config.sceneReconstruction = .mesh
@@ -293,6 +308,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             updateTracking(cam.trackingState)
             updateLevel(t)
             updateAim(frame)
+            peoplePct = peopleSegmentation ? frame.segmentationBuffer.map { CaptureStore.peoplePercent($0) } : nil
             let d = settings.declenchement
             stable = linSpeed < Float(d.vitesse_max_m_s) && angSpeedDeg < Float(d.rotation_max_deg_s)
             if shouldAutoCapture(now: now, camera: cam) { capture(auto: true) }
@@ -348,6 +364,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         guard autoCapture, pass.allowsAuto, trackingOK, stable, !capturing, room.isDefined else { return false }
         let d = settings.declenchement
         guard now - lastShotTime > d.intervalle_min_s else { return false }
+        if let pp = peoplePct, pp > settings.personnes.bloquer_auto_pct { return false }
         if pass == .bandes {
             guard let s = aimSurface, SurfaceKey.bandSurfaces.contains(s), aimInBand,
                   let ang = aimAngleDeg, ang <= Float(settings.couverture.bande_angle_max_deg),
@@ -442,14 +459,20 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
                               height: Float(frame.camera.imageResolution.height))
         let ray = pass == .accroches ? centerRay(frame) : nil
         let depthView = Self.depthView(sceneView.session.currentFrame ?? lastDepthFrame)
+        let peopleMask = peopleSegmentation
+            ? (frame.segmentationBuffer ?? sceneView.session.currentFrame?.segmentationBuffer) : nil
         store.save(frame: frame, pass: pass, surface: surface, quality: quality,
-                   depthFrame: lastDepthFrame, aim: aimDistance ?? hit.map { simd_length($0 - self.cameraPosition) }) { [weak self] rec in
+                   depthFrame: lastDepthFrame, aim: aimDistance ?? hit.map { simd_length($0 - self.cameraPosition) },
+                   peopleMask: peopleMask) { [weak self] rec in
             guard let self = self else { return }
             self.frameCameras.append(cam)
             let occ = Array(self.coverages.values)
             for c in self.coverages.values { c.integrate(cam, rules: self.rules, occluders: occ, depth: depthView) }
             if let ray = ray { self.addSighting(origin: ray.0, dir: ray.1, hit: hit, photo: rec.file) }
             self.capturing = false
+            if let pp = rec.people_pct, pp > self.settings.personnes.alerte_pct {
+                self.message = String(format: "Personne dans le champ (%.0f %% de l'image) : la zone sera ignorée, reprenez-la quand elle est libre.", pp)
+            }
             if !auto { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
             self.photosSinceMap += 1
             if self.photosSinceMap >= max(1, self.settings.reprise.carte_ar_toutes_les_n_photos) {
