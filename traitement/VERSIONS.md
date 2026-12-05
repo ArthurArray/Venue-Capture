@@ -6,15 +6,43 @@ Les documents (fiche, mires) prennent une lettre de révision (rév. A, B, C…)
 
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
-| Add-on Blender `ledwall_extension` | 0.6.2 | format .ledcap 1 (points d'accroche et plan coté lus) |
-| Venue Capture, traitement (`ledcap-build`) | 0.4.1 | lit les formats de capture 1 et 2, produit le format .ledcap 1 |
-| Format de paquet `.ledcap` | 1 (champs ajoutés : zones, rigging, plan) | add-on ≥ 0.2.0 ; points d'accroche : add-on ≥ 0.3.0 |
+| Add-on Blender `ledwall_extension` | 0.8.0 | format .ledcap 1, paquets « mur_led » et « lieu » (points d'accroche, plan coté et modèle détaillé lus) |
+| Venue Capture, traitement (`ledcap-build`) | 0.5.0 | lit les formats de capture 1 et 2, produit le format .ledcap 1 |
+| Format de paquet `.ledcap` | 1 (champs ajoutés : zones, rigging, plan, venue.detailed) | add-on ≥ 0.2.0 ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | ledcap-build ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M1 rév. A | réglages par défaut : carré 50 mm (A3) |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.2.1 | embarque ledcap-build 0.4.1 ; Windows : COLMAP CUDA 4.2.1 |
-| Venue Capture, app iPhone (ex « Capture LED Wall ») | 0.2.2 (compilée, pas encore essayée sur iPhone) | écrit le format de capture 2, lu par ledcap-build ≥ 0.3.0 |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.3.0 | embarque ledcap-build 0.5.0 ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+| Venue Capture, app iPhone (ex « Capture LED Wall ») | 0.3.0 (compilée, pas encore essayée sur iPhone) | écrit le format de capture 2 (champs LiDAR ajoutés), lu par ledcap-build ≥ 0.3.0 ; confiance et pose LiDAR utilisées par ≥ 0.5.0 |
 
 ## Historique
+
+### 2026-12-05 (nuit, fidélité des modèles 3D)
+- ledcap-build 0.5.0 (sur la 0.4.1) : **modèle détaillé** du lieu, vrai maillage texturé en plus
+  de la boîte de 6 faces (`venue/lieu_detaille/` et version allégée `venue/lieu_leger/`, OBJ +
+  glb, manifeste `venue.detailed`). Moteurs : OpenMVS (binaires externes), COLMAP CUDA
+  (colmap.exe de l'application bureau Windows ou pycolmap CUDA), stéréo intégrée OpenCV (CPU).
+  Profondeur LiDAR de l'app fusionnée (confiance ≥ haute, pose de la trame de profondeur).
+  Plans dominants redressés (murs, sol, marches exacts), simplification après redressement,
+  dépliage UV par blocs (xatlas, 7 × plus rapide), texture cuite depuis les photos les plus
+  nettes et frontales (personnes masquées), version allégée. Réglages `[modele_detaille]`.
+  Nouvelle dépendance : xatlas.
+  Salle de synthèse avec gradins, pilier et régie (`SYNTH_VOLUMES=1`, `SYNTH_LIDAR=1`),
+  mesure `tests/fidelite.py` sur la surface vue : moteur intégré + LiDAR, volumes à 97,7 %
+  à moins de 2 cm (boîte : 0,7 %), précision médiane 1 à 2 mm, 95 % à 3,6 cm sur les volumes,
+  surfaces planes à 1 mm ; 400 000 faces, texture 4880² à 4 mm/px, 19 min sur 4 cœurs.
+  Photos seules, moteur intégré (CPU) : murs à 90 % à moins de 2 cm, sol 56 %, volumes 30 %
+  seulement (trous) ; les moteurs colmap (GPU) et openmvs n'ont pas pu être essayés dans le
+  cloud (pas de carte NVIDIA).
+- App iPhone 0.3.0 (build 5, sur la 0.2.2) : une zone du lieu ne passe au vert qu'avec deux
+  bonnes vues écartées d'au moins 10° (`lieu_parallaxe_min_deg`) ; mode LiDAR : carte de
+  confiance (`_conf.u8`) et pose de la trame de profondeur (`depth_ar_transform`) enregistrées ;
+  qualité JPEG réglable (0,95 au lieu de 0,92).
+- Add-on 0.8.0 (sur la 0.7.0) : import du modèle détaillé (complet ou allégé), collection
+  « LED - Lieu détaillé (capture) » ; paquet « lieu seul » : il remplace la boîte à l'écran.
+- Application bureau 0.3.0 : embarque ledcap-build 0.5.0 et xatlas.
+
+### 2026-12-05 (add-on, soir)
+- Add-on 0.7.0 : import des paquets « lieu seul » (`content: lieu`, sans héros ni mur LED) : lieu entier visible, plan coté et points d'accroche, sans salle projetée, extension ni caméra hors-axe. Paquets « mur_led » inchangés.
 
 ### 2026-12-05 (nuit, application bureau 0.2.1)
 - Application bureau 0.2.1 : embarque ledcap-build 0.4.1 ; champ « Photo maîtresse (facultatif) »

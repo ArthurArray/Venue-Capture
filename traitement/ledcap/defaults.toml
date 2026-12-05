@@ -116,8 +116,11 @@ nuage_de_points = true
 # Vrai maillage du lieu (gradins, piliers, scène, régie…), texturé par les photos, en plus
 # de la boîte de 6 faces du lieu entier. Pour Depence (implantation lumière) et Blender.
 exporter = true
-# Moteur : "auto" (openmvs si ses binaires sont trouvés, sinon colmap si pycolmap a CUDA,
+# Moteur : "auto" (openmvs si ses binaires sont trouvés ; sinon colmap s'il y a une carte NVIDIA
+# et COLMAP CUDA, c'est-à-dire colmap.exe de l'application bureau Windows ou pycolmap CUDA ;
 # sinon integre), "openmvs", "colmap" ou "integre" (stéréo OpenCV, CPU, sans outil externe).
+# Sur photos seules, integre reconstruit bien murs, sol et plafond mais mal les volumes :
+# préférer colmap (GPU) ou openmvs.
 moteur = "auto"
 # Dossier des binaires OpenMVS (DensifyPointCloud…) ; vide = variable OPENMVS_BIN ou PATH.
 openmvs_dossier = ""
@@ -130,10 +133,13 @@ stereo_px = 1600
 # Stéréo intégrée : angle de triangulation visé entre deux photos, écart d'axes maximal,
 # partenaires par photo, disparités maximales, taille de bloc SGBM.
 angle_triangulation_deg = 12.0
-angle_axes_max_deg = 25.0
+# Angles de triangulation acceptés, en multiples de l'angle visé.
+angle_min_rel = 0.3
+angle_max_rel = 3.5
+angle_axes_max_deg = 35.0
 # Part maximale de la base le long de l'axe de visée (0 = base perpendiculaire, 1 = dans l'axe).
-base_axe_max = 0.4
-paires_par_photo = 2
+base_axe_max = 0.55
+paires_par_photo = 4
 disparites_max = 256
 sgbm_bloc = 5
 # Fusion : une profondeur est gardée si au moins N autres vues la confirment à coherence_rel près.
@@ -164,10 +170,12 @@ plans_angle_deg = 15.0
 plans_surface_min_m2 = 0.3
 # Un plan à moins de cet angle d'un axe de la salle devient exactement vertical / horizontal.
 plans_redresser_axes_deg = 3.0
-# Nombre maximal de faces de la version pleine (0 = sans limite).
-faces_max = 1500000
+# Nombre maximal de faces de la version pleine (0 = sans limite). La simplification a lieu
+# après le redressement des plans : les surfaces planes coûtent peu de faces, le détail reste
+# sur les volumes.
+faces_max = 400000
 # Version allégée (Depence, aperçus) : nombre de faces visé (0 = pas de version allégée).
-version_legere_faces = 150000
+version_legere_faces = 80000
 # Texture : résolution visée (mm par pixel) et taille maximale de la page (px).
 texture_mm_par_px = 4.0
 texture_px_max = 8192

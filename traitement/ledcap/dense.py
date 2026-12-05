@@ -211,7 +211,7 @@ def choose_pairs(cams, depths, shared, md):
             if B < 1e-9:
                 continue
             ang = B / za
-            if not 0.4 * target < ang < 2.5 * target:
+            if not md["angle_min_rel"] * target < ang < md["angle_max_rel"] * target:
                 continue
             # base trop dans l'axe de visée : rectification dégénérée
             if abs(base @ axes[a]) / B > md["base_axe_max"]:
@@ -272,7 +272,12 @@ def sgbm_depth(dense_dir, ca, cb, zr, md, cache):
                                P1=8 * 3 * bs * bs, P2=32 * 3 * bs * bs, disp12MaxDiff=1,
                                uniquenessRatio=10, speckleWindowSize=100, speckleRange=2,
                                mode=cv2.STEREO_SGBM_MODE_SGBM_3WAY)
-    disp = sg.compute(np.ascontiguousarray(ra), np.ascontiguousarray(rb)).astype(np.float32) / 16
+    if int(dmin) + nd >= ra.shape[1] - bs:  # base trop grande pour cette taille d'image
+        return np.zeros((ca.h, ca.w), np.float32)
+    try:
+        disp = sg.compute(np.ascontiguousarray(ra), np.ascontiguousarray(rb)).astype(np.float32) / 16
+    except cv2.error:
+        return np.zeros((ca.h, ca.w), np.float32)
     ok = (disp > dmin + 0.5) & valid_a
     if flip:
         disp, ok = disp[:, ::-1], ok[:, ::-1]
@@ -389,7 +394,9 @@ def lidar_depths(cap, src_dir, cams_orig, pcams, s, md):
         rel = e.get("_depth_rel")
         if rel is not None:  # pose de la trame de profondeur relative à la photo (caméra COLMAP)
             X = X @ rel[:3, :3].T + rel[:3, 3] / s
-        out[e["file"]] = _splat_depth(pcams[e["file"]], X)
+        pc = pcams[e["file"]]
+        dc = pc.scaled(w / pc.w)  # carte à la résolution du LiDAR : voisins denses, normales justes
+        out[e["file"]] = (dc, _splat_depth(dc, X))
     return out
 
 
@@ -407,7 +414,9 @@ def depth_relative_pose(e):
 # Fusion des cartes de profondeur
 # ---------------------------------------------------------------------------
 
-def _normals_from_depth(cam, depth):
+def _normals_from_depth(cam, depth, jump=0.05):
+    """Points (repère caméra) et normales tirées des voisins. Une normale n'est valable que si
+    les 4 voisins existent et sans saut de profondeur (bord d'objet) : sinon, masque faux."""
     h, w = depth.shape
     v, u = np.mgrid[0:h, 0:w].astype(np.float32)
     X = np.stack([(u - cam.cx) / cam.f * depth, (v - cam.cy) / cam.f * depth, depth], -1)
@@ -415,12 +424,18 @@ def _normals_from_depth(cam, depth):
     dy = np.zeros_like(X)
     dx[:, 1:-1] = X[:, 2:] - X[:, :-2]
     dy[1:-1] = X[2:] - X[:-2]
+    good = depth > 0
+    nb = np.zeros_like(good)
+    d = depth
+    nb[1:-1, 1:-1] = ((d[1:-1, 2:] > 0) & (d[1:-1, :-2] > 0) & (d[2:, 1:-1] > 0) & (d[:-2, 1:-1] > 0)
+                      & (np.abs(d[1:-1, 2:] - d[1:-1, :-2]) < 2 * jump * d[1:-1, 1:-1])
+                      & (np.abs(d[2:, 1:-1] - d[:-2, 1:-1]) < 2 * jump * d[1:-1, 1:-1]))
     n = np.cross(dx, dy)
     nn = np.linalg.norm(n, axis=-1, keepdims=True)
     n = n / np.maximum(nn, 1e-12)
     # orientée vers la caméra
     s = np.sign(-(n * X).sum(-1, keepdims=True))
-    return X, n * np.where(s == 0, 1, s)
+    return X, n * np.where(s == 0, 1, s), good & nb
 
 
 class VoxelAccumulator:
@@ -486,10 +501,9 @@ def fuse(depth_maps, cams, colors_dir, md, acc, trusted=()):
     total = 0
     for n in names:
         cam, d = cams[n], depth_maps[n]
-        ok = d > 0
+        X, nrm, ok = _normals_from_depth(cam, d)
         if not ok.any():
             continue
-        X, nrm = _normals_from_depth(cam, d)
         Xc, Nc = X[ok], nrm[ok]
         del X, nrm
         Pw = (Xc - cam.t) @ cam.R  # caméra -> monde
@@ -695,8 +709,8 @@ def clean_mesh(V, F, box_lo, box_hi, min_part):
     return V[used], remap[F]
 
 
-def find_planes(V, F, md, rng):
-    """Plans dominants (RANSAC sur les centres de faces pondérés par l'aire)."""
+def find_planes(V, F, md, rng, sample=200_000):
+    """Plans dominants (RANSAC sur un échantillon de faces tiré selon l'aire)."""
     tri = V[F]
     ctr = tri.mean(1)
     nrm = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
@@ -704,39 +718,40 @@ def find_planes(V, F, md, rng):
     nrm = nrm / np.maximum(2 * area[:, None], 1e-12)
     tol = md["plans_tolerance_m"]
     cos_ok = np.cos(np.radians(md["plans_angle_deg"]))
-    free = np.ones(len(F), bool)
+    total = area.sum()
+    # échantillon : chaque face tirée représente total / sample m²
+    idx_s = rng.choice(len(F), size=min(sample, len(F)), p=area / total)
+    cs, ns = ctr[idx_s], nrm[idx_s]
+    unit = total / len(idx_s)
+    free_s = np.ones(len(idx_s), bool)
     planes = []
-    prob = area / area.sum()
     for _ in range(md["plans_max"]):
-        idx = np.flatnonzero(free)
-        if len(idx) < 50:
+        cand = np.flatnonzero(free_s)
+        if len(cand) < 50:
             break
         best = None
-        p = prob[idx] / prob[idx].sum()
-        for s in rng.choice(idx, size=min(300, len(idx)), p=p):
-            n0 = nrm[s]
-            d0 = n0 @ ctr[s]
-            inl = free & (np.abs(ctr @ n0 - d0) < tol) & (np.abs(nrm @ n0) > cos_ok)
-            a = area[inl].sum()
-            if best is None or a > best[0]:
-                best = (a, n0, d0, inl)
-        a, n0, d0, inl = best
-        if a < md["plans_surface_min_m2"]:
+        for k in rng.choice(cand, size=min(200, len(cand)), replace=False):
+            n0 = ns[k]
+            d0 = n0 @ cs[k]
+            inl = free_s & (np.abs(cs @ n0 - d0) < tol) & (np.abs(ns @ n0) > cos_ok)
+            c = int(inl.sum())
+            if best is None or c > best[0]:
+                best = (c, n0, inl)
+        c, n0, inl = best
+        if c * unit < md["plans_surface_min_m2"]:
             break
-        # affinage : plan des moindres carrés sur les inliers
-        Q = ctr[inl]
-        w = area[inl]
-        c = (Q * w[:, None]).sum(0) / w.sum()
-        _, _, vt = np.linalg.svd((Q - c) * np.sqrt(w)[:, None], full_matrices=False)
+        Q = cs[inl]
+        cm = Q.mean(0)
+        _, _, vt = np.linalg.svd(Q - cm, full_matrices=False)
         n1 = vt[2] if vt[2] @ n0 > 0 else -vt[2]
         # axes de la salle : plans quasi verticaux / horizontaux rendus exacts
         for ax in np.eye(3):
             if abs(n1 @ ax) > np.cos(np.radians(md["plans_redresser_axes_deg"])):
                 n1 = ax * np.sign(n1 @ ax)
-        d1 = n1 @ c
-        inl = free & (np.abs(ctr @ n1 - d1) < tol) & (np.abs(nrm @ n1) > cos_ok)
-        planes.append((n1, d1, float(area[inl].sum())))
-        free &= ~inl
+        d1 = n1 @ cm
+        inl = free_s & (np.abs(cs @ n1 - d1) < tol) & (np.abs(ns @ n1) > cos_ok)
+        planes.append((n1, float(d1), float(inl.sum() * unit)))
+        free_s &= ~inl
     return planes
 
 
@@ -744,37 +759,76 @@ def snap_to_planes(V, F, planes, md):
     """Projette les sommets proches d'un plan (ou de l'intersection de 2-3 plans) dessus."""
     if not planes:
         return V, 0
-    import trimesh
-    vn = trimesh.Trimesh(V, F, process=False).vertex_normals
+    tri = V[F]
+    fn = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    vn = np.zeros_like(V)
+    for k in range(3):
+        np.add.at(vn, F[:, k], fn)
+    vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-12)
     Nm = np.array([p[0] for p in planes])
     Dm = np.array([p[1] for p in planes])
     dist = np.abs(V @ Nm.T - Dm)
     near = (dist < md["plans_tolerance_m"]) & (np.abs(vn @ Nm.T) > 0.5)
+    cnt = near.sum(1)
     V2 = V.copy()
-    moved = 0
-    for i in np.flatnonzero(near.any(1)):
-        js = np.flatnonzero(near[i])
-        js = js[np.argsort(dist[i, js])][:3]
-        A = Nm[js]
-        if len(js) > 1 and np.linalg.cond(A @ A.T) > 1e3:
-            js = js[:1]
-            A = Nm[js]
-        r = A @ V[i] - Dm[js]
-        V2[i] = V[i] - A.T @ np.linalg.solve(A @ A.T, r)
-        moved += 1
-    return V2, moved
+    # les 3 plans les plus proches parmi les plans retenus, par sommet
+    dsort = np.where(near, dist, np.inf)
+    order = np.argsort(dsort, axis=1)[:, :3]
+    for k in (1, 2, 3):
+        ids = np.flatnonzero(np.minimum(cnt, 3) == k)
+        if not len(ids):
+            continue
+        J = order[ids, :k]
+        A = Nm[J]                       # (m, k, 3)
+        r = np.einsum("mkj,mj->mk", A, V[ids]) - Dm[J]
+        G = np.einsum("mkj,mlj->mkl", A, A)
+        if k > 1:  # plans presque parallèles : on se contente du plus proche
+            bad = np.linalg.cond(G) > 1e3
+            if bad.any():
+                A1 = A[bad, :1]
+                r1 = r[bad, :1]
+                V2[ids[bad]] = V[ids[bad]] - (A1 * r1[:, :, None]).sum(1)
+            ids, A, r, G = ids[~bad], A[~bad], r[~bad], G[~bad]
+            if not len(ids):
+                continue
+        lam = np.linalg.solve(G, r[..., None])[..., 0]
+        V2[ids] = V[ids] - np.einsum("mkj,mk->mj", A, lam)
+    return V2, int((cnt > 0).sum())
 
 
 # ---------------------------------------------------------------------------
 # Texture : dépliage UV et cuisson depuis les photos
 # ---------------------------------------------------------------------------
 
-def unwrap(V, F, mm_per_px, max_px):
+def _chunks(V, F, max_faces):
+    """Découpe les faces en blocs spatiaux d'au plus max_faces (coupe au milieu de l'axe le
+    plus long) : xatlas est bien plus rapide sur plusieurs petits maillages."""
+    ctr = V[F].mean(1)
+    todo, out = [np.arange(len(F))], []
+    while todo:
+        ids = todo.pop()
+        if len(ids) <= max_faces:
+            out.append(ids)
+            continue
+        c = ctr[ids]
+        ax = int(np.argmax(c.max(0) - c.min(0)))
+        med = np.median(c[:, ax])
+        left = c[:, ax] <= med
+        if left.all() or not left.any():
+            out.append(ids)
+            continue
+        todo += [ids[left], ids[~left]]
+    return out
+
+
+def unwrap(V, F, mm_per_px, max_px, chunk_faces=15000):
+    """Dépliage UV sur une seule page. Renvoie (vmap : sommet d'origine de chaque sommet UV,
+    idx : faces en sommets UV, uv, largeur, hauteur, mm/px effectifs)."""
     import xatlas
     area = np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1).sum() / 2
     tpu = 1000.0 / mm_per_px
-    # une seule page : on dégrade la résolution si nécessaire (remplissage ~ 65 %)
-    tpu_max = np.sqrt(0.65 * max_px * max_px / max(area, 1e-9))
+    # une seule page : on dégrade la résolution si nécessaire (remplissage ~ 60 %)
+    tpu_max = np.sqrt(0.6 * max_px * max_px / max(area, 1e-9))
     eff_mm = mm_per_px
     if tpu > tpu_max:
         tpu = tpu_max
@@ -784,11 +838,27 @@ def unwrap(V, F, mm_per_px, max_px):
     po.padding = 2
     po.bilinear = True
     po.resolution = 0
+    co = xatlas.ChartOptions()
+    co.max_iterations = 1
     atlas = xatlas.Atlas()
-    atlas.add_mesh(V.astype(np.float32), F.astype(np.uint32))
-    atlas.generate(pack_options=po)
-    vmap, idx, uv = atlas[0]
-    return vmap, idx.astype(np.int64), uv, atlas.width, atlas.height, eff_mm
+    parts = _chunks(V, F, chunk_faces)
+    gverts = []
+    for ids in parts:
+        sub = F[ids]
+        used, inv = np.unique(sub, return_inverse=True)
+        gverts.append(used)
+        atlas.add_mesh(V[used].astype(np.float32), inv.reshape(-1, 3).astype(np.uint32))
+    atlas.generate(chart_options=co, pack_options=po)
+    vmaps, idxs, uvs = [], [], []
+    off = 0
+    for i, used in enumerate(gverts):
+        vm, ix, uv = atlas[i]
+        vmaps.append(used[vm])
+        idxs.append(ix.astype(np.int64) + off)
+        uvs.append(uv)
+        off += len(vm)
+    return (np.concatenate(vmaps), np.concatenate(idxs), np.concatenate(uvs), atlas.width,
+            atlas.height, eff_mm)
 
 
 def rasterize_uv(idx, uv, W, H):
@@ -904,7 +974,8 @@ def bake(V, F, vmap, idx, uv, W, H, cams, frame, image_dir, md, gains, load_lin,
             if not len(ii):
                 continue
             pix = (v[ii] // zb_k).astype(np.int64) * zw + (u[ii] // zb_k).astype(np.int64)
-            ii = ii[z[ii] <= zbufs[cam.name][pix] * (1 + tol) + 1e-9]
+            with np.errstate(over="ignore", invalid="ignore"):
+                ii = ii[z[ii] <= zbufs[cam.name][pix] * (1 + tol) + 1e-9]
             if not len(ii):
                 continue
             if img is None:
@@ -1028,7 +1099,9 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
                 lidar_used = len(ld)
                 src = os.path.join(dense_dir, "stereo_px")
                 src = src if os.path.isdir(src) else dense_dir
-                n_li = fuse(ld, small, src, md, acc, trusted=set(ld) if md["lidar_sans_confirmation"] else ())
+                lcams = {n: c for n, (c, _) in ld.items()}
+                ld = {n: d for n, (_, d) in ld.items()}
+                n_li = fuse(ld, lcams, src, md, acc, trusted=set(ld) if md["lidar_sans_confirmation"] else ())
                 stats["points_lidar"] = n_li
                 _log(f"profondeur LiDAR : {len(ld)} photos, {n_li} points")
                 del ld
@@ -1046,6 +1119,10 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
     hi = np.array([W_ / 2 + mg, D_ + mg, H_ + mg])
     V, F = clean_mesh(V, F, lo, hi, md["morceau_min_m2"])
     _log(f"maillage : {len(F)} faces après nettoyage")
+    fmax = md["faces_max"]
+    if fmax and len(F) > 4 * fmax:  # dégrossi avant la recherche des plans
+        V, F = simplify(frame.to_colmap(V), F, 4 * fmax / len(F), work)
+        V = frame.to_room(V)
     if md["redresser_plans"]:
         planes = find_planes(V, F, md, np.random.default_rng(0))
         V, moved = snap_to_planes(V, F, planes, md)
@@ -1053,9 +1130,11 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
                                surface_m2=round(a, 2)) for n, d, a in planes]
         stats["sommets_redresses_pct"] = round(100 * moved / max(len(V), 1), 1)
         _log(f"{len(planes)} plans redressés, {stats['sommets_redresses_pct']} % des sommets")
-    if md["faces_max"] and len(F) > md["faces_max"]:
-        V, F = simplify(frame.to_colmap(V), F, md["faces_max"] / len(F), work)
+    # simplification après redressement : les zones planes se réduisent à peu de faces
+    if fmax and len(F) > fmax:
+        V, F = simplify(frame.to_colmap(V), F, fmax / len(F), work)
         V = frame.to_room(V)
+        _log(f"maillage simplifié : {len(F)} faces")
     stats["faces"] = int(len(F))
     stats["lidar_photos"] = lidar_used
     files = {}

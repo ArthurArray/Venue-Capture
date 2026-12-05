@@ -1,4 +1,4 @@
-# Venue Capture — app iPhone 0.2.2
+# Venue Capture — app iPhone 0.3.0
 
 Venue Capture regroupe l'app iPhone (ce dépôt) et le traitement sur le media server
 (`ledcap`, commande `python -m ledcap`). Le paquet produit garde l'extension `.ledcap`,
@@ -7,6 +7,16 @@ lue par l'add-on Blender LED Wall. Jusqu'à la 0.2.0, l'app s'appelait « Captur
 App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
 `images/` + `capture.json` (format de capture 2), lu tel quel par `python -m ledcap`
 (ledcap-build ≥ 0.3.0 ; le format 1 de l'app 0.1 reste lu).
+
+## Nouveautés de la 0.3 (fidélité des modèles 3D)
+- **Parallaxe exigée** : une zone du lieu ne passe au vert que si deux bonnes photos la voient
+  sous des angles écartés d'au moins 10° (`couverture.lieu_parallaxe_min_deg`). Sans cet écart,
+  le traitement ne peut pas mesurer le relief (gradins, piliers, régie, scène) : il faut se
+  déplacer d'un pas entre deux photos d'une même zone, pas seulement tourner sur place.
+- **Mode LiDAR** : la carte de confiance ARKit (`<photo>_conf.u8`) et la pose de la trame de
+  profondeur (`depth_ar_transform`) sont enregistrées avec chaque photo ; le traitement
+  (ledcap-build ≥ 0.5.0) fusionne cette profondeur dans le modèle détaillé, utile sur les murs unis.
+- Qualité JPEG réglable (`qualite.qualite_jpeg`, 0,95 par défaut au lieu de 0,92).
 
 ## Nouveautés de la 0.2
 - **Mur LED facultatif** : on peut scanner un lieu avant l'installation du mur LED, ou seulement
