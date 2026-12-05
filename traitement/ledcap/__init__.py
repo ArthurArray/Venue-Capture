@@ -5,5 +5,5 @@ Versions (voir VERSIONS.md) :
   format .ledcap FORMAT_VERSION     paquet lu par l'add-on (>= 0.2.0)
 """
 
-__version__ = "0.3.1"
+__version__ = "0.3.2"
 FORMAT_VERSION = 1

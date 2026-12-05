@@ -1,4 +1,4 @@
-VENUE CAPTURE — application bureau 0.1.0 (traitement ledcap-build 0.3.1, format .ledcap 1)
+VENUE CAPTURE — application bureau 0.1.0 (traitement ledcap-build 0.3.2, format .ledcap 1)
 ==========================================================================================
 
 Transforme une capture (export de l'app iPhone, ou mode dossiers) en paquet .ledcap pour

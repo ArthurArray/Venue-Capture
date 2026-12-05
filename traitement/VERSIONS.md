@@ -7,13 +7,25 @@ Les documents (fiche, mires) prennent une lettre de révision (rév. A, B, C…)
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
 | Add-on Blender `ledwall_extension` | 0.6.2 | format .ledcap 1 (points d'accroche et plan coté lus) |
-| Venue Capture, traitement (`ledcap-build`) | 0.3.1 | lit les formats de capture 1 et 2, produit le format .ledcap 1 |
+| Venue Capture, traitement (`ledcap-build`) | 0.3.2 | lit les formats de capture 1 et 2, produit le format .ledcap 1 |
 | Format de paquet `.ledcap` | 1 (champs ajoutés : zones, rigging, plan) | add-on ≥ 0.2.0 ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | ledcap-build ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M1 rév. A | réglages par défaut : carré 50 mm (A3) |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.1.0 | embarque ledcap-build 0.3.2 |
 | Venue Capture, app iPhone (ex « Capture LED Wall ») | 0.2.1 (compilée, pas encore essayée sur iPhone) | écrit le format de capture 2, lu par ledcap-build ≥ 0.3.0 |
 
 ## Historique
+
+### 2026-12-05 (application bureau)
+- Venue Capture, application bureau 0.1.0 : exécutables autonomes (sans Python) pour Mac Apple Silicon
+  (M1 à M4 et suivants, macOS 13+) et Windows 10/11 x64, compilés et vérifiés par GitHub Actions
+  (`build-desktop.yml`). Fenêtre : dossier de capture, paquet, dossier de travail, réglages, bande ;
+  lancer / arrêter, journal en direct (copié dans journal.txt), vérification, mires, rapport.
+  Ligne de commande `venuecapture-cli` identique à `python -m ledcap`.
+- ledcap-build 0.3.2 (correction, résultats identiques) : option `--verifier` ;
+  fichiers texte écrits en UTF-8 (sous Windows, le manifeste partait en cp1252) ; le traitement
+  entre dans le dépôt GitHub (dossier traitement/).
+- Limite : pycolmap n'existe pas en version CUDA pour Windows ni Mac, l'alignement y tourne sur CPU.
 
 ### 2026-12-05 (nom)
 - L'ensemble app iPhone + traitement s'appelle désormais **Venue Capture** (choix d'Arthur).

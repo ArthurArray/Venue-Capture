@@ -1,4 +1,4 @@
-# Venue Capture — traitement (ledcap-build 0.3.1)
+# Venue Capture — traitement (ledcap-build 0.3.2)
 
 Transforme les photos d'un lieu en paquet `.ledcap` pour l'add-on Blender LED Wall (≥ 0.2.0),
 et en maillage du lieu entier (OBJ, glTF ; FBX via Blender) pour le stage design.
@@ -7,7 +7,14 @@ Venue Capture = l'app iPhone (dépôt GitHub de l'app) + ce traitement. Le modul
 garde le nom `ledcap` et le paquet produit l'extension `.ledcap`, lue par l'add-on Blender ;
 `python -m venuecapture` est un alias de `python -m ledcap`.
 
-## Installation
+## Application bureau (Mac Apple Silicon, Windows)
+Exécutables autonomes, sans Python : zips produits par le workflow « Build bureau » (onglet
+Actions du dépôt, ou release `desktop-v*`). Notice : `packaging/LISEZMOI.txt`.
+Fenêtre : `Venue Capture.app` / `VenueCapture.exe` ; ligne de commande : `venuecapture-cli`.
+Compiler soi-même : `pip install -r requirements-build.txt` puis `pyinstaller packaging/venuecapture.spec`.
+`--verifier` contrôle l'installation (bibliothèques + mini-alignement de test).
+
+## Installation (depuis les sources)
     python -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 ## Utilisation
