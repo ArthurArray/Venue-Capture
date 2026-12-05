@@ -1,4 +1,8 @@
-# Capture LED Wall — app iPhone (Capture 0.2.1)
+# Venue Capture — app iPhone 0.2.1
+
+Venue Capture regroupe l'app iPhone (ce dépôt) et le traitement sur le media server
+(`ledcap`, commande `python -m ledcap`). Le paquet produit garde l'extension `.ledcap`,
+lue par l'add-on Blender LED Wall. Jusqu'à la 0.2.0, l'app s'appelait « Capture LED Wall ».
 
 App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
 `images/` + `capture.json` (format de capture 2), lu tel quel par `python -m ledcap`
@@ -46,17 +50,17 @@ App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
 
 ## Compiler et installer (Mac + Xcode)
 1. Installer Xcode (App Store) et XcodeGen : `brew install xcodegen`.
-2. Dans ce dossier : `xcodegen` → ouvre `CaptureLEDWall.xcodeproj`.
-3. Cible CaptureLEDWall > Signing & Capabilities : choisir votre équipe (un Apple ID gratuit suffit ;
-   l'app doit alors être réinstallée tous les 7 jours). Changer l'identifiant `fr.ledwall.capture` si Xcode le refuse.
+2. Dans ce dossier : `xcodegen` → ouvre `VenueCapture.xcodeproj`.
+3. Cible VenueCapture > Signing & Capabilities : choisir votre équipe (un Apple ID gratuit suffit ;
+   l'app doit alors être réinstallée tous les 7 jours). Changer l'identifiant `fr.venuecapture.app` si Xcode le refuse.
 4. Brancher l'iPhone, activer le mode développeur (Réglages > Confidentialité et sécurité), lancer (⌘R).
 
-Sans XcodeGen : créer un projet iOS App SwiftUI nommé CaptureLEDWall, y glisser `Sources/` et
+Sans XcodeGen : créer un projet iOS App SwiftUI nommé VenueCapture, y glisser `Sources/` et
 `Resources/`, et recopier les clés Info.plist listées dans `project.yml`.
 
 ## Réglages
 Tous les seuils sont dans `Resources/capture_defaults.json`. Sur le téléphone, on les surcharge
-sans recompiler : app Fichiers > Sur mon iPhone > Capture LED Wall, renommer
+sans recompiler : app Fichiers > Sur mon iPhone > Venue Capture, renommer
 `capture_settings_exemple.json` en `capture_settings.json` et modifier les valeurs voulues.
 Les réglages utilisés sont recopiés dans chaque `capture.json`.
 
@@ -87,7 +91,7 @@ Les réglages utilisés sont recopiés dans chaque `capture.json`.
 
 Chaque push sur le dépôt compile l'app sur un Mac de GitHub (macOS 26, Xcode 26) et produit une IPA non signée.
 
-1. Dans l'onglet **Actions** du dépôt, ouvrir la dernière compilation verte et télécharger l'artefact `CaptureLEDWall-ipa` (un zip contenant l'IPA). Dézipper.
+1. Dans l'onglet **Actions** du dépôt, ouvrir la dernière compilation verte et télécharger l'artefact `VenueCapture-ipa` (un zip contenant l'IPA). Dézipper.
 2. Installer [Sideloadly](https://sideloadly.io) sur le Mac.
 3. Brancher l'iPhone en USB, le déverrouiller et accepter « Faire confiance à cet ordinateur ».
 4. Dans Sideloadly : glisser l'IPA, choisir l'iPhone, saisir son identifiant Apple (un compte gratuit suffit), cliquer sur Start.

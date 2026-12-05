@@ -1,11 +1,11 @@
 # Projet Xcode généré par XcodeGen : `brew install xcodegen && xcodegen`
-name: CaptureLEDWall
+name: VenueCapture
 options:
-  bundleIdPrefix: fr.ledwall
+  bundleIdPrefix: fr.venuecapture
   deploymentTarget:
     iOS: "16.0"
 targets:
-  CaptureLEDWall:
+  VenueCapture:
     type: application
     platform: iOS
     sources:
@@ -15,7 +15,7 @@ targets:
     info:
       path: Sources/Info.plist
       properties:
-        CFBundleDisplayName: Capture LED Wall
+        CFBundleDisplayName: Venue Capture
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSCameraUsageDescription: La caméra sert à photographier le lieu et à le situer en réalité augmentée.
@@ -27,7 +27,7 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: fr.ledwall.capture
+        PRODUCT_BUNDLE_IDENTIFIER: fr.venuecapture.app
         MARKETING_VERSION: "0.2.1"
         CURRENT_PROJECT_VERSION: "3"
         TARGETED_DEVICE_FAMILY: "1"
@@ -36,7 +36,7 @@ targets:
         DEVELOPMENT_TEAM: ""
         GENERATE_INFOPLIST_FILE: NO
 schemes:
-  CaptureLEDWall:
+  VenueCapture:
     build:
       targets:
-        CaptureLEDWall: all
+        VenueCapture: all

@@ -48,11 +48,11 @@ struct HomeView: View {
                     LabeledContent("App", value: "\(AppVersion.name) \(AppVersion.app)")
                     LabeledContent("Format de capture", value: "\(AppVersion.captureFormat)")
                     LabeledContent("Réglages", value: library.settingsSources.joined(separator: " + "))
-                    Text("Pour changer un réglage : app Fichiers > Sur mon iPhone > Capture LED Wall, renommer capture_settings_exemple.json en capture_settings.json et modifier les valeurs.")
+                    Text("Pour changer un réglage : app Fichiers > Sur mon iPhone > Venue Capture, renommer capture_settings_exemple.json en capture_settings.json et modifier les valeurs.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("Capture LED Wall")
+            .navigationTitle("Venue Capture")
             .fullScreenCover(item: $active, onDismiss: { library.refresh() }) { store in
                 CaptureView(store: store)
             }

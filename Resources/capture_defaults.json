@@ -1,5 +1,5 @@
 {
-  "_lisez_moi": "Réglages par défaut de l'app Capture. Ne pas modifier ce fichier : copier les valeurs à changer dans capture_settings.json, dans le dossier de l'app (app Fichiers > Sur mon iPhone > Capture LED Wall). Seules les clés présentes y sont remplacées.",
+  "_lisez_moi": "Réglages par défaut de l'app Venue Capture. Ne pas modifier ce fichier : copier les valeurs à changer dans capture_settings.json, dans le dossier de l'app (app Fichiers > Sur mon iPhone > Capture LED Wall). Seules les clés présentes y sont remplacées.",
 
   "mires": {
     "dictionnaire": "DICT_5X5_100",
