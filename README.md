@@ -1,0 +1,53 @@
+# Capture LED Wall — app iPhone (Capture 0.1.0)
+
+App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
+`images/` + `capture.json` (format de capture 1), lu tel quel par `python -m ledcap`
+(ledcap-build ≥ 0.2.0).
+
+## Ce que fait la 0.1.0
+- Réalité augmentée ARKit : chaque photo est située (position, orientation, gravité).
+- Préparation : détection des surfaces, choix du mur LED d'une touche, verrouillage de l'exposition.
+- Passes guidées : Échelle, Photo maîtresse (niveau à l'écran), Bandes à prolonger, Liaison, Mur d'entrée.
+- Carte de couverture en direct, peinte sur les murs, le sol et le plafond :
+  sombre = pas encore photographié, orange = vu mais trop loin ou trop en biais, vert = ok.
+  En passe « Bandes », seule la bande le long du mur LED est jugée, avec des critères plus stricts.
+- Déclenchement automatique (bandes, liaison, mur d'entrée) quand le téléphone est stable,
+  que l'angle et la distance sont bons, et qu'on s'est assez déplacé.
+- Contrôles : flou (rejet automatique), zones brûlées, suivi AR, niveau pour la photo maîtresse.
+- Mode LiDAR facultatif (iPhone Pro) : enregistre aussi la profondeur. Désactivé par défaut.
+- Export : zip du dossier, partage AirDrop ou Fichiers.
+
+## Compiler et installer (Mac + Xcode)
+1. Installer Xcode (App Store) et XcodeGen : `brew install xcodegen`.
+2. Dans ce dossier : `xcodegen` → ouvre `CaptureLEDWall.xcodeproj`.
+3. Cible CaptureLEDWall > Signing & Capabilities : choisir votre équipe (un Apple ID gratuit suffit ;
+   l'app doit alors être réinstallée tous les 7 jours). Changer l'identifiant `fr.ledwall.capture` si Xcode le refuse.
+4. Brancher l'iPhone, activer le mode développeur (Réglages > Confidentialité et sécurité), lancer (⌘R).
+
+Sans XcodeGen : créer un projet iOS App SwiftUI nommé CaptureLEDWall, y glisser `Sources/` et
+`Resources/`, et recopier les clés Info.plist listées dans `project.yml`.
+
+## Réglages
+Tous les seuils sont dans `Resources/capture_defaults.json`. Sur le téléphone, on les surcharge
+sans recompiler : app Fichiers > Sur mon iPhone > Capture LED Wall, renommer
+`capture_settings_exemple.json` en `capture_settings.json` et modifier les valeurs voulues.
+Les réglages utilisés sont recopiés dans chaque `capture.json`.
+
+## Organisation du code
+| Fichier | Rôle |
+| --- | --- |
+| `App/Version.swift` | version de l'app et du format de capture |
+| `Model/Settings.swift` | lecture et fusion des réglages |
+| `Model/Passes.swift` | passes, consignes, surfaces |
+| `AR/Coverage.swift` | grille de couverture par surface, repère du mur LED, bandes |
+| `AR/ARCaptureController.swift` | session AR, visée, déclenchement, carte de couverture |
+| `Capture/CaptureStore.swift` | photos, capture.json, zip |
+| `Capture/FrameQuality.swift` | netteté et écrêtage |
+| `UI/` | écrans (accueil, capture, bilan) |
+
+## Limites connues de la 0.1.0
+- Code non encore compilé ni testé sur iPhone : la première compilation peut demander des corrections.
+- La couverture ignore les occultations (un poteau devant un mur ne crée pas d'ombre sur la carte).
+- Les surfaces sont celles qu'ARKit détecte en plans ; un mur peu texturé peut tarder à apparaître.
+- Pas encore de reprise d'une capture interrompue, ni de sessions multi-niveaux (prévu en 0.2).
+- L'interface reste en portrait ; pour la photo maîtresse on tourne le téléphone à l'horizontale.

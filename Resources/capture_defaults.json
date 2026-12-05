@@ -1,0 +1,56 @@
+{
+  "_lisez_moi": "Réglages par défaut de l'app Capture. Ne pas modifier ce fichier : copier les valeurs à changer dans capture_settings.json, dans le dossier de l'app (app Fichiers > Sur mon iPhone > Capture LED Wall). Seules les clés présentes y sont remplacées.",
+
+  "mires": {
+    "dictionnaire": "DICT_5X5_100",
+    "carres": [5, 7],
+    "carre_m": 0.050,
+    "marqueur_m": 0.0375,
+    "mires": [0, 17],
+    "photos_min_par_mire": 6,
+    "distance_min_mur_led_m": 2.0
+  },
+
+  "couverture": {
+    "taille_cellule_m": 0.20,
+    "bande_m": 1.5,
+    "bande_mm_par_px_max": 2.0,
+    "bande_angle_max_deg": 25.0,
+    "bande_vues_min": 2,
+    "lieu_mm_par_px_max": 8.0,
+    "lieu_angle_max_deg": 60.0,
+    "lieu_vues_min": 2,
+    "marge_image": 0.04,
+    "opacite": 0.45
+  },
+
+  "declenchement": {
+    "auto_par_defaut": true,
+    "pas_liaison_m": 0.5,
+    "angle_liaison_deg": 15.0,
+    "recouvrement_bandes": 0.6,
+    "vitesse_max_m_s": 0.35,
+    "rotation_max_deg_s": 20.0,
+    "intervalle_min_s": 0.8
+  },
+
+  "qualite": {
+    "rejeter_floues": true,
+    "nettete_min_relative": 0.45,
+    "ecretage_max_pct": 2.0,
+    "niveau_max_deg": 1.5,
+    "inclinaison_max_deg": 4.0
+  },
+
+  "passes": {
+    "hauteur_oeil_m": 1.60,
+    "photos_maitresse_min": 1,
+    "photos_liaison_min": 40,
+    "mur_entree_obligatoire": false
+  },
+
+  "lidar": {
+    "disponible_par_defaut": false,
+    "enregistrer_profondeur": true
+  }
+}

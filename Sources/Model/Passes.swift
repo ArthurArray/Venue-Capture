@@ -1,0 +1,79 @@
+import Foundation
+
+/// Surfaces, avec les mêmes clés que l'add-on Blender et ledcap-build.
+enum SurfaceKey: String, Codable, CaseIterable {
+    case sol, plafond, mur_gauche, mur_droit, mur_fond, mur_entree, autre
+
+    var label: String {
+        switch self {
+        case .sol: return "Sol"
+        case .plafond: return "Plafond"
+        case .mur_gauche: return "Mur gauche"
+        case .mur_droit: return "Mur droit"
+        case .mur_fond: return "Mur LED"
+        case .mur_entree: return "Mur d'entrée"
+        case .autre: return "Autre"
+        }
+    }
+
+    /// Surfaces dont une bande est prolongée par l'add-on.
+    static let bandSurfaces: [SurfaceKey] = [.sol, .plafond, .mur_gauche, .mur_droit, .mur_fond]
+}
+
+/// Les passes du protocole, dans l'ordre.
+enum CapturePass: String, Codable, CaseIterable, Identifiable {
+    case preparation, echelle, maitresse, bandes, liaison, entree
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .preparation: return "Préparation"
+        case .echelle: return "Échelle"
+        case .maitresse: return "Photo maîtresse"
+        case .bandes: return "Bandes à prolonger"
+        case .liaison: return "Liaison"
+        case .entree: return "Mur d'entrée"
+        }
+    }
+
+    var short: String {
+        switch self {
+        case .preparation: return "Prépa"
+        case .echelle: return "Échelle"
+        case .maitresse: return "Maîtresse"
+        case .bandes: return "Bandes"
+        case .liaison: return "Liaison"
+        case .entree: return "Entrée"
+        }
+    }
+
+    var instruction: String {
+        switch self {
+        case .preparation:
+            return "Balayez lentement le sol et les murs pour que l'app les détecte, puis touchez le mur qui recevra le LED. Posez les mires au sol, à plus de 2 m de ce mur. Verrouillez l'exposition."
+        case .echelle:
+            return "Au-dessus de chaque mire, à environ 1,3 m : une photo de face, deux penchées, trois en tournant autour."
+        case .maitresse:
+            return "Au sweet spot, à hauteur d'œil, téléphone à l'horizontale. Tout le mur LED et ses jonctions doivent être dans le cadre. Déclenchez quand le niveau est vert."
+        case .bandes:
+            return "Photographiez de face les zones sombres le long du mur LED : sol, plafond, murs latéraux, puis le mur LED. Le déclenchement est automatique quand l'angle et la distance sont bons."
+        case .liaison:
+            return "Marchez lentement du sweet spot vers le mur LED en regardant tout autour. L'app déclenche tous les 50 cm. Visez les zones sombres."
+        case .entree:
+            return "Retournez-vous au milieu de la salle et photographiez le mur opposé au LED."
+        }
+    }
+
+    /// Rôle écrit dans capture.json (vocabulaire de ledcap-build).
+    var role: String {
+        switch self {
+        case .maitresse: return "hero"
+        case .bandes: return "band"
+        default: return "link"
+        }
+    }
+
+    var allowsAuto: Bool { self == .bandes || self == .liaison || self == .entree }
+    var takesPhotos: Bool { self != .preparation }
+}

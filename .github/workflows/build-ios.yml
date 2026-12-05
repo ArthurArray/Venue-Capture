@@ -1,0 +1,57 @@
+# Compile l'app sur un Mac GitHub (Xcode 26) et publie une IPA non signée.
+# L'IPA s'installe sur l'iPhone avec Sideloadly (compte Apple gratuit, 7 jours).
+name: Build iOS
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Versions
+        run: |
+          sw_vers
+          xcodebuild -version
+
+      - name: XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Compilation (iphoneos, sans signature)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project CaptureLEDWall.xcodeproj \
+            -scheme CaptureLEDWall \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | grep -E "error:|warning:|BUILD" || true
+          test -d build/Build/Products/Release-iphoneos/CaptureLEDWall.app
+
+      - name: Paquet IPA
+        run: |
+          VERSION=$(grep -m1 'MARKETING_VERSION' project.yml | sed 's/.*"\(.*\)".*/\1/')
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/CaptureLEDWall.app Payload/
+          zip -qry "CaptureLEDWall-${VERSION}-${GITHUB_RUN_NUMBER}.ipa" Payload
+          ls -la *.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CaptureLEDWall-ipa
+          path: "*.ipa"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: build.log

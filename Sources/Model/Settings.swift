@@ -1,0 +1,131 @@
+import Foundation
+
+/// Tous les réglages de l'app. Valeurs par défaut : Resources/capture_defaults.json.
+/// Surcharge : Documents/capture_settings.json (visible dans l'app Fichiers),
+/// seules les clés présentes y sont remplacées.
+struct CaptureSettings: Codable {
+    struct Mires: Codable {
+        var dictionnaire: String
+        var carres: [Int]
+        var carre_m: Double
+        var marqueur_m: Double
+        var mires: [Int]
+        var photos_min_par_mire: Int
+        var distance_min_mur_led_m: Double
+    }
+
+    struct Couverture: Codable {
+        var taille_cellule_m: Double
+        var bande_m: Double
+        var bande_mm_par_px_max: Double
+        var bande_angle_max_deg: Double
+        var bande_vues_min: Int
+        var lieu_mm_par_px_max: Double
+        var lieu_angle_max_deg: Double
+        var lieu_vues_min: Int
+        var marge_image: Double
+        var opacite: Double
+    }
+
+    struct Declenchement: Codable {
+        var auto_par_defaut: Bool
+        var pas_liaison_m: Double
+        var angle_liaison_deg: Double
+        var recouvrement_bandes: Double
+        var vitesse_max_m_s: Double
+        var rotation_max_deg_s: Double
+        var intervalle_min_s: Double
+    }
+
+    struct Qualite: Codable {
+        var rejeter_floues: Bool
+        var nettete_min_relative: Double
+        var ecretage_max_pct: Double
+        var niveau_max_deg: Double
+        var inclinaison_max_deg: Double
+    }
+
+    struct Passes: Codable {
+        var hauteur_oeil_m: Double
+        var photos_maitresse_min: Int
+        var photos_liaison_min: Int
+        var mur_entree_obligatoire: Bool
+    }
+
+    struct Lidar: Codable {
+        var disponible_par_defaut: Bool
+        var enregistrer_profondeur: Bool
+    }
+
+    var mires: Mires
+    var couverture: Couverture
+    var declenchement: Declenchement
+    var qualite: Qualite
+    var passes: Passes
+    var lidar: Lidar
+
+    static let overrideFileName = "capture_settings.json"
+
+    /// Charge les réglages ; renvoie aussi la liste des sources utilisées.
+    static func load() -> (CaptureSettings, [String]) {
+        var sources: [String] = []
+        var dict: [String: Any] = [:]
+        if let url = Bundle.main.url(forResource: "capture_defaults", withExtension: "json"),
+           let data = try? Data(contentsOf: url),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            dict = obj
+            sources.append("capture_defaults.json")
+        }
+        let overrideURL = CaptureLibrary.documentsURL.appendingPathComponent(overrideFileName)
+        if let data = try? Data(contentsOf: overrideURL),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            dict = deepMerge(dict, obj)
+            sources.append(overrideFileName)
+        }
+        dict = dict.filter { !$0.key.hasPrefix("_") }
+        do {
+            let data = try JSONSerialization.data(withJSONObject: dict)
+            return (try JSONDecoder().decode(CaptureSettings.self, from: data), sources)
+        } catch {
+            // Un fichier de surcharge invalide ne doit jamais bloquer le terrain.
+            if let url = Bundle.main.url(forResource: "capture_defaults", withExtension: "json"),
+               let data = try? Data(contentsOf: url),
+               let s = try? JSONDecoder().decode(CaptureSettings.self, from: data) {
+                return (s, ["capture_defaults.json", "\(overrideFileName) ignoré : \(error.localizedDescription)"])
+            }
+            fatalError("capture_defaults.json manquant ou invalide : \(error)")
+        }
+    }
+
+    /// Écrit dans Documents un modèle de surcharge, s'il n'existe pas encore.
+    static func writeOverrideTemplateIfMissing() {
+        let url = CaptureLibrary.documentsURL.appendingPathComponent("capture_settings_exemple.json")
+        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        let sample = """
+        {
+          "_lisez_moi": "Renommer ce fichier en capture_settings.json pour l'activer. Seules les clés présentes remplacent les valeurs par défaut.",
+          "couverture": { "bande_m": 1.5, "bande_mm_par_px_max": 2.0 },
+          "mires": { "carre_m": 0.050 }
+        }
+        """
+        try? sample.data(using: .utf8)?.write(to: url)
+    }
+
+    func asDictionary() -> [String: Any] {
+        guard let data = try? JSONEncoder().encode(self),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        return obj
+    }
+}
+
+func deepMerge(_ base: [String: Any], _ over: [String: Any]) -> [String: Any] {
+    var out = base
+    for (k, v) in over {
+        if let vd = v as? [String: Any], let bd = out[k] as? [String: Any] {
+            out[k] = deepMerge(bd, vd)
+        } else {
+            out[k] = v
+        }
+    }
+    return out
+}
