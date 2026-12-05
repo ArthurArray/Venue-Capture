@@ -1,10 +1,10 @@
-# Capture LED Wall — app iPhone (Capture 0.2.0)
+# Capture LED Wall — app iPhone (Capture 0.2.1)
 
 App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
 `images/` + `capture.json` (format de capture 2), lu tel quel par `python -m ledcap`
 (ledcap-build ≥ 0.3.0 ; le format 1 de l'app 0.1 reste lu).
 
-## Nouveautés de la 0.2.0
+## Nouveautés de la 0.2
 - **Reprise d'une capture interrompue** : bouton ▶︎ à côté d'une capture enregistrée. L'app
   enregistre sa carte AR toutes les 10 photos et à chaque pause ; à la reprise, retournez là où
   vous étiez et filmez lentement : elle se recale et restaure la carte de couverture. Si le
