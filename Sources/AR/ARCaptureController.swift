@@ -31,6 +31,8 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     @Published var aimInBand = false
     @Published var bandProgress: [SurfaceKey: Double] = [:]
     @Published var venueProgress: Double = 0
+    /// Surface masquée (m²) : vue nulle part, cachée par un objet. Il faut en faire le tour.
+    @Published var maskedArea: Double = 0
     @Published var surfacesFound = 0
     @Published var stable = false
     /// Reprise : ARKit cherche à se recaler sur la carte enregistrée.
@@ -109,8 +111,11 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         if let fmt = ARWorldTrackingConfiguration.recommendedVideoFormatForHighResolutionFrameCapturing {
             config.videoFormat = fmt
         }
-        if store.lidar && lidarSupported {
+        if lidarSupported && (store.lidar || settings.couverture.occultation_profondeur) {
+            // profondeur en direct : zones masquées ; enregistrée seulement en mode LiDAR
             config.frameSemantics.insert(.sceneDepth)
+        }
+        if store.lidar && lidarSupported {
             if ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) {
                 config.sceneReconstruction = .mesh
             }
@@ -165,9 +170,10 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     /// Recalcule la carte de couverture à partir des photos du repère courant.
     private func rebuildCoverage() {
         frameCameras = store.photos(inFrame: store.arFrame).compactMap { PhotoCamera(record: $0) }
+        let occ = Array(coverages.values)
         for c in coverages.values {
             c.resetCells()
-            for cam in frameCameras { c.integrate(cam, rules: rules) }
+            for cam in frameCameras { c.integrate(cam, rules: rules, occluders: occ) }
         }
     }
 
@@ -233,7 +239,10 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             cov.dirty = true
             coverages[plane.identifier] = cov
             // surface apparue après des photos : elle hérite de leur couverture
-            if isNew { for cam in frameCameras { cov.integrate(cam, rules: rules) } }
+            if isNew {
+                let occ = Array(coverages.values)
+                for cam in frameCameras { cov.integrate(cam, rules: rules, occluders: occ) }
+            }
             if plane.alignment == .horizontal {
                 let y = cov.centerWorld.y
                 if y < cameraY - 0.8, room.floorY.map({ y < $0 }) ?? true { room.floorY = y }
@@ -266,7 +275,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         let t = cam.transform
         cameraPosition = SIMD3(t.columns.3.x, t.columns.3.y, t.columns.3.z)
         cameraY = cameraPosition.y
-        if store.lidar, frame.sceneDepth != nil { lastDepthFrame = frame }
+        if frame.sceneDepth != nil { lastDepthFrame = frame }
 
         // vitesses (lissées)
         if let p = prevTransform, frame.timestamp > prevTime {
@@ -432,11 +441,13 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
                               width: Float(frame.camera.imageResolution.width),
                               height: Float(frame.camera.imageResolution.height))
         let ray = pass == .accroches ? centerRay(frame) : nil
+        let depthView = Self.depthView(sceneView.session.currentFrame ?? lastDepthFrame)
         store.save(frame: frame, pass: pass, surface: surface, quality: quality,
                    depthFrame: lastDepthFrame, aim: aimDistance ?? hit.map { simd_length($0 - self.cameraPosition) }) { [weak self] rec in
             guard let self = self else { return }
             self.frameCameras.append(cam)
-            for c in self.coverages.values { c.integrate(cam, rules: self.rules) }
+            let occ = Array(self.coverages.values)
+            for c in self.coverages.values { c.integrate(cam, rules: self.rules, occluders: occ, depth: depthView) }
             if let ray = ray { self.addSighting(origin: ray.0, dir: ray.1, hit: hit, photo: rec.file) }
             self.capturing = false
             if !auto { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
@@ -622,7 +633,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
 
     private func refreshOverlays() {
         var bandOk: [SurfaceKey: Int] = [:], bandTotal: [SurfaceKey: Int] = [:]
-        var venueOk = 0, venueTotal = 0
+        var venueOk = 0, venueTotal = 0, masked = 0
         for cov in coverages.values {
             let newSurface = room.classify(cov, cameraY: cameraY)
             if newSurface != cov.surface { cov.surface = newSurface; cov.dirty = true }
@@ -644,6 +655,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
                     }
                     venueTotal += 1
                     if cov.state(cell, inBand: false, rules: rules) == .ok { venueOk += 1 }
+                    if st == .masque { masked += 1 }
                     let rgba = color(state: st, band: band, ledWall: cov.surface == .mur_fond)
                     let o = (cj * nx + ci) * 4
                     // alpha prémultiplié
@@ -662,6 +674,8 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         for (k, tot) in bandTotal where tot > 0 { bp[k] = Double(bandOk[k] ?? 0) / Double(tot) }
         bandProgress = bp
         venueProgress = venueTotal > 0 ? Double(venueOk) / Double(venueTotal) : 0
+        let cs = settings.couverture.taille_cellule_m
+        maskedArea = Double(masked) * cs * cs
     }
 
     private func color(state: CellState, band: Bool, ledWall: Bool) -> (UInt8, UInt8, UInt8, UInt8) {
@@ -674,6 +688,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         case .ok: return (40, 200, 90, a / 2)
         case .faible: return (255, 170, 0, a)
         case .sombre: return (10, 10, 25, UInt8(min(255, Int(a) + 60)))
+        case .masque: return (170, 60, 230, UInt8(min(255, Int(a) + 40)))
         case .hors: return (0, 0, 0, 0)
         }
     }
@@ -721,6 +736,26 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     // MARK: Outils
+
+    /// Carte de profondeur LiDAR d'une image, copiée pour le calcul des zones masquées.
+    static func depthView(_ frame: ARFrame?) -> DepthView? {
+        guard let frame = frame, let buf = frame.sceneDepth?.depthMap else { return nil }
+        CVPixelBufferLockBaseAddress(buf, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buf, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buf) else { return nil }
+        let w = CVPixelBufferGetWidth(buf), h = CVPixelBufferGetHeight(buf)
+        let bpr = CVPixelBufferGetBytesPerRow(buf)
+        var values = [Float](repeating: 0, count: w * h)
+        for y in 0..<h {
+            let row = base.advanced(by: y * bpr).assumingMemoryBound(to: Float32.self)
+            for x in 0..<w { values[y * w + x] = row[x] }
+        }
+        let cam = frame.camera
+        let sx = Float(w) / Float(cam.imageResolution.width), sy = Float(h) / Float(cam.imageResolution.height)
+        let k = cam.intrinsics
+        return DepthView(transform: cam.transform, fx: k[0][0] * sx, fy: k[1][1] * sy,
+                         cx: k[2][0] * sx, cy: k[2][1] * sy, width: w, height: h, values: values)
+    }
 
     static func distance(_ a: simd_float4x4, _ b: simd_float4x4) -> Float {
         simd_length(SIMD3(a.columns.3.x - b.columns.3.x, a.columns.3.y - b.columns.3.y, a.columns.3.z - b.columns.3.z))

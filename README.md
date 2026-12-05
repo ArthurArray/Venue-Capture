@@ -19,6 +19,12 @@ App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
   les visées (vert = bon). Une poutre IPN = deux extrémités visées. Les repères sont nommés (P1,
   IPN1…, modifiables) et exportés jusqu'à Blender et Depence.
 - La couverture tient compte des surfaces détectées après les photos, et « Annuler » la recalcule.
+- **Zones masquées (violet)** : une zone dans le champ d'une photo mais cachée par un objet
+  (pilier, enceinte, régie…) passe en violet tant qu'aucune photo ne la voit vraiment : il faut
+  faire le tour de l'objet. Les surfaces détectées servent toujours d'écran ; sur un iPhone à
+  LiDAR, la profondeur mesurée en direct repère aussi les objets (portée ~5 m, rien n'est
+  enregistré hors mode LiDAR ; réglage `occultation_profondeur`).
+- Légende de la carte : non couvert (sombre), à compléter (orange), couvert (vert), masqué (violet).
 
 ## Ce que fait la 0.1.0
 - Réalité augmentée ARKit : chaque photo est située (position, orientation, gravité).
@@ -64,7 +70,9 @@ Les réglages utilisés sont recopiés dans chaque `capture.json`.
 
 ## Limites connues
 - Compilé (Xcode 26.6) mais pas encore essayé sur un iPhone.
-- La couverture ignore les occultations (un poteau devant un mur ne crée pas d'ombre sur la carte).
+- Sans LiDAR, seuls les murs, sols et plafonds détectés masquent : un pilier isolé n'est pas vu.
+- La carte ne se peint que sur les surfaces qu'ARKit détecte, à environ 5 m au plus : un plafond
+  d'arène ne s'affiche pas depuis la fosse (le photographier reste utile au traitement).
 - Les surfaces sont celles qu'ARKit détecte en plans ; un mur peu texturé peut tarder à apparaître.
 - La reprise dépend du recalage ARKit : il faut revenir dans une partie déjà filmée, avec la même lumière.
 - Les points d'accroche très hauts (> 15 m) demandent des visées espacées de plusieurs mètres.

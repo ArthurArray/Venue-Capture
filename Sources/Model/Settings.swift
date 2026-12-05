@@ -25,6 +25,8 @@ struct CaptureSettings: Codable {
         var lieu_vues_min: Int
         var marge_image: Double
         var opacite: Double
+        var occultation_profondeur: Bool
+        var occultation_tolerance_m: Double
     }
 
     struct Declenchement: Codable {

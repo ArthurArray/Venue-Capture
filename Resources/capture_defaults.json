@@ -21,7 +21,10 @@
     "lieu_angle_max_deg": 60.0,
     "lieu_vues_min": 2,
     "marge_image": 0.04,
-    "opacite": 0.45
+    "opacite": 0.45,
+    "occultation_profondeur": true,
+    "occultation_tolerance_m": 0.15,
+    "_aide_occultation": "Zones masquées (violet) : dans le champ mais cachées par un objet. Les surfaces détectées servent toujours d'écran ; sur un iPhone à LiDAR, occultation_profondeur ajoute la profondeur mesurée en direct (rien n'est enregistré hors mode LiDAR). Portée environ 5 m."
   },
 
   "declenchement": {

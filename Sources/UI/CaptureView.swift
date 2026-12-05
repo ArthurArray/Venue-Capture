@@ -118,6 +118,15 @@ struct CaptureView: View {
             } else if !controller.trackingOK {
                 Text("Suivi : \(controller.trackingText)").font(.caption).foregroundStyle(.orange)
             }
+            if controller.pass != .preparation && controller.pass != .maitresse {
+                HStack(spacing: 10) {
+                    legend(Color(white: 0.1), "non couvert")
+                    legend(.orange, "à compléter")
+                    legend(.green, "couvert")
+                    legend(.purple, "masqué")
+                }
+                .font(.caption2)
+            }
             if controller.pass == .preparation {
                 Text(controller.room.isDefined
                      ? "Mur LED choisi. Passez à « Échelle » quand les mires sont posées."
@@ -127,6 +136,14 @@ struct CaptureView: View {
         }
         .padding(10)
         .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func legend(_ c: Color, _ t: String) -> some View {
+        HStack(spacing: 3) {
+            RoundedRectangle(cornerRadius: 2).fill(c).frame(width: 10, height: 10)
+                .overlay(RoundedRectangle(cornerRadius: 2).stroke(.white.opacity(0.5), lineWidth: 0.5))
+            Text(t)
+        }
     }
 
     // MARK: Progression
@@ -151,6 +168,9 @@ struct CaptureView: View {
         } else if controller.pass == .liaison || controller.pass == .entree {
             HStack {
                 Text("Lieu couvert : \(Int(controller.venueProgress * 100)) %")
+                if controller.maskedArea >= 0.5 {
+                    Text(String(format: "· masqué %.0f m²", controller.maskedArea)).foregroundStyle(.purple)
+                }
                 Spacer()
                 Text("\(store.count(.liaison)) / \(store.settings.passes.photos_liaison_min) photos de liaison")
             }

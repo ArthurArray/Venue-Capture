@@ -43,14 +43,39 @@ struct PhotoCamera {
     }
 }
 
+/// Profondeur mesurée (LiDAR) au moment d'une photo, pour repérer ce qui est caché.
+struct DepthView {
+    let transform: simd_float4x4   // caméra -> monde (ARKit)
+    let fx: Float, fy: Float, cx: Float, cy: Float   // à la résolution de la carte de profondeur
+    let width: Int, height: Int
+    let values: [Float]            // mètres, le long de l'axe de visée
+
+    /// Le point est-il caché par un objet plus proche ? nil si hors de la carte.
+    func occludes(_ p: SIMD3<Float>, tolerance: Float) -> Bool? {
+        let pc = transform.inverse * SIMD4<Float>(p, 1)
+        let z = -pc.z
+        guard z > 0.1 else { return nil }
+        let u = Int(fx * pc.x / z + cx), v = Int(fy * (-pc.y) / z + cy)
+        guard u >= 0, v >= 0, u < width, v < height else { return nil }
+        let d = values[v * width + u]
+        guard d.isFinite, d > 0 else { return nil }
+        // la mesure du LiDAR s'arrête vers 5 m : au-delà, on ne conclut pas
+        if d > 4.5 && z > 4.5 { return nil }
+        return d < z - tolerance - 0.03 * z
+    }
+}
+
 /// État d'une cellule pour l'affichage.
-enum CellState { case hors, sombre, faible, ok }
+/// non couvert (sombre), à compléter (orange), couvert (vert),
+/// masqué (violet) : dans le champ, mais caché par un objet à chaque photo.
+enum CellState { case hors, sombre, faible, ok, masque }
 
 struct CellCoverage {
     var views: Int = 0
     var bestGsdMm: Float = .infinity
     var goodBand: Int = 0      // vues qui satisfont les critères « bande »
     var goodVenue: Int = 0     // vues qui satisfont les critères « lieu »
+    var masked: Int = 0        // photos où la cellule était dans le champ mais cachée
 }
 
 /// Couverture d'une surface plane détectée par ARKit, en cellules carrées
@@ -114,7 +139,19 @@ final class SurfaceCoverage {
     }
 
     /// Ajoute une photo : chaque cellule visible enregistre résolution et angle.
-    func integrate(_ cam: PhotoCamera, rules: CoverageRules) {
+    /// Le segment caméra -> p traverse-t-il cette surface avant d'atteindre p ?
+    func blocks(from a: SIMD3<Float>, to b: SIMD3<Float>) -> Bool {
+        let inv = transform.inverse
+        let la = inv * SIMD4<Float>(a, 1), lb = inv * SIMD4<Float>(b, 1)
+        guard (la.y > 0) != (lb.y > 0) else { return false }
+        let t = la.y / (la.y - lb.y)
+        guard t > 0.02, t < 0.95 else { return false }
+        let x = la.x + t * (lb.x - la.x), z = la.z + t * (lb.z - la.z)
+        return contains(x, z)
+    }
+
+    func integrate(_ cam: PhotoCamera, rules: CoverageRules, occluders: [SurfaceCoverage] = [],
+                   depth: DepthView? = nil) {
         guard let range = cellRange() else { return }
         let (ri, rj) = range
         let n = normalWorld
@@ -125,6 +162,18 @@ final class SurfaceCoverage {
                 guard contains(lx, lz) else { continue }
                 let p = worldPoint(lx, lz)
                 guard let proj = cam.project(p, margin: rules.margin) else { continue }
+                let k0 = Self.key(i, j)
+                // caché par une autre surface détectée, ou par un objet vu par le LiDAR
+                var hidden = occluders.contains { $0 !== self && $0.blocks(from: camPos, to: p) }
+                if !hidden, let d = depth, let occ = d.occludes(p, tolerance: rules.occlusionTolerance) {
+                    hidden = occ
+                }
+                if hidden {
+                    var c = cells[k0] ?? CellCoverage()
+                    c.masked += 1
+                    cells[k0] = c
+                    continue
+                }
                 let dist = proj.2
                 let toCam = simd_normalize(camPos - p)
                 let cosA = max(abs(simd_dot(toCam, n)), 0.05)
@@ -147,7 +196,8 @@ final class SurfaceCoverage {
     }
 
     func state(_ c: CellCoverage?, inBand: Bool, rules: CoverageRules) -> CellState {
-        guard let c = c, c.views > 0 else { return .sombre }
+        guard let c = c else { return .sombre }
+        if c.views == 0 { return c.masked > 0 ? .masque : .sombre }
         if inBand { return c.goodBand >= rules.bandViewsMin ? .ok : .faible }
         return c.goodVenue >= rules.venueViewsMin ? .ok : .faible
     }
@@ -163,6 +213,7 @@ struct CoverageRules {
     let venueViewsMin: Int
     let margin: Float
     let bandDepth: Float
+    let occlusionTolerance: Float
 
     init(_ s: CaptureSettings) {
         let c = s.couverture
@@ -174,6 +225,7 @@ struct CoverageRules {
         venueViewsMin = c.lieu_vues_min
         margin = Float(c.marge_image)
         bandDepth = Float(c.bande_m)
+        occlusionTolerance = Float(c.occultation_tolerance_m)
     }
 }
 
