@@ -13,8 +13,9 @@ from venuecapture.packaging_info import APP_VERSION  # noqa: E402
 
 datas = [(os.path.join(ROOT, "ledcap", "defaults.toml"), "ledcap"),
          (os.path.join(ROOT, "impression", "*.pdf"), "impression")]
-binaries, hidden = [], ["ledcap.pipeline", "ledcap.verifier", "ledcap.plan", "ledcap.ar", "ledcap.dossier"]
-for pkg in ("pycolmap", "cv2", "pillow_heif", "pypdfium2", "pypdfium2_raw", "trimesh", "reportlab", "certifi"):
+binaries, hidden = [], ["ledcap.pipeline", "ledcap.verifier", "ledcap.plan", "ledcap.ar", "ledcap.dossier",
+                     "ledcap.dense"]
+for pkg in ("pycolmap", "cv2", "pillow_heif", "pypdfium2", "pypdfium2_raw", "trimesh", "reportlab", "certifi", "xatlas"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b

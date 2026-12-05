@@ -101,6 +101,72 @@ mm_par_px = 6.0
 formats = ["obj", "glb"]
 nuage_de_points = true
 
+[modele_detaille]
+# Vrai maillage du lieu (gradins, piliers, scène, régie…), texturé par les photos, en plus
+# de la boîte de 6 faces du lieu entier. Pour Depence (implantation lumière) et Blender.
+exporter = true
+# Moteur : "auto" (openmvs si ses binaires sont trouvés, sinon colmap si pycolmap a CUDA,
+# sinon integre), "openmvs", "colmap" ou "integre" (stéréo OpenCV, CPU, sans outil externe).
+moteur = "auto"
+# Dossier des binaires OpenMVS (DensifyPointCloud…) ; vide = variable OPENMVS_BIN ou PATH.
+openmvs_dossier = ""
+# OpenMVS : réduction des photos (0 = pleine résolution, 1 = moitié) ; affinage du maillage.
+openmvs_niveau_resolution = 1
+openmvs_affiner = true
+# Taille maximale des photos redressées (px, grand côté) et des photos de la stéréo.
+photos_px = 4032
+stereo_px = 1600
+# Stéréo intégrée : angle de triangulation visé entre deux photos, écart d'axes maximal,
+# partenaires par photo, disparités maximales, taille de bloc SGBM.
+angle_triangulation_deg = 12.0
+angle_axes_max_deg = 25.0
+# Part maximale de la base le long de l'axe de visée (0 = base perpendiculaire, 1 = dans l'axe).
+base_axe_max = 0.4
+paires_par_photo = 2
+disparites_max = 256
+sgbm_bloc = 5
+# Fusion : une profondeur est gardée si au moins N autres vues la confirment à coherence_rel près.
+vues_coherentes_min = 1
+voisins_fusion = 12
+coherence_rel = 0.015
+# Taille des cellules de fusion des points (m).
+voxel_m = 0.01
+# Profondeur LiDAR de l'app (mode LiDAR) : utilisée par les moteurs colmap et integre.
+lidar = true
+lidar_portee_m = 5.0
+# Confiance ARKit minimale (0 faible, 1 moyenne, 2 haute).
+lidar_confiance_min = 2
+# La profondeur LiDAR est une mesure : gardée sans confirmation par une autre vue.
+lidar_sans_confirmation = true
+# Maillage de Poisson : profondeur de l'octree (10 ≈ 1/1000 de la taille du lieu, 11-12 = plus fin)
+# et rognage des surfaces inventées loin des points (0 = aucun ; 5 à 8 conseillé).
+poisson_profondeur = 11
+poisson_rognage = 7.0
+# Nettoyage : marge autour de la salle (m), morceaux isolés plus petits que (m²) supprimés.
+marge_salle_m = 0.3
+morceau_min_m2 = 0.05
+# Plans redressés : murs, sol, marches, faces de scène rendus parfaitement plans et nets.
+redresser_plans = true
+plans_max = 30
+plans_tolerance_m = 0.02
+plans_angle_deg = 15.0
+plans_surface_min_m2 = 0.3
+# Un plan à moins de cet angle d'un axe de la salle devient exactement vertical / horizontal.
+plans_redresser_axes_deg = 3.0
+# Nombre maximal de faces de la version pleine (0 = sans limite).
+faces_max = 1500000
+# Version allégée (Depence, aperçus) : nombre de faces visé (0 = pas de version allégée).
+version_legere_faces = 150000
+# Texture : résolution visée (mm par pixel) et taille maximale de la page (px).
+texture_mm_par_px = 4.0
+texture_px_max = 8192
+# Préférence pour les photos les plus nettes et frontales (exposant).
+poids_nettete = 6
+# Visibilité des texels : réduction du tampon de profondeur (px) et tolérance relative.
+visibilite_reduction = 8
+visibilite_tolerance = 0.03
+formats = ["obj", "glb"]
+
 [sortie]
 # Profondeur de bits des images du paquet (8 ou 16).
 bits = 16

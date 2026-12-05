@@ -753,6 +753,28 @@ def build(cap_dir, out_path, cfg, work=None):
                     f.write("%.4f %.4f %.4f %d %d %d\n" % (*p, *c))
             venue_json["points"] = "venue/points.ply"
 
+    # modèle détaillé : vrai maillage dense texturé
+    detail_q = None
+    mdc = cfg.get("modele_detaille", {})
+    if mdc.get("exporter"):
+        from . import dense
+        try:
+            files, detail_q, _ = dense.build_detailed(
+                rec, image_dir, work, cfg, frame, dims, cap, os.path.join(cap_dir, "images"),
+                {c.name: c for c in cams.values()}, gains, load_lin, lin_to_srgb, os.path.join(stage, "venue"))
+            if venue_json is None:
+                venue_json = {}
+            venue_json["detailed"] = {k: f"venue/{v}" for k, v in files.items()}
+            if detail_q.get("texels_sans_photo_pct", 0) > 10:
+                warnings.append(f"Modèle détaillé : {detail_q['texels_sans_photo_pct']:.0f} % de la surface "
+                                "sans photo nette (texture complétée) : compléter la couverture.")
+        except Exception as e:  # le modèle détaillé ne doit pas empêcher le paquet
+            import traceback
+            traceback.print_exc()
+            log("modèle détaillé non produit :", e)
+            warnings.append(f"Modèle détaillé non produit : {e}")
+            detail_q = dict(erreur=str(e))
+
     # cotes de contrôle mesurées sur place (facultatives) : écart affiché dans le rapport
     plan_json = None
     if plan_info is not None:
@@ -810,7 +832,7 @@ def build(cap_dir, out_path, cfg, work=None):
         reprojection_error_px=float(reproj) if reproj is not None else None,
         scale_residual_pct=scale_resid, charuco_corners=n_corners,
         color_gain_bgr=gain.round(4).tolist(), textures=tex_quality,
-        geometry=geo_q, checks=checks, warnings=warnings, ar=ar_q, zones=zone_stats, processing_s=round(time.time() - t0, 1),
+        geometry=geo_q, detailed_model=detail_q, checks=checks, warnings=warnings, ar=ar_q, zones=zone_stats, processing_s=round(time.time() - t0, 1),
         status="ok" if scale_resid <= ec["residu_max_pct"] and not warnings else "à vérifier",
     )
     manifest = dict(
@@ -875,6 +897,18 @@ def write_report(path, m):
         rows.append(("Plan coté", pl["fichier"] + (" — échelle recalée" if pl.get("echelle_recalee") else "")))
         for k, c in pl.get("cotes", {}).items():
             rows.append((f"Plan : {k}", f"plan {c['plan_m']} m, capture {c['capture_m']} m ({c['ecart_pct']:+} %)"))
+    dq = q.get("detailed_model")
+    if dq and "faces" in dq:
+        rows.append(("Modèle détaillé", f"moteur {dq['moteur']}, {dq['faces']} faces"
+                     + (f" (allégé : {dq['faces_version_legere']})" if dq.get("faces_version_legere") else "")
+                     + (f", LiDAR sur {dq['lidar_photos']} photos" if dq.get("lidar_photos") else "")))
+        rows.append(("Modèle détaillé : texture", f"{dq['texture_px'][0]} × {dq['texture_px'][1]} px, "
+                     f"{dq['texture_mm_par_px']} mm/px, {dq['texels_sans_photo_pct']} % sans photo"))
+        if dq.get("plans") is not None:
+            rows.append(("Modèle détaillé : plans redressés",
+                         f"{len(dq['plans'])} plans, {dq['sommets_redresses_pct']} % des sommets"))
+    elif dq and dq.get("erreur"):
+        rows.append(("Modèle détaillé", "non produit : " + dq["erreur"]))
     for z in q.get("zones", []):
         rows.append((f"Zone {z['name']}", f"{z['aligned']} / {z['photos']} photos alignées"))
     for k, c in q.get("checks", {}).items():

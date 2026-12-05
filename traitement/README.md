@@ -1,4 +1,4 @@
-# Venue Capture — traitement (ledcap-build 0.3.2)
+# Venue Capture — traitement (ledcap-build 0.4.0)
 
 Transforme les photos d'un lieu en paquet `.ledcap` pour l'add-on Blender LED Wall (≥ 0.2.0),
 et en maillage du lieu entier (OBJ, glTF ; FBX via Blender) pour le stage design.
@@ -32,6 +32,31 @@ Compiler soi-même : `pip install -r requirements-build.txt` puis `pyinstaller p
   par zone et signale une zone mal reliée.
 - **Points d'accroche et IPN** : les visées de l'app sont ramenées dans le repère de la salle et
   triangulées ensemble (manifeste : `rigging`) ; l'add-on 0.3 les importe.
+
+## Modèle détaillé (0.4)
+En plus de la boîte du lieu entier (6 faces), le paquet contient un **vrai maillage** du lieu
+(gradins, piliers, scène, régie, balcons…), texturé par les photos, en mètres dans le repère de
+la salle : `venue/lieu_detaille/` (version pleine, Blender) et `venue/lieu_leger/` (version
+allégée, Depence), chacun en OBJ + MTL + PNG et en glTF (.glb). Add-on Blender ≥ 0.7.0 pour l'import.
+
+Étapes : photos redressées, cartes de profondeur, fusion des profondeurs cohérentes entre photos,
+maillage de Poisson, nettoyage, **plans redressés** (murs, sol, marches, faces de scène rendus
+parfaitement plans, les axes de la salle exacts), dépliage UV, texture cuite depuis les photos
+les plus nettes et frontales (personnes masquées, bandes ramenées à l'exposition de la photo
+maîtresse), version allégée.
+
+Moteurs (`[modele_detaille] moteur`, « auto » choisit le meilleur disponible) :
+
+| Moteur | Qualité | Où | Installation |
+| --- | --- | --- | --- |
+| `openmvs` | la meilleure (PatchMatch multi-vues + affinage du maillage) | Windows (CUDA : RTX 3090), Linux, Mac (CPU) | binaires OpenMVS (release GitHub cdcseacave/openMVS) ; dossier dans `openmvs_dossier` ou variable `OPENMVS_BIN` |
+| `colmap` | très bonne | Linux ou WSL2 avec CUDA | `pip install pycolmap-cuda12` à la place de pycolmap |
+| `integre` | correcte sur les surfaces texturées | partout, CPU | rien (OpenCV) |
+
+La profondeur **LiDAR** de l'app (mode LiDAR, portée ~5 m) est ajoutée aux cartes des moteurs
+`colmap` et `integre` : elle complète les murs unis où les photos ne trouvent pas de points.
+Le rapport donne le moteur, le nombre de faces, la résolution de texture et la part de surface
+sans photo nette. `--verifier` indique le moteur qui sera utilisé.
 
 ## Plan coté (facultatif)
 Un plan vu de dessus (PDF, PNG ou JPG ; un DWG s'exporte d'abord en PDF) recale l'échelle sur
@@ -67,7 +92,8 @@ fichier passé par `--config`. Les réglages utilisés sont recopiés dans le ma
 | `ledcap/plan.py` | plan coté : échelle, pose au sol |
 | `ledcap/ar.py` | poses AR de l'app : recalage, paires guidées, points d'accroche |
 | `ledcap/pipeline.py` | alignement, échelle, repère, géométrie, textures, export, rapport |
+| `ledcap/dense.py` | modèle détaillé : profondeurs, fusion, maillage, plans, texture, versions |
 | `tools/mires_pdf.py` | mires ChArUco à imprimer |
-| `tests/` | salle de synthèse, poses AR simulées (`ajout_ar.py`), tests de bout en bout |
+| `tests/` | salle de synthèse (volumes et LiDAR simulé : `SYNTH_VOLUMES=1 SYNTH_LIDAR=1`), poses AR simulées (`ajout_ar.py`), fidélité géométrique (`fidelite.py`), tests de bout en bout |
 
 Voir `VERSIONS.md` pour la numérotation et l'historique.

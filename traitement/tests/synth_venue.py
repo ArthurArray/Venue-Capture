@@ -3,6 +3,13 @@
 Usage : python synth_venue.py <dossier_sortie>
 Produit images/*.jpg + capture.json (ce que l'app iPhone écrirait),
 et gt.json (vérité terrain, pour le test uniquement).
+
+Variables d'environnement (facultatives) :
+  SYNTH_VOLUMES=1 : gradins, pilier et régie dans la salle, photos supplémentaires du lieu
+                    entier, maillage de vérité terrain gt_mesh.obj (repère salle).
+  SYNTH_LIDAR=1   : profondeur simulée 256 x 192 (portée 5 m, bruit 1 %) comme le mode LiDAR
+                    de l'app (<photo>_depth.f32).
+  SYNTH_LIMIT=n   : seulement les n premières photos.
 """
 import json
 import math
@@ -16,6 +23,9 @@ from mathutils import Matrix, Vector
 
 W, H, D = 6.0, 3.0, 8.0
 RES = (2000, 1500)
+VOLUMES = os.environ.get("SYNTH_VOLUMES") == "1"
+LIDAR = os.environ.get("SYNTH_LIDAR") == "1"
+DEPTH_RES = (256, 192)
 LENS, SENSOR = 24.0, 36.0
 SQUARE, MARKER = 0.06, 0.045
 
@@ -135,6 +145,77 @@ def _plane(name, origin, u, v, mat, n=1):
     return ob
 
 
+def volume_color(nt, vec):
+    n1 = _noise(nt, vec, 4.0)
+    n2 = _noise(nt, vec, 35.0)
+    base = _mix(nt, (0.2, 0.35, 0.25, 1), (0.8, 0.6, 0.3, 1), n1.outputs["Fac"])
+    return _mix(nt, base, (0.05, 0.05, 0.08, 1), n2.outputs["Fac"])
+
+
+def _box(name, lo, hi, mat):
+    """Pavé (x0, y0, z0) - (x1, y1, z1), coordonnées salle."""
+    bpy.ops.mesh.primitive_cube_add(size=1)
+    ob = bpy.context.active_object
+    ob.name = name
+    ob.scale = [h - l for l, h in zip(lo, hi)]
+    ob.location = [(l + h) / 2 for l, h in zip(lo, hi)]
+    ob.data.materials.append(mat)
+    return ob
+
+
+def build_volumes():
+    """Gradins (4 marches le long du mur droit), pilier, régie."""
+    mat = _emit_mat("volumes", volume_color)
+    w2 = W / 2
+    for k in range(4):
+        _box(f"gradin_{k}", (w2 - 2.0 + 0.5 * k, 1.8, 0), (w2, 5.0, 0.35 * (k + 1)), mat)
+    _box("pilier", (-2.1, 3.0, 0), (-1.7, 3.4, H), mat)
+    _box("regie", (-1.0, 1.0, 0), (0.2, 1.8, 1.1), mat)
+
+
+def export_gt_mesh(path):
+    """Maillage de vérité terrain (sans les mires), repère salle, Z haut."""
+    import bmesh
+    verts, faces = [], []
+    for ob in bpy.context.scene.objects:
+        if ob.type != "MESH" or ob.name.startswith("charuco"):
+            continue
+        bm = bmesh.new()
+        bm.from_mesh(ob.data)
+        bm.transform(ob.matrix_world)
+        bmesh.ops.triangulate(bm, faces=bm.faces)
+        base = len(verts)
+        verts += [tuple(v.co) for v in bm.verts]
+        faces += [tuple(base + v.index for v in f.verts) for f in bm.faces]
+        bm.free()
+    with open(path, "w") as f:
+        f.writelines("v %.5f %.5f %.5f\n" % v for v in verts)
+        f.writelines("f %d %d %d\n" % tuple(i + 1 for i in t) for t in faces)
+
+
+def lidar_depth(cam_obj, path):
+    """Profondeur le long de l'axe optique (comme ARKit sceneDepth), 0 au-delà de 5 m."""
+    sc = bpy.context.scene
+    dg = bpy.context.evaluated_depsgraph_get()
+    w, h = DEPTH_RES
+    M = cam_obj.matrix_world
+    R = M.to_3x3()
+    o = M.translation
+    f = LENS / SENSOR * w
+    rng = np.random.default_rng(abs(hash(path)) % 2**32)
+    out = np.zeros((h, w), np.float32)
+    fwd = R @ Vector((0, 0, -1))
+    for j in range(h):
+        for i in range(w):
+            d = R @ Vector(((i + 0.5 - w / 2) / f, -(j + 0.5 - h / 2) / f, -1)).normalized()
+            hit, loc, *_ = sc.ray_cast(dg, o, d)
+            if hit:
+                z = (loc - o).dot(fwd)
+                if z < 5.0:
+                    out[j, i] = z * (1 + 0.01 * rng.normal())
+    out.tofile(path)
+
+
 def charuco_image(path, first_id):
     d = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_5X5_100)
     board = cv2.aruco.CharucoBoard((5, 7), SQUARE, MARKER, d, np.arange(first_id, first_id + 17))
@@ -178,6 +259,8 @@ def build_venue(depth, workdir, boards=True):
             nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
             em.inputs["Strength"].default_value = 0.9
             _plane(f"charuco_{k}", (bx - bw / 2, 4.5 - bh / 2, 0.002), (bw, 0, 0), (0, bh, 0), mat)
+    if VOLUMES:
+        build_volumes()
     return sc
 
 
@@ -223,6 +306,19 @@ def shot_plan():
     for bx in (-1.5, 1.5):
         for dy, tilt in ((-0.6, 25), (0.0, 0), (0.6, -25)):
             shots.append(dict(role="link", loc=(bx, 4.5 + dy, 1.3), rot=(r(tilt), 0, r(10))))
+    if VOLUMES:
+        # passe « lieu entier » : murs latéraux et volumes, pas de 0,7 m (parallaxe ~15°)
+        for y in np.arange(0.6, 6.0, 0.7):
+            for yaw, pitch in ((90, 75), (90, 100), (-90, 75), (-90, 100)):
+                shots.append(dict(role="link", loc=(0.0, float(y), 1.6), rot=(r(pitch), 0, r(yaw))))
+        # tour du pilier et de la régie
+        for cx, cy, rad in ((-1.9, 3.2, 1.3), (-0.4, 1.4, 1.6)):
+            for a in range(0, 360, 45):
+                x, y = cx + rad * math.cos(r(a)), cy + rad * math.sin(r(a))
+                if abs(x) > W / 2 - 0.3 or not 0.3 < y < D - 0.3:
+                    continue
+                shots.append(dict(role="link", loc=(x, y, 1.5),
+                                  rot=(r(70), 0, r(a + 90))))
     return shots
 
 
@@ -261,6 +357,11 @@ def main(out):
             sc.render.filepath = path
             bpy.ops.render.render(write_still=True)
         e = dict(file=name, role=s["role"], gravity_cam=gravity_cam(co))
+        if LIDAR:
+            dn = name[:-4] + "_depth.f32"
+            if not os.path.exists(os.path.join(img_dir, dn)):
+                lidar_depth(co, os.path.join(img_dir, dn))
+            e["depth"], e["depth_size"] = dn, list(DEPTH_RES)
         if "surface" in s:
             e["surface"] = s["surface"]
         entries.append(e)
@@ -276,6 +377,8 @@ def main(out):
     )
     with open(os.path.join(out, "capture.json"), "w") as f:
         json.dump(capture, f, indent=1)
+    if VOLUMES:
+        export_gt_mesh(os.path.join(out, "gt_mesh.obj"))
     with open(os.path.join(out, "gt.json"), "w") as f:
         json.dump(dict(W=W, H=H, D=D, lens=LENS, sensor=SENSOR, res=RES, shots=gt), f)
 

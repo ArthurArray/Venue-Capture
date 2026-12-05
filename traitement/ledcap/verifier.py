@@ -61,7 +61,8 @@ def verifier():
     erreurs = 0
     modules = [("numpy", "numpy"), ("OpenCV", "cv2"), ("COLMAP (pycolmap)", "pycolmap"),
                ("trimesh", "trimesh"), ("Pillow", "PIL"), ("HEIC (pillow-heif)", "pillow_heif"),
-               ("PDF du plan (pypdfium2)", "pypdfium2"), ("PDF des mires (reportlab)", "reportlab")]
+               ("PDF du plan (pypdfium2)", "pypdfium2"), ("PDF des mires (reportlab)", "reportlab"),
+               ("dépliage UV du modèle détaillé (xatlas)", "xatlas")]
     import importlib
     for nom, mod in modules:
         try:
@@ -70,6 +71,18 @@ def verifier():
         except Exception as e:  # noqa: BLE001
             _ko(nom, e)
             erreurs += 1
+    try:
+        from . import dense
+        from .config import load as load_config
+        md = load_config()["modele_detaille"]
+        b = dense.find_openmvs(md)
+        moteur = dense.choose_engine(md) if md["moteur"] == "auto" else md["moteur"]
+        _ok("modèle détaillé", f"moteur {moteur}"
+            + (f", OpenMVS dans {b}" if b else ", OpenMVS non trouvé")
+            + (", COLMAP CUDA" if dense.colmap_cuda() else ""))
+    except Exception as e:  # noqa: BLE001
+        _ko("modèle détaillé", e)
+        erreurs += 1
     try:
         import cv2
         cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_5X5_100)
