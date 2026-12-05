@@ -39,7 +39,7 @@ jobs:
 
       - name: Paquet IPA
         run: |
-          VERSION=$(grep -m1 'MARKETING_VERSION' project.yml | sed 's/.*"\(.*\)".*/\1/')
+          VERSION=$(grep -m1 'MARKETING_VERSION: "' project.yml | sed 's/.*"\(.*\)".*/\1/')
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/CaptureLEDWall.app Payload/
           zip -qry "CaptureLEDWall-${VERSION}-${GITHUB_RUN_NUMBER}.ipa" Payload
