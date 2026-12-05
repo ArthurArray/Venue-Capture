@@ -433,7 +433,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
                               height: Float(frame.camera.imageResolution.height))
         let ray = pass == .accroches ? centerRay(frame) : nil
         store.save(frame: frame, pass: pass, surface: surface, quality: quality,
-                   depthFrame: lastDepthFrame) { [weak self] rec in
+                   depthFrame: lastDepthFrame, aim: aimDistance ?? hit.map { simd_length($0 - self.cameraPosition) }) { [weak self] rec in
             guard let self = self else { return }
             self.frameCameras.append(cam)
             for c in self.coverages.values { c.integrate(cam, rules: self.rules) }

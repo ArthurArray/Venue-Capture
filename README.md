@@ -1,8 +1,24 @@
-# Capture LED Wall — app iPhone (Capture 0.1.0)
+# Capture LED Wall — app iPhone (Capture 0.2.0)
 
 App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
-`images/` + `capture.json` (format de capture 1), lu tel quel par `python -m ledcap`
-(ledcap-build ≥ 0.2.0).
+`images/` + `capture.json` (format de capture 2), lu tel quel par `python -m ledcap`
+(ledcap-build ≥ 0.3.0 ; le format 1 de l'app 0.1 reste lu).
+
+## Nouveautés de la 0.2.0
+- **Reprise d'une capture interrompue** : bouton ▶︎ à côté d'une capture enregistrée. L'app
+  enregistre sa carte AR toutes les 10 photos et à chaque pause ; à la reprise, retournez là où
+  vous étiez et filmez lentement : elle se recale et restaure la carte de couverture. Si le
+  recalage échoue, « Nouveau repère » repart de zéro pour la couverture, les photos déjà prises
+  restent utilisées.
+- **Zones** (lieux sur plusieurs niveaux : fosse, scène, gradins, grill, passerelles…) : bouton de
+  zone en haut de l'écran. En marchant d'une zone à l'autre, on continue simplement. Après un
+  ascenseur, cocher « Redémarrer le suivi » : un nouveau repère AR commence, relié aux autres
+  au traitement par les mires et les photos communes.
+- **Points d'accroche et IPN** (passe « Accroches ») : on vise un point avec la croix depuis deux
+  endroits distants d'au moins 1 m ; l'app calcule sa position et affiche l'angle et l'écart entre
+  les visées (vert = bon). Une poutre IPN = deux extrémités visées. Les repères sont nommés (P1,
+  IPN1…, modifiables) et exportés jusqu'à Blender et Depence.
+- La couverture tient compte des surfaces détectées après les photos, et « Annuler » la recalcule.
 
 ## Ce que fait la 0.1.0
 - Réalité augmentée ARKit : chaque photo est située (position, orientation, gravité).
@@ -39,17 +55,19 @@ Les réglages utilisés sont recopiés dans chaque `capture.json`.
 | `App/Version.swift` | version de l'app et du format de capture |
 | `Model/Settings.swift` | lecture et fusion des réglages |
 | `Model/Passes.swift` | passes, consignes, surfaces |
+| `Model/Rigging.swift` | points d'accroche, visées, triangulation, zones |
 | `AR/Coverage.swift` | grille de couverture par surface, repère du mur LED, bandes |
 | `AR/ARCaptureController.swift` | session AR, visée, déclenchement, carte de couverture |
 | `Capture/CaptureStore.swift` | photos, capture.json, zip |
 | `Capture/FrameQuality.swift` | netteté et écrêtage |
 | `UI/` | écrans (accueil, capture, bilan) |
 
-## Limites connues de la 0.1.0
-- Code non encore compilé ni testé sur iPhone : la première compilation peut demander des corrections.
+## Limites connues
+- Compilé (Xcode 26.6) mais pas encore essayé sur un iPhone.
 - La couverture ignore les occultations (un poteau devant un mur ne crée pas d'ombre sur la carte).
 - Les surfaces sont celles qu'ARKit détecte en plans ; un mur peu texturé peut tarder à apparaître.
-- Pas encore de reprise d'une capture interrompue, ni de sessions multi-niveaux (prévu en 0.2).
+- La reprise dépend du recalage ARKit : il faut revenir dans une partie déjà filmée, avec la même lumière.
+- Les points d'accroche très hauts (> 15 m) demandent des visées espacées de plusieurs mètres.
 - L'interface reste en portrait ; pour la photo maîtresse on tourne le téléphone à l'horizontale.
 
 ## Installer sans Xcode (compilation GitHub + Sideloadly)

@@ -25,6 +25,8 @@ struct PhotoRecord: Codable {
     /// Zone du lieu (format 2) et repère AR de la pose (change si le suivi a été redémarré).
     var zone: Int?
     var ar_frame: Int?
+    /// Distance de la surface visée au centre de l'image (m), si l'AR la connaît.
+    var aim_m: Double?
 }
 
 /// Lieu où l'on capture : un dossier par capture dans Documents/Captures.
@@ -204,7 +206,7 @@ final class CaptureStore: ObservableObject {
 
     /// Enregistre une photo (JPEG + métadonnées). L'écriture se fait hors du fil principal.
     func save(frame: ARFrame, pass: CapturePass, surface: SurfaceKey?, quality: FrameQuality,
-              depthFrame: ARFrame?, completion: @escaping (PhotoRecord) -> Void) {
+              depthFrame: ARFrame?, aim: Float? = nil, completion: @escaping (PhotoRecord) -> Void) {
         let index = nextIndex
         nextIndex += 1
         let name = String(format: "%04d_%@", index, pass.rawValue)
@@ -227,7 +229,8 @@ final class CaptureStore: ObservableObject {
             size: [Int(res.width), Int(res.height)],
             sharpness: quality.sharpness, clipped_pct: quality.clippedPct,
             tracking: Self.trackingName(cam.trackingState),
-            timestamp: frame.timestamp, depth: nil, depth_size: nil, zone: zone, ar_frame: arFrame)
+            timestamp: frame.timestamp, depth: nil, depth_size: nil, zone: zone, ar_frame: arFrame,
+            aim_m: aim.map { Double($0) })
 
         let pixelBuffer = frame.capturedImage
         let depthMap = (lidar && settings.lidar.enregistrer_profondeur) ? depthFrame?.sceneDepth?.depthMap : nil
