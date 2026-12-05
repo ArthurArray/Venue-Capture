@@ -27,6 +27,9 @@ struct CaptureSettings: Codable {
         var opacite: Double
         var occultation_profondeur: Bool
         var occultation_tolerance_m: Double
+        /// Écart angulaire minimal entre les vues d'une cellule (lieu entier) : sans parallaxe,
+        /// le relief n'est pas mesurable par les photos.
+        var lieu_parallaxe_min_deg: Double
     }
 
     struct Declenchement: Codable {
@@ -45,6 +48,8 @@ struct CaptureSettings: Codable {
         var ecretage_max_pct: Double
         var niveau_max_deg: Double
         var inclinaison_max_deg: Double
+        /// Qualité JPEG des photos (0 à 1).
+        var qualite_jpeg: Double
     }
 
     struct Passes: Codable {

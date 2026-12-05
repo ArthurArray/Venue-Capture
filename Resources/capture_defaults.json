@@ -20,6 +20,8 @@
     "lieu_mm_par_px_max": 8.0,
     "lieu_angle_max_deg": 60.0,
     "lieu_vues_min": 2,
+    "lieu_parallaxe_min_deg": 10.0,
+    "_aide_parallaxe": "Une zone du lieu passe au vert quand au moins deux photos la voient sous des angles écartés de lieu_parallaxe_min_deg : c'est ce qui permet de mesurer le relief (gradins, piliers, régie). 0 = ancien critère.",
     "marge_image": 0.04,
     "opacite": 0.45,
     "occultation_profondeur": true,
@@ -41,6 +43,7 @@
     "rejeter_floues": true,
     "nettete_min_relative": 0.45,
     "ecretage_max_pct": 2.0,
+    "qualite_jpeg": 0.95,
     "niveau_max_deg": 1.5,
     "inclinaison_max_deg": 4.0
   },

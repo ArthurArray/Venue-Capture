@@ -22,6 +22,10 @@ struct PhotoRecord: Codable {
     var timestamp: Double
     var depth: String?
     var depth_size: [Int]?
+    /// Confiance ARKit de chaque pixel de profondeur (u8 : 0 faible, 1 moyenne, 2 haute).
+    var depth_confidence: String? = nil
+    /// Pose ARKit de la trame qui a fourni la profondeur (elle précède la photo de quelques ms).
+    var depth_ar_transform: [[Double]]? = nil
     /// Zone du lieu (format 2) et repère AR de la pose (change si le suivi a été redémarré).
     var zone: Int?
     var ar_frame: Int?
@@ -236,13 +240,20 @@ final class CaptureStore: ObservableObject {
             aim_m: aim.map { Double($0) })
 
         let pixelBuffer = frame.capturedImage
-        let depthMap = (lidar && settings.lidar.enregistrer_profondeur) ? depthFrame?.sceneDepth?.depthMap : nil
+        let saveDepth = lidar && settings.lidar.enregistrer_profondeur
+        let depthMap = saveDepth ? depthFrame?.sceneDepth?.depthMap : nil
+        let confMap = saveDepth ? depthFrame?.sceneDepth?.confidenceMap : nil
+        let depthPose: [[Double]]? = depthFrame.map { df in
+            let dt = df.camera.transform
+            return (0..<4).map { r in (0..<4).map { c in Double(dt[c][r]) } }
+        }
+        let jpegQuality = settings.qualite.qualite_jpeg
         ioQueue.async { [weak self] in
             guard let self = self else { return }
             var rec = record
             let image = CIImage(cvPixelBuffer: pixelBuffer)
             let cs = CGColorSpace(name: CGColorSpace.sRGB)!
-            let opts = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.92]
+            let opts = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): jpegQuality]
             if let jpeg = self.ciContext.jpegRepresentation(of: image, colorSpace: cs, options: opts) {
                 try? jpeg.write(to: self.imagesURL.appendingPathComponent(rec.file))
             }
@@ -259,6 +270,12 @@ final class CaptureStore: ObservableObject {
                 try? data.write(to: self.imagesURL.appendingPathComponent(dn))
                 rec.depth = dn
                 rec.depth_size = [w, h]
+                rec.depth_ar_transform = depthPose
+                if let conf = confMap, let (cdata, cw, ch) = Self.uint8Data(conf), cw == w, ch == h {
+                    let cn = name + "_conf.u8"
+                    try? cdata.write(to: self.imagesURL.appendingPathComponent(cn))
+                    rec.depth_confidence = cn
+                }
             }
             DispatchQueue.main.async {
                 self.photos.append(rec)
@@ -393,6 +410,19 @@ final class CaptureStore: ObservableObject {
                                          colorSpace: CGColorSpaceCreateDeviceGray()) else { return nil }
         guard let png = UIImage(cgImage: cg).pngData() else { return nil }
         return (png, pct)
+    }
+
+    private static func uint8Data(_ buffer: CVPixelBuffer) -> (Data, Int, Int)? {
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+        let w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeight(buffer)
+        let bpr = CVPixelBufferGetBytesPerRow(buffer)
+        var data = Data(capacity: w * h)
+        for y in 0..<h {
+            data.append(Data(bytes: base.advanced(by: y * bpr), count: w))
+        }
+        return (data, w, h)
     }
 
     private static func float32Data(_ buffer: CVPixelBuffer) -> (Data, Int, Int)? {

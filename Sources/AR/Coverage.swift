@@ -76,6 +76,18 @@ struct CellCoverage {
     var goodBand: Int = 0      // vues qui satisfont les critères « bande »
     var goodVenue: Int = 0     // vues qui satisfont les critères « lieu »
     var masked: Int = 0        // photos où la cellule était dans le champ mais cachée
+    /// Directions (cellule -> caméra) des bonnes vues « lieu », 6 au plus, et plus grand
+    /// écart angulaire entre elles (degrés) : la parallaxe qui permet de mesurer le relief.
+    var venueDirs: [SIMD3<Float>] = []
+    var parallaxDeg: Float = 0
+
+    mutating func addVenueDirection(_ d: SIMD3<Float>) {
+        for e in venueDirs {
+            let a = acos(max(-1, min(1, simd_dot(e, d)))) * 180 / .pi
+            parallaxDeg = max(parallaxDeg, a)
+        }
+        if venueDirs.count < 6 { venueDirs.append(d) }
+    }
 }
 
 /// Couverture d'une surface plane détectée par ARKit, en cellules carrées
@@ -183,7 +195,10 @@ final class SurfaceCoverage {
                 c.views += 1
                 c.bestGsdMm = min(c.bestGsdMm, gsdMm)
                 if gsdMm <= rules.bandGsdMax && cosA >= rules.bandCosMin { c.goodBand += 1 }
-                if gsdMm <= rules.venueGsdMax && cosA >= rules.venueCosMin { c.goodVenue += 1 }
+                if gsdMm <= rules.venueGsdMax && cosA >= rules.venueCosMin {
+                    c.goodVenue += 1
+                    c.addVenueDirection(toCam)
+                }
                 cells[k] = c
             }
         }
@@ -199,7 +214,7 @@ final class SurfaceCoverage {
         guard let c = c else { return .sombre }
         if c.views == 0 { return c.masked > 0 ? .masque : .sombre }
         if inBand { return c.goodBand >= rules.bandViewsMin ? .ok : .faible }
-        return c.goodVenue >= rules.venueViewsMin ? .ok : .faible
+        return c.goodVenue >= rules.venueViewsMin && c.parallaxDeg >= rules.venueParallaxMinDeg ? .ok : .faible
     }
 }
 
@@ -211,6 +226,7 @@ struct CoverageRules {
     let venueGsdMax: Float
     let venueCosMin: Float
     let venueViewsMin: Int
+    let venueParallaxMinDeg: Float
     let margin: Float
     let bandDepth: Float
     let occlusionTolerance: Float
@@ -223,6 +239,7 @@ struct CoverageRules {
         venueGsdMax = Float(c.lieu_mm_par_px_max)
         venueCosMin = Float(cos(c.lieu_angle_max_deg * .pi / 180))
         venueViewsMin = c.lieu_vues_min
+        venueParallaxMinDeg = Float(c.lieu_parallaxe_min_deg)
         margin = Float(c.marge_image)
         bandDepth = Float(c.bande_m)
         occlusionTolerance = Float(c.occultation_tolerance_m)
