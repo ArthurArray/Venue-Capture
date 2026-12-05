@@ -22,7 +22,8 @@ Les documents (fiche, mires) prennent une lettre de révision (rév. A, B, C…)
   (`build-desktop.yml`). Fenêtre : dossier de capture, paquet, dossier de travail, réglages, bande ;
   lancer / arrêter, journal en direct (copié dans journal.txt), vérification, mires, rapport.
   Ligne de commande `venuecapture-cli` identique à `python -m ledcap`.
-- ledcap-build 0.3.2 (correction, résultats identiques) : option `--verifier` ;
+- ledcap-build 0.3.2 (correction, résultats identiques) : option `--verifier` ; message clair
+  quand un mur n'a aucune photo alignée (au lieu d'une erreur KeyError) ;
   fichiers texte écrits en UTF-8 (sous Windows, le manifeste partait en cp1252) ; le traitement
   entre dans le dépôt GitHub (dossier traitement/).
 - Limite : pycolmap n'existe pas en version CUDA pour Windows ni Mac, l'alignement y tourne sur CPU.

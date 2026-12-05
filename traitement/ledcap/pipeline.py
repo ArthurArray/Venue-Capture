@@ -266,6 +266,16 @@ def surface_points(rec, image_ids):
     return np.array(pts)
 
 
+def _surfaces_requises(planes, keys, ids_for):
+    """Arrêt explicite (au lieu d'une KeyError) quand une surface n'a pas assez de points."""
+    manque = [k for k in keys if k not in planes]
+    if manque:
+        detail = ", ".join(f"{k} ({len(ids_for(k) or [])} photo(s) alignée(s))" for k in manque)
+        raise SystemExit(f"Surface introuvable : {detail}. Les photos de ces surfaces ne se sont pas "
+                         "alignées ou sont trop peu nombreuses : reprendre ces bandes, ou vérifier "
+                         "l'export de l'app (focale ARKit, poses AR).")
+
+
 def room_frame(rec, cams, cap, s, cfg):
     g = cfg["geometrie"]
     tol = math.radians(g["tolerance_angle_deg"])
@@ -326,6 +336,7 @@ def room_frame(rec, cams, cap, s, cfg):
     yh = fwd - (fwd @ Z) * Z
     yh /= np.linalg.norm(yh)
     fit("mur_fond", lambda n: vertical(n) and abs(n @ yh) > 0.9)
+    _surfaces_requises(planes, ["mur_fond"], ids_for)
     nb = planes["mur_fond"]["n"]
     nb = nb - (nb @ Z) * Z
     Y = nb / np.linalg.norm(nb)
@@ -335,6 +346,7 @@ def room_frame(rec, cams, cap, s, cfg):
     fit("mur_gauche", lambda n: vertical(n) and abs(n @ X) > ctol)
     fit("mur_droit", lambda n: vertical(n) and abs(n @ X) > ctol)
     fit("mur_entree", lambda n: vertical(n) and abs(n @ Y) > ctol)
+    _surfaces_requises(planes, ["sol", "plafond", "mur_gauche", "mur_droit"], ids_for)
     A = np.vstack([X, Y, Z])
     q = {k: v["P"] @ A.T for k, v in planes.items()}
     z0 = np.median(q["sol"][:, 2])
