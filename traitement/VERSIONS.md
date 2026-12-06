@@ -31,19 +31,21 @@ Les documents (fiche, mires) prennent une lettre de révision (rév. A, B, C…)
   `tests/fidelite.py` mesure aussi par objet (sièges, gradins, scène, pilier et régie, accroches).
 - Mesures, photos seules, moteur intégré (CPU), part de la vraie surface vue à moins de 2 cm :
 
-  | Zone | 145 photos (capture actuelle) | 291 photos (+ tours, marche) |
-  | --- | --- | --- |
-  | Sol | 51 % | 95 % |
-  | Murs | 93 % | 97 % |
-  | Sièges | 21 % | 64 % |
-  | Gradins (marches) | 4 % | 38 % |
-  | Scène | 59 % | 79 % |
-  | Pilier et régie | 13 % | 72 % |
-  | Accroches (IPN, pont, enceinte) | 22 % | 19 % |
+  | Zone | 145 photos (capture actuelle) | 291 photos (+ tours, marche) | 314 photos (+ plafond en crabe) |
+  | --- | --- | --- | --- |
+  | Sol | 51 % | 95 % | 94 % |
+  | Murs | 93 % | 97 % | 96 % |
+  | Plafond | 59 % | 56 % | 81 % |
+  | Sièges | 21 % | 64 % | 64 % |
+  | Gradins (marches) | 4 % | 38 % | 31 % |
+  | Scène | 59 % | 79 % | 78 % |
+  | Pilier et régie | 13 % | 72 % | 73 % |
+  | Accroches (IPN, pont, enceinte) | 22 % | 19 % | 48 % (64 % à 5 cm) |
 
   En avançant en visant le plafond, la stéréo rejette toutes les paires (déplacement dans
-  l'axe de visée) : avec 23 photos prises en crabe, les points du plafond passent de 54 à 76 %
-  et ceux des accroches de 19 à 42 % (59 % à 5 cm).
+  l'axe de visée) : d'où la marche en crabe de l'app 0.4.0. Précision médiane 0,2 à 1,5 cm
+  selon les zones. Les gradins restent à 31-38 % : les marches sont cachées par les sièges.
+  Image : fidelite/relief_photos_seules.jpg (fichiers du projet).
 
 ### 2026-12-05 (nuit, fidélité des modèles 3D)
 - ledcap-build 0.5.0 (sur la 0.4.1) : **modèle détaillé** du lieu, vrai maillage texturé en plus
