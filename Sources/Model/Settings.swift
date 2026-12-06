@@ -87,6 +87,7 @@ struct CaptureSettings: Codable {
 
     struct Volumes: Codable {
         var marche_pas_m: Double
+        var marche_deplacement_lateral: Bool
         var marche_angle_deg: Double
         var marche_cellule_m: Double
         var marche_plafond_deg: Double

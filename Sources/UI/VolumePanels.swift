@@ -81,7 +81,7 @@ struct WalkPanel: View {
                     .font(.caption.weight(.bold))
                 count("Vues vers le plafond", controller.ceilingShots, v.marche_vues_plafond_min)
                 count("Vues vers le sol", controller.floorShots, v.marche_vues_plafond_min)
-                Text("Passez partout où l'on peut aller (allées, rangées, scène), et sous chaque pont ou IPN.")
+                Text("En crabe, face à ce que vous photographiez. Passez partout (allées, rangées, scène) et sous chaque pont ou IPN.")
                     .font(.caption2)
             }
             Spacer(minLength: 0)

@@ -10,8 +10,11 @@ App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
 
 ## Nouveautés de la 0.4 (relief en mode photos seules)
 - **Passe « Marche »** : on parcourt toute la salle (allées, rangées de gradins, scène) en alternant
-  la visée devant, vers le sol et vers le plafond. Déclenchement automatique tous les 60 cm ou à
-  chaque rotation de 20°. Une carte vue de dessus montre les endroits déjà parcourus, avec les
+  la visée devant, vers le sol et vers le plafond, en se déplaçant **de côté (en crabe)** face à ce
+  que l'on photographie. Déclenchement automatique tous les 60 cm de déplacement latéral ou à
+  chaque rotation de 20° ; en avançant droit vers le sujet, l'app ne déclenche pas et conseille
+  le pas de côté (mesuré sur la salle de synthèse : en avançant en visant le plafond, la stéréo
+  rejette toutes les paires). Une carte vue de dessus montre les endroits déjà parcourus, avec les
   compteurs de vues vers le plafond (ponts, IPN, enceintes) et vers le sol (marches, sièges).
 - **Passe « Tour d'objet »** : on touche un objet (poteau, régie, nez de scène, bout de gradin,
   pied de pont), puis on en fait le tour en le gardant au centre. Deux anneaux de 24 secteurs

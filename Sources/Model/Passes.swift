@@ -69,7 +69,7 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
         case .entree:
             return "Retournez-vous au milieu de la salle et photographiez le mur opposé au LED."
         case .marche:
-            return "Parcourez toute la salle lentement, en zigzag : allées, gradins, devant et sur la scène. Alternez la visée : devant vous, vers le sol (marches, sièges) et vers le plafond (ponts, IPN, enceintes). L'app déclenche seule ; la carte du bas montre les endroits déjà parcourus."
+            return "Parcourez toute la salle lentement : allées, rangées de gradins, devant et sur la scène. Déplacez-vous de côté (en crabe), face à ce que vous photographiez : c'est ce déplacement latéral qui donne le relief. Alternez la visée : à hauteur d'yeux, vers le sol (marches, sièges) et vers le plafond (ponts, IPN, enceintes). L'app déclenche seule ; la carte du bas montre les endroits déjà parcourus."
         case .tour:
             return "Touchez l'objet à modéliser (poteau, régie, nez de scène, bout de gradin, pied de pont). Faites-en le tour en le gardant au centre : un tour à sa hauteur, un tour plus haut en regardant vers le bas. Chaque secteur se remplit en vert. Touchez un autre objet pour passer au suivant."
         case .accroches:

@@ -66,6 +66,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     private var linSpeed: Float = 0
     private var angSpeedDeg: Float = 0
     private var lastAimTime: TimeInterval = 0
+    private var lastCrabHint: TimeInterval = 0
     private var lastRenderTime: TimeInterval = 0
     private var sharpnessByPass: [CapturePass: [Double]] = [:]
     private var lastDepthFrame: ARFrame?
@@ -405,8 +406,24 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         guard let last = lastShotTransform else { return true }
         if pass == .marche {
             let v = settings.volumes
-            return Self.distance(last, camera.transform) >= Float(v.marche_pas_m)
-                || Self.angleDeg(last, camera.transform) >= Float(v.marche_angle_deg)
+            let t = camera.transform
+            if Self.angleDeg(last, t) >= Float(v.marche_angle_deg) { return true }
+            guard v.marche_deplacement_lateral else {
+                return Self.distance(last, t) >= Float(v.marche_pas_m)
+            }
+            // la stéréo a besoin d'un déplacement de côté par rapport à la visée :
+            // en avançant droit vers ce que l'on photographie, les deux vues ne mesurent rien
+            let d = SIMD3(t.columns.3.x - last.columns.3.x, t.columns.3.y - last.columns.3.y,
+                          t.columns.3.z - last.columns.3.z)
+            let fwd = -SIMD3(t.columns.2.x, t.columns.2.y, t.columns.2.z)
+            let lateral = simd_length(d - simd_dot(d, fwd) * fwd)
+            if lateral >= Float(v.marche_pas_m) { return true }
+            if simd_length(d) >= 2 * Float(v.marche_pas_m), lateral < Float(v.marche_pas_m) / 2,
+               now - lastCrabHint > 15 {
+                lastCrabHint = now
+                message = "Pour le relief, déplacez-vous de côté (en crabe) face à ce que vous photographiez, au lieu d'avancer vers lui."
+            }
+            return false
         }
         return Self.distance(last, camera.transform) >= Float(d.pas_liaison_m)
             || Self.angleDeg(last, camera.transform) >= Float(d.angle_liaison_deg)
