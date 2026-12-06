@@ -9,6 +9,9 @@ Variables d'environnement (facultatives) :
                     entier, maillage de vérité terrain gt_mesh.obj (repère salle).
   SYNTH_LIDAR=1   : profondeur simulée 256 x 192 (portée 5 m, bruit 1 %) comme le mode LiDAR
                     de l'app (<photo>_depth.f32).
+  SYNTH_DENSE=1   : (avec SYNTH_VOLUMES) capture dense du lieu, comme les passes guidées de
+                    l'app 0.4 : tours complets du pilier et de la régie à deux hauteurs, marche
+                    le long des gradins, murs de face en marchant, sol vu de haut.
   SYNTH_LIMIT=n   : seulement les n premières photos.
 """
 import json
@@ -24,6 +27,7 @@ from mathutils import Matrix, Vector
 W, H, D = 6.0, 3.0, 8.0
 RES = (2000, 1500)
 VOLUMES = os.environ.get("SYNTH_VOLUMES") == "1"
+DENSE = os.environ.get("SYNTH_DENSE") == "1"
 LIDAR = os.environ.get("SYNTH_LIDAR") == "1"
 DEPTH_RES = (256, 192)
 LENS, SENSOR = 24.0, 36.0
@@ -152,6 +156,20 @@ def volume_color(nt, vec):
     return _mix(nt, base, (0.05, 0.05, 0.08, 1), n2.outputs["Fac"])
 
 
+def seat_color(nt, vec):
+    n1 = _noise(nt, vec, 8.0)
+    n2 = _noise(nt, vec, 50.0)
+    base = _mix(nt, (0.55, 0.08, 0.1, 1), (0.85, 0.3, 0.2, 1), n1.outputs["Fac"])
+    return _mix(nt, base, (0.1, 0.02, 0.02, 1), n2.outputs["Fac"])
+
+
+def steel_color(nt, vec):
+    n1 = _noise(nt, vec, 12.0)
+    n2 = _noise(nt, vec, 90.0)
+    base = _mix(nt, (0.15, 0.15, 0.17, 1), (0.6, 0.6, 0.62, 1), n1.outputs["Fac"])
+    return _mix(nt, base, (0.9, 0.85, 0.3, 1), n2.outputs["Fac"])
+
+
 def _box(name, lo, hi, mat):
     """Pavé (x0, y0, z0) - (x1, y1, z1), coordonnées salle."""
     bpy.ops.mesh.primitive_cube_add(size=1)
@@ -171,12 +189,40 @@ def build_volumes():
         _box(f"gradin_{k}", (w2 - 2.0 + 0.5 * k, 1.8, 0), (w2, 5.0, 0.35 * (k + 1)), mat)
     _box("pilier", (-2.1, 3.0, 0), (-1.7, 3.4, H), mat)
     _box("regie", (-1.0, 1.0, 0), (0.2, 1.8, 1.1), mat)
+    if not DENSE:
+        return
+    # salle « complète » (SYNTH_DENSE) : sièges sur les gradins, scène, accroches au plafond
+    seat = _emit_mat("sieges", seat_color)
+    for k in range(4):
+        x0 = w2 - 2.0 + 0.5 * k
+        z0 = 0.35 * (k + 1)
+        for j, y in enumerate(np.arange(2.0, 4.9, 0.55)):
+            _box(f"siege_{k}_{j}", (x0 + 0.05, y, z0), (x0 + 0.40, y + 0.45, z0 + 0.42), seat)
+            _box(f"dossier_{k}_{j}", (x0 + 0.40, y, z0 + 0.42), (x0 + 0.47, y + 0.45, z0 + 0.85), seat)
+    _box("scene", (-W / 2, 5.4, 0), (-0.8, 6.4, 0.6), mat)
+    _box("nez_de_scene", (-0.8, 5.4, 0), (-0.75, 6.4, 0.6), seat)
+    steel = _emit_mat("acier", steel_color)
+    # deux IPN 200 en travers de la salle (semelles 100 x 12, âme 8 mm)
+    for i, y in enumerate((3.0, 5.6)):
+        _box(f"ipn_{i}_haut", (-w2, y - 0.05, H - 0.012), (w2, y + 0.05, H), steel)
+        _box(f"ipn_{i}_ame", (-w2, y - 0.004, H - 0.188), (w2, y + 0.004, H - 0.012), steel)
+        _box(f"ipn_{i}_bas", (-w2, y - 0.05, H - 0.2), (w2, y + 0.05, H - 0.188), steel)
+    # pont échelle (truss) dans l'axe, accroché sous les IPN : deux tubes et des barreaux
+    zt = H - 0.45
+    for i, x in enumerate((-0.15, 0.15)):
+        _box(f"truss_tube_{i}", (x - 0.025, 1.2, zt), (x + 0.025, 7.0, zt + 0.05), steel)
+    for j, y in enumerate(np.arange(1.25, 7.0, 0.5)):
+        _box(f"truss_barreau_{j}", (-0.15, y - 0.015, zt + 0.01), (0.15, y + 0.015, zt + 0.04), steel)
+    for i, y in enumerate((3.0, 5.6)):
+        _box(f"elingue_{i}", (-0.01, y - 0.01, zt + 0.05), (0.01, y + 0.01, H - 0.2), steel)
+    # enceinte suspendue
+    _box("enceinte", (1.3, 6.0, H - 0.9), (1.7, 6.4, H - 0.3), seat)
 
 
 def export_gt_mesh(path):
     """Maillage de vérité terrain (sans les mires), repère salle, Z haut."""
     import bmesh
-    verts, faces = [], []
+    verts, faces, names = [], [], []
     for ob in bpy.context.scene.objects:
         if ob.type != "MESH" or ob.name.startswith("charuco"):
             continue
@@ -187,10 +233,14 @@ def export_gt_mesh(path):
         base = len(verts)
         verts += [tuple(v.co) for v in bm.verts]
         faces += [tuple(base + v.index for v in f.verts) for f in bm.faces]
+        names += [ob.name] * len(bm.faces)
         bm.free()
     with open(path, "w") as f:
         f.writelines("v %.5f %.5f %.5f\n" % v for v in verts)
         f.writelines("f %d %d %d\n" % tuple(i + 1 for i in t) for t in faces)
+    # objet de chaque face : zones fines de la mesure de fidélité (sièges, scène, accroches…)
+    with open(os.path.splitext(path)[0] + "_objets.json", "w") as f:
+        json.dump(names, f)
 
 
 def lidar_depth(cam_obj, path):
@@ -319,7 +369,81 @@ def shot_plan():
                     continue
                 shots.append(dict(role="link", loc=(x, y, 1.5),
                                   rot=(r(70), 0, r(a + 90))))
+    if VOLUMES and DENSE:
+        shots += dense_shots()
+        if os.environ.get("SYNTH_CRABE") == "1":
+            shots += crab_ceiling_shots()
     return shots
+
+
+def crab_ceiling_shots():
+    """Plafond et accroches en marchant de côté (en crabe) : la visée reste perpendiculaire
+    au déplacement, ce qui donne la parallaxe dont la stéréo a besoin. En avançant dans
+    l'axe de visée (passe « plafond » de dense_shots), les paires sont rejetées."""
+    r = math.radians
+    out = []
+    for x, yaw in ((-1.2, 90), (-1.2, -90), (0.6, -90)):
+        for y in np.arange(0.8, 7.3, 0.6):
+            if _free(x, float(y)):
+                out.append(dict(role="link", loc=(x, float(y), 1.6), rot=(r(145), 0, r(yaw))))
+    return out
+
+
+def _free(x, y):
+    """Position de prise de vue hors des volumes et à 30 cm des murs."""
+    if abs(x) > W / 2 - 0.3 or not 0.3 < y < D - 0.3:
+        return False
+    for x0, x1, y0, y1 in ((W / 2 - 2.0, W / 2, 1.8, 5.0), (-2.1, -1.7, 3.0, 3.4), (-1.0, 0.2, 1.0, 1.8),
+                           (-W / 2, -0.75, 5.4, 6.4)):
+        if x0 - 0.25 < x < x1 + 0.25 and y0 - 0.25 < y < y1 + 0.25:
+            return False
+    return True
+
+
+def dense_shots():
+    """Passes guidées « Tour d'objet » et « Marche dans la salle » (app 0.4)."""
+    r = math.radians
+    out = []
+    # tour d'objet : 24 vues (15°) à deux hauteurs, visée vers l'axe de l'objet
+    for cx, cy, rad, rings in ((-1.9, 3.2, 1.0, ((1.0, 85), (2.1, 60))),
+                               (-0.4, 1.4, 1.4, ((1.6, 60), (1.0, 75)))):
+        for h, pitch in rings:
+            for a in range(0, 360, 15):
+                x, y = cx + rad * math.cos(r(a)), cy + rad * math.sin(r(a))
+                if _free(x, y):
+                    out.append(dict(role="link", loc=(x, y, h), rot=(r(pitch), 0, r(a + 90))))
+    # gradins : marche parallèle, de face et en biais, puis leurs deux extrémités
+    for y in np.arange(1.4, 5.5, 0.4):
+        for x, pitch in ((0.6, 65), (-0.6, 80)):
+            out.append(dict(role="link", loc=(x, float(y), 1.7), rot=(r(pitch), 0, r(-90))))
+    for y, yaw in ((1.2, -40), (1.2, -70), (5.6, -110), (5.6, -140)):
+        out.append(dict(role="link", loc=(1.0, y, 1.6), rot=(r(70), 0, r(yaw))))
+    # murs de face en marchant (mur gauche, mur d'entrée), pas de 0,6 m
+    for y in np.arange(0.8, 7.5, 0.6):
+        if _free(-1.0, float(y)):
+            out.append(dict(role="link", loc=(-1.0, float(y), 1.6), rot=(r(90), 0, r(90))))
+    for x in np.arange(-2.4, 2.5, 0.6):
+        if _free(float(x), 2.2):
+            out.append(dict(role="link", loc=(float(x), 2.2, 1.6), rot=(r(90), 0, r(180))))
+    # scène : face avant en marchant, plateau vu de biais
+    for x in np.arange(-2.6, -0.7, 0.5):
+        out.append(dict(role="link", loc=(float(x), 4.4, 1.6), rot=(r(70), 0, 0)))
+    for y, yaw in ((5.9, 90), (4.9, 50), (6.9, 130)):
+        out.append(dict(role="link", loc=(0.3, y, 1.7), rot=(r(65), 0, r(yaw))))
+    # plafond et accroches : marche en regardant vers le haut (55° au-dessus de l'horizon),
+    # le long de l'axe et de part et d'autre, deux directions
+    for x in (-1.2, 0.6):
+        for y in np.arange(0.8, 7.3, 0.6):
+            if _free(x, float(y)):
+                out.append(dict(role="link", loc=(x, float(y), 1.6), rot=(r(145), 0, r(0 if x < 0 else 180))))
+    # sol vu de haut : grille, visée à 50° vers le bas, quatre directions
+    k = 0
+    for x in (-1.5, 0.0, 1.5):
+        for y in np.arange(0.8, 7.0, 1.2):
+            if _free(x, float(y)):
+                out.append(dict(role="link", loc=(x, float(y), 1.7), rot=(r(40), 0, r(90 * (k % 4)))))
+                k += 1
+    return out
 
 
 def gravity_cam(cam_obj):
@@ -334,6 +458,10 @@ def main(out):
     img_dir = os.path.join(out, "images")
     os.makedirs(img_dir, exist_ok=True)
     sc = build_venue(D, out)
+    if os.environ.get("SYNTH_GT_ONLY") == "1":
+        # vérité terrain seule (pas de rendu), pour un dossier déjà rendu
+        export_gt_mesh(os.path.join(out, "gt_mesh.obj"))
+        return
     cam = bpy.data.cameras.new("cam")
     cam.lens, cam.sensor_width, cam.sensor_fit = LENS, SENSOR, "HORIZONTAL"
     co = bpy.data.objects.new("cam", cam)

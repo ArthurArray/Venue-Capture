@@ -19,6 +19,19 @@ import numpy as np
 import trimesh
 
 ZONES = ["sol", "plafond", "murs", "volumes"]
+# zones fines, d'après l'objet de chaque face (gt_mesh_objets.json, salle complète)
+OBJETS = [("sieges", ("siege_", "dossier_")), ("gradins", ("gradin_",)),
+          ("scene", ("scene", "nez_de_scene")), ("pilier_regie", ("pilier", "regie")),
+          ("accroches", ("ipn_", "truss_", "elingue_", "enceinte"))]
+
+
+def object_zones(names, face_idx):
+    lab = np.full(len(face_idx), "", object)
+    nm = np.asarray(names, object)[face_idx]
+    for z, pref in OBJETS:
+        m = np.array([n.startswith(pref) for n in nm], bool) if len(nm) else np.zeros(0, bool)
+        lab[m] = z
+    return lab
 
 
 def zones(P, W, H, D, e=0.005):
@@ -57,21 +70,31 @@ def compare(gt_dir, path, n=400000):
     W, H, D = meta["W"], meta["H"], meta["D"]
     f = meta["lens"] / meta["sensor"] * meta["res"][0]
     rec = trimesh.load(path, force="mesh", process=False)
-    g, _ = trimesh.sample.sample_surface(gt, 4 * n, seed=0)
+    g, gf = trimesh.sample.sample_surface(gt, 4 * n, seed=0)
     g = np.asarray(g)
     vis = visible(g, meta["shots"], f, meta["res"])
-    g = g[vis][:n]
+    g, gf = g[vis][:n], np.asarray(gf)[vis][:n]
     r = np.asarray(trimesh.sample.sample_surface(rec, n, seed=1)[0])
-    _, d_rg, _ = trimesh.proximity.closest_point(gt, r)
+    _, d_rg, rf = trimesh.proximity.closest_point(gt, r)
+    names_path = os.path.join(gt_dir, "gt_mesh_objets.json")
+    names = json.load(open(names_path)) if os.path.exists(names_path) else None
     # complétude : distance aux échantillons denses du maillage (≈ 1 cm d'écart, < 0,5 cm d'erreur)
     from scipy.spatial import cKDTree
     dense_r = np.asarray(trimesh.sample.sample_surface(rec, max(3_000_000, n), seed=2)[0])
     d_gr, _ = cKDTree(dense_r).query(g)
     lg, lr = zones(g, W, H, D), zones(r, W, H, D)
+    og = object_zones(names, gf) if names else None
+    # un point reconstruit à plus de 10 cm de tout objet n'est attribué à aucun
+    orr = object_zones(names, rf) if names else None
+    if orr is not None:
+        orr[d_rg > 0.10] = ""
     out = dict(faces=int(len(rec.faces)), surface_vue_pct=round(float(vis.mean() * 100), 1))
-    for z in ["tout"] + ZONES:
-        mg = np.ones(len(g), bool) if z == "tout" else lg == z
-        mr = np.ones(len(r), bool) if z == "tout" else lr == z
+    for z in ["tout"] + ZONES + ([o for o, _ in OBJETS] if names else []):
+        if z in ZONES or z == "tout":
+            mg = np.ones(len(g), bool) if z == "tout" else lg == z
+            mr = np.ones(len(r), bool) if z == "tout" else lr == z
+        else:
+            mg, mr = og == z, orr == z
         if not mg.any():
             continue
         out[z] = dict(

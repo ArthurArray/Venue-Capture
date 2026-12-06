@@ -12,9 +12,38 @@ Les documents (fiche, mires) prennent une lettre de révision (rév. A, B, C…)
 | Fiche de prise de vue | P1 rév. A | ledcap-build ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M1 rév. A | réglages par défaut : carré 50 mm (A3) |
 | Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.3.0 | embarque ledcap-build 0.5.0 ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
-| Venue Capture, app iPhone (ex « Capture LED Wall ») | 0.3.0 (compilée, pas encore essayée sur iPhone) | écrit le format de capture 2 (champs LiDAR ajoutés), lu par ledcap-build ≥ 0.3.0 ; confiance et pose LiDAR utilisées par ≥ 0.5.0 |
+| Venue Capture, app iPhone (ex « Capture LED Wall ») | 0.4.0 (compilée, pas encore essayée sur iPhone) | écrit le format de capture 2 (champs LiDAR ajoutés), lu par ledcap-build ≥ 0.3.0 ; confiance et pose LiDAR utilisées par ≥ 0.5.0 |
 
 ## Historique
+
+### 2026-12-06 (relief en mode photos seules)
+- App iPhone 0.4.0 (build 6, sur la 0.3.0) : passe **« Marche dans la salle »** (déclenchement
+  tous les 60 cm de déplacement de côté par rapport à la visée ou à chaque rotation de 20°,
+  conseil « en crabe » si l'on avance vers le sujet, carte vue de dessus des endroits
+  parcourus, compteurs de vues vers le plafond et vers le sol) et passe **« Tour d'objet »**
+  (on touche l'objet, deux anneaux de 24 secteurs à remplir, déclenchement quand l'objet est au
+  centre ; `object` et `object_center` écrits dans capture.json). Réglages `volumes`.
+  Format de capture inchangé (2, champs ajoutés ignorés par ledcap-build).
+- Salle de synthèse complète (`SYNTH_DENSE=1`) : gradins avec 80 sièges et dossiers, scène et
+  nez de scène, 2 IPN 200, pont (2 tubes, barreaux, élingues), enceinte accrochée, pilier,
+  régie ; passes de la 0.4 en plus de la capture actuelle ; `SYNTH_CRABE=1` ajoute la marche
+  en crabe sous le plafond ; `SYNTH_GT_ONLY=1` réécrit la vérité terrain seule.
+  `tests/fidelite.py` mesure aussi par objet (sièges, gradins, scène, pilier et régie, accroches).
+- Mesures, photos seules, moteur intégré (CPU), part de la vraie surface vue à moins de 2 cm :
+
+  | Zone | 145 photos (capture actuelle) | 291 photos (+ tours, marche) |
+  | --- | --- | --- |
+  | Sol | 51 % | 95 % |
+  | Murs | 93 % | 97 % |
+  | Sièges | 21 % | 64 % |
+  | Gradins (marches) | 4 % | 38 % |
+  | Scène | 59 % | 79 % |
+  | Pilier et régie | 13 % | 72 % |
+  | Accroches (IPN, pont, enceinte) | 22 % | 19 % |
+
+  En avançant en visant le plafond, la stéréo rejette toutes les paires (déplacement dans
+  l'axe de visée) : avec 23 photos prises en crabe, les points du plafond passent de 54 à 76 %
+  et ceux des accroches de 19 à 42 % (59 % à 5 cm).
 
 ### 2026-12-05 (nuit, fidélité des modèles 3D)
 - ledcap-build 0.5.0 (sur la 0.4.1) : **modèle détaillé** du lieu, vrai maillage texturé en plus
