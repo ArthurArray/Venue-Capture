@@ -22,7 +22,7 @@ enum SurfaceKey: String, Codable, CaseIterable {
 
 /// Les passes du protocole, dans l'ordre.
 enum CapturePass: String, Codable, CaseIterable, Identifiable {
-    case preparation, echelle, maitresse, bandes, liaison, entree, marche, tour, accroches
+    case preparation, echelle, maitresse, bandes, liaison, entree, marche, tour, completer, accroches
 
     var id: String { rawValue }
 
@@ -36,6 +36,7 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
         case .entree: return "Mur d'entrée"
         case .marche: return "Marche dans la salle"
         case .tour: return "Tour d'objet"
+        case .completer: return "Compléter le lieu"
         case .accroches: return "Points d'accroche et IPN"
         }
     }
@@ -50,6 +51,7 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
         case .entree: return "Entrée"
         case .marche: return "Marche"
         case .tour: return "Tour"
+        case .completer: return "Compléter"
         case .accroches: return "Accroches"
         }
     }
@@ -72,6 +74,8 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
             return "Parcourez toute la salle lentement : allées, rangées de gradins, devant et sur la scène. Déplacez-vous de côté (en crabe), face à ce que vous photographiez : c'est ce déplacement latéral qui donne le relief. Alternez la visée : à hauteur d'yeux, vers le sol (marches, sièges) et vers le plafond (ponts, IPN, enceintes). L'app déclenche seule ; la carte du bas montre les endroits déjà parcourus."
         case .tour:
             return "Touchez l'objet à modéliser (poteau, régie, nez de scène, bout de gradin, pied de pont). Faites-en le tour en le gardant au centre : un tour à sa hauteur, un tour plus haut en regardant vers le bas. Chaque secteur se remplit en vert. Touchez un autre objet pour passer au suivant."
+        case .completer:
+            return "À faire en dernier, et à refaire autant de fois qu'il le faut. Les points colorés montrent ce qui est déjà modélisé : vert = modélisé, orange = à compléter (vu sous un seul angle ou de trop loin), violet = caché derrière un objet, sombre = jamais photographié. Suivez la flèche vers la zone à compléter, déplacez-vous de côté face à elle : l'app déclenche seule, seulement quand la photo apporte quelque chose. Continuez jusqu'à ce que « Lieu modélisé » atteigne l'objectif."
         case .accroches:
             return "Visez un point d'accroche (ou une extrémité d'IPN) avec la croix et déclenchez. Déplacez-vous d'au moins 1 m sur le côté, visez le même point et déclenchez encore. Validez quand l'écart est vert."
         }
@@ -86,6 +90,6 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    var allowsAuto: Bool { self == .bandes || self == .liaison || self == .entree || self == .marche || self == .tour }
+    var allowsAuto: Bool { self == .bandes || self == .liaison || self == .entree || self == .marche || self == .tour || self == .completer }
     var takesPhotos: Bool { self != .preparation }
 }

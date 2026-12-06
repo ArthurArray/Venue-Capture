@@ -99,3 +99,106 @@ struct WalkPanel: View {
         }
     }
 }
+
+/// Passe « Compléter le lieu » : part modélisée, carte vue de dessus, ce qu'il reste à faire.
+struct CompletePanel: View {
+    @ObservedObject var controller: ARCaptureController
+    @ObservedObject var store: CaptureStore
+
+    var body: some View {
+        let s = controller.venueSummary
+        let goal = store.settings.modele.objectif_pct / 100
+        HStack(alignment: .top, spacing: 8) {
+            VenueMap(controller: controller, cell: Float(max(0.25, store.settings.modele.carte_cellule_m)))
+                .frame(width: 120, height: 120)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text("Lieu modélisé : \(Int(s.progress * 100)) %").font(.caption.weight(.bold))
+                    Text("objectif \(Int(goal * 100)) %").font(.caption2)
+                        .foregroundStyle(s.progress >= goal ? .green : .orange)
+                }
+                HStack(spacing: 6) {
+                    ForEach(VenuePart.allCases, id: \.self) { p in
+                        let v = s.part(p)
+                        VStack(spacing: 0) {
+                            Text(p.label).font(.caption2)
+                            Text(v.map { "\(Int($0 * 100)) %" } ?? "–").font(.caption2.weight(.bold))
+                        }
+                        .padding(.horizontal, 4).padding(.vertical, 2)
+                        .background((v ?? 0) >= goal ? Color.green.opacity(0.7)
+                                    : (v == nil ? Color.black.opacity(0.4) : Color.orange.opacity(0.7)),
+                                    in: RoundedRectangle(cornerRadius: 4))
+                    }
+                }
+                if let n = controller.photosLeftEstimate, s.progress < goal {
+                    Text("Encore ≈ \(n) photos à ce rythme · \(store.photos.count) prises").font(.caption2)
+                } else {
+                    Text("\(store.photos.count) photos prises").font(.caption2)
+                }
+                Text(controller.venueAdvice).font(.caption2).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(.white)
+        .padding(6)
+        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// Carte vue de dessus du lieu : vert = modélisé, orange = à compléter, violet = caché,
+/// rouge = jamais photographié ; point blanc = vous ; cercle jaune = zone conseillée.
+struct VenueMap: View {
+    @ObservedObject var controller: ARCaptureController
+    let cell: Float
+
+    var body: some View {
+        Canvas { ctx, size in
+            let cells = controller.venueMap
+            var pts = cells.keys.map { SIMD2<Float>(Float($0.x), Float($0.y)) }
+            if let p = controller.cameraXZ { pts.append(p / cell) }
+            guard let f = pts.first else { return }
+            var lo = f, hi = f
+            for p in pts { lo = simd_min(lo, p); hi = simd_max(hi, p) }
+            hi += SIMD2(1, 1)
+            let span = max(hi.x - lo.x, hi.y - lo.y, 4)
+            let k = Float(min(size.width, size.height)) / span
+            for (c, st) in cells {
+                let r = CGRect(x: CGFloat((Float(c.x) - lo.x) * k), y: CGFloat((Float(c.y) - lo.y) * k),
+                               width: CGFloat(max(1, k - 0.5)), height: CGFloat(max(1, k - 0.5)))
+                let color: Color
+                switch st {
+                case .ok: color = .green.opacity(0.75)
+                case .faible: color = .orange
+                case .masque: color = .purple
+                default: color = .red.opacity(0.85)
+                }
+                ctx.fill(Path(r), with: .color(color))
+            }
+            if let t = controller.targetXZ {
+                let q = (t / cell - lo) * k
+                ctx.stroke(Path(ellipseIn: CGRect(x: CGFloat(q.x) - 7, y: CGFloat(q.y) - 7, width: 14, height: 14)),
+                           with: .color(.yellow), lineWidth: 2)
+            }
+            if let p = controller.cameraXZ {
+                let q = (p / cell - lo) * k
+                ctx.fill(Path(ellipseIn: CGRect(x: CGFloat(q.x) - 4, y: CGFloat(q.y) - 4, width: 8, height: 8)),
+                         with: .color(.white))
+            }
+        }
+        .background(Color.black.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+/// Rappel compact de la part du lieu déjà modélisée (passes Liaison, Marche, Tour).
+struct VenueBadge: View {
+    @ObservedObject var controller: ARCaptureController
+
+    var body: some View {
+        let p = controller.venueSummary.progress
+        Text("Lieu modélisé : \(Int(p * 100)) % · passe « Compléter » pour finir")
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(.black.opacity(0.55), in: Capsule())
+    }
+}

@@ -99,5 +99,23 @@
     "tour_distance_min_m": 0.5,
     "tour_distance_max_m": 5.0,
     "_aide": "Passes du relief (gradins, sièges, scène, poteaux, accroches). Marche : une photo tous les marche_pas_m de déplacement DE CÔTÉ par rapport à la visée (marche_deplacement_lateral ; false = tout déplacement) ou à chaque rotation de marche_angle_deg ; la carte compte les carrés de marche_cellule_m parcourus, et les vues vers le plafond (visée au-dessus de marche_plafond_deg) et vers le sol (sous marche_sol_deg). Tour d'objet : tour_secteurs secteurs par tour, deux tours séparés par tour_elevation_seuil_deg (vue de face / vue plongeante), déclenchement quand l'objet est à moins de tour_visee_max_deg du centre de l'image et entre tour_distance_min_m et tour_distance_max_m."
+  },
+
+  "modele": {
+    "voxel_m": 0.25,
+    "points_min": 2,
+    "distance_max_m": 15.0,
+    "profondeur_largeur_px": 64,
+    "points_toutes_les_s": 0.5,
+    "lidar_pas_px": 12,
+    "objectif_pct": 90.0,
+    "gain_min_voxels": 25,
+    "pas_min_m": 0.3,
+    "angle_min_deg": 12.0,
+    "afficher_nuage": true,
+    "taille_point_px": 7.0,
+    "carte_cellule_m": 1.0,
+    "cible_cellule_m": 2.0,
+    "_aide": "Couverture 3D du lieu entier (sol, murs, plafond et volumes : gradins, scène, régie, ponts). L'espace est découpé en cubes de voxel_m ; un cube existe quand l'AR y a vu au moins points_min points (relevés toutes les points_toutes_les_s secondes ; avec LiDAR, un point de profondeur tous les lidar_pas_px pixels). Un cube est modélisé (vert) quand lieu_vues_min photos le voient à moins de lieu_mm_par_px_max et sous des angles écartés de lieu_parallaxe_min_deg (section couverture), à moins de distance_max_m. Ce qui est caché derrière un autre cube compte comme masqué (violet), via une profondeur de profondeur_largeur_px de large. Passe « Compléter » : déclenchement quand la photo apporterait au moins gain_min_voxels cubes à compléter, après pas_min_m de déplacement ou angle_min_deg de rotation : le nombre de photos s'adapte donc à la taille du lieu et à ce qu'il manque. Objectif affiché dans le bilan : objectif_pct. Nuage de points coloré dans l'image (afficher_nuage, taille_point_px), carte vue de dessus en carrés de carte_cellule_m, flèche vers le groupe de cubes à compléter le plus intéressant (regroupement par cible_cellule_m)."
   }
 }

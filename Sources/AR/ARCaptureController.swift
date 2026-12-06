@@ -55,6 +55,17 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     @Published var walkPosition: SIMD2<Float>?
     @Published var walkHeading: Float = 0
     @Published var ceilingShots = 0
+    // Lieu entier (couverture 3D) et passe « Compléter »
+    @Published var venueSummary = VenueCoverage.Summary()
+    @Published var venueMap: [SIMD2<Int32>: CellState] = [:]
+    @Published var cameraXZ: SIMD2<Float>?
+    @Published var targetXZ: SIMD2<Float>?
+    /// Cap de la zone à compléter par rapport à la visée (degrés, positif à droite), distance, hauteur.
+    @Published var targetBearingDeg: Float?
+    @Published var targetDistance: Float?
+    @Published var targetHeightDelta: Float?
+    @Published var aimGain = 0
+    @Published var photosLeftEstimate: Int?
     @Published var floorShots = 0
 
     private var coverages: [UUID: SurfaceCoverage] = [:]
@@ -81,12 +92,21 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     private var photosSinceMap = 0
     private let rigRoot = SCNNode()
     private let tourRoot = SCNNode()
+    private let cloudRoot = SCNNode()
+    let venue: VenueCoverage
+    private var lastPointsTime: TimeInterval = 0
+    private var lastGainTime: TimeInterval = 0
+    private var lastVenueTime: TimeInterval = 0
+    private var venueWallsDirty = true
+    /// Apport des dernières photos (points de couverture gagnés), pour estimer ce qu'il reste.
+    private var recentGains: [Double] = []
 
     init(store: CaptureStore) {
         self.store = store
         self.settings = store.settings
         self.rules = CoverageRules(store.settings)
         self.autoCapture = store.settings.declenchement.auto_par_defaut
+        self.venue = VenueCoverage(rules: VenueRules(store.settings))
         super.init()
         store.room = room
         sceneView.session.delegate = self
@@ -94,6 +114,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         sceneView.rendersCameraGrain = false
         sceneView.scene.rootNode.addChildNode(rigRoot)
         sceneView.scene.rootNode.addChildNode(tourRoot)
+        sceneView.scene.rootNode.addChildNode(cloudRoot)
         if let r = store.savedRoom, store.roomFrame == store.arFrame {
             room.restore(point: r.point, normal: r.normal, floorY: r.floorY, anchor: r.anchor)
         }
@@ -185,6 +206,8 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         lastShotTransform = nil
         surfacesFound = 0
         tourObject = nil
+        venue.reset()
+        recentGains = []
         rebuildVolumeState()
         sceneView.session.run(makeConfig(), options: [.resetTracking, .removeExistingAnchors])
         refreshRigNodes()
@@ -207,6 +230,8 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             c.resetCells()
             for cam in frameCameras { c.integrate(cam, rules: rules, occluders: occ) }
         }
+        venue.resetViews()
+        for cam in frameCameras { venue.integrate(cam) }
         rebuildVolumeState()
     }
 
@@ -247,6 +272,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             overlays[a.identifier] = nil
         }
         surfacesFound = coverages.count
+        venueWallsDirty = true
     }
 
     private func updateAnchors(_ anchors: [ARAnchor]) {
@@ -337,6 +363,18 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             lastRenderTime = now
             refreshOverlays()
         }
+        if !relocalizing, trackingOK, now - lastPointsTime > settings.modele.points_toutes_les_s {
+            lastPointsTime = now
+            collectVenuePoints(frame)
+        }
+        if pass == .completer, !relocalizing, now - lastGainTime > 0.5 {
+            lastGainTime = now
+            aimGain = venue.gain(Self.videoCamera(cam))
+        }
+        if now - lastVenueTime > 1.0 {
+            lastVenueTime = now
+            refreshVenue()
+        }
     }
 
     private func updateTracking(_ s: ARCamera.TrackingState) {
@@ -402,6 +440,13 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         if pass == .tour {
             guard tourAimOK, let o = tourObject, let k = tourSector, !o.filled.contains(k) else { return false }
             return true
+        }
+        if pass == .completer {
+            let m = settings.modele
+            guard aimGain >= m.gain_min_voxels else { return false }
+            guard let last = lastShotTransform else { return true }
+            return Self.distance(last, camera.transform) >= Float(m.pas_min_m)
+                || Self.angleDeg(last, camera.transform) >= Float(m.angle_min_deg)
         }
         guard let last = lastShotTransform else { return true }
         if pass == .marche {
@@ -520,6 +565,11 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             self.frameCameras.append(cam)
             let occ = Array(self.coverages.values)
             for c in self.coverages.values { c.integrate(cam, rules: self.rules, occluders: occ, depth: depthView) }
+            let before = self.venueScore()
+            self.venue.integrate(cam, lidar: depthView, lidarTolerance: self.rules.occlusionTolerance)
+            self.recentGains.append(Double(self.venueScore() - before))
+            if self.recentGains.count > 15 { self.recentGains.removeFirst() }
+            self.aimGain = 0
             if let ray = ray { self.addSighting(origin: ray.0, dir: ray.1, hit: hit, photo: rec.file) }
             self.capturing = false
             if let pp = rec.people_pct, pp > self.settings.personnes.alerte_pct {
@@ -546,6 +596,8 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         message = nil
         refreshTourNodes()
         for c in coverages.values { c.dirty = true }
+        venue.dirty = true
+        refreshVenue()
     }
 
     // MARK: Relief : tour d'objet et marche dans la salle
@@ -837,6 +889,179 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
                 rigRoot.addChildNode(n)
             }
         }
+    }
+
+    // MARK: Lieu entier (couverture 3D)
+
+    /// Caméra du flux vidéo (pour prévoir l'apport d'une photo avant de la prendre).
+    static func videoCamera(_ c: ARCamera) -> PhotoCamera {
+        PhotoCamera(transform: c.transform, fx: c.intrinsics[0][0], fy: c.intrinsics[1][1],
+                    cx: c.intrinsics[2][0], cy: c.intrinsics[2][1],
+                    width: Float(c.imageResolution.width), height: Float(c.imageResolution.height))
+    }
+
+    /// Points de matière : points suivis par ARKit, et profondeur LiDAR si elle est disponible.
+    private func collectVenuePoints(_ frame: ARFrame) {
+        var pts: [SIMD3<Float>] = frame.rawFeaturePoints?.points ?? []
+        if let d = Self.depthView(frame) {
+            let step = max(2, settings.modele.lidar_pas_px)
+            let maxD = Float(settings.modele.distance_max_m)
+            var v = step / 2
+            while v < d.height {
+                var u = step / 2
+                while u < d.width {
+                    let z = d.values[v * d.width + u]
+                    if z.isFinite, z > 0.2, z < min(maxD, 5) {
+                        let pc = SIMD4<Float>((Float(u) - d.cx) / d.fx * z, -(Float(v) - d.cy) / d.fy * z, -z, 1)
+                        let w = d.transform * pc
+                        pts.append(SIMD3(w.x, w.y, w.z))
+                    }
+                    u += step
+                }
+                v += step
+            }
+        }
+        if !pts.isEmpty { venue.addPoints(pts) }
+    }
+
+    /// Points de couverture : 2 par voxel modélisé, 1 par voxel à compléter.
+    private func venueScore() -> Int {
+        let s = venue.summary()
+        return 2 * s.ok + s.faible
+    }
+
+    /// Résumé, carte vue de dessus, zone à compléter, estimation, nuage de points.
+    private func refreshVenue() {
+        if venueWallsDirty {
+            venueWallsDirty = false
+            venue.floorY = room.floorY
+            let horiz = coverages.values.filter { !$0.isVertical }.map { $0.centerWorld.y }
+            venue.ceilingY = horiz.filter { $0 > cameraY + 0.5 }.max()
+            venue.walls = coverages.values.filter { $0.isVertical && $0.extentW * $0.extentH > 2 }
+                .map { ($0.centerWorld, $0.normalWorld) }
+            venue.reclassify()
+        }
+        let s = venue.summary()
+        venueSummary = s
+        let m = settings.modele
+        venueMap = venue.topMap(cell: Float(max(0.25, m.carte_cellule_m)))
+        cameraXZ = SIMD2(cameraPosition.x, cameraPosition.z)
+        if let target = venue.nextTarget(from: cameraPosition, cell: Float(max(0.5, m.cible_cellule_m))),
+           let cam = latestCamera {
+            let p = target.0
+            targetXZ = SIMD2(p.x, p.z)
+            let t = cam.transform
+            var fwd = -SIMD3(t.columns.2.x, 0, t.columns.2.z)
+            let to = SIMD3(p.x - cameraPosition.x, 0, p.z - cameraPosition.z)
+            targetDistance = simd_length(p - cameraPosition)
+            targetHeightDelta = p.y - cameraPosition.y
+            if simd_length(fwd) > 1e-3, simd_length(to) > 0.3 {
+                fwd = simd_normalize(fwd)
+                let dir = simd_normalize(to)
+                let cross = fwd.z * dir.x - fwd.x * dir.z
+                targetBearingDeg = atan2(-cross, simd_dot(fwd, dir)) * 180 / .pi
+            } else {
+                targetBearingDeg = 0
+            }
+        } else {
+            targetXZ = nil; targetBearingDeg = nil; targetDistance = nil; targetHeightDelta = nil
+        }
+        let remaining = Double(2 * s.total - (2 * s.ok + s.faible))
+        let recent = recentGains.suffix(10)
+        if recent.count >= 5 {
+            let avg = max(1, recent.reduce(0, +) / Double(recent.count))
+            photosLeftEstimate = Int((remaining / avg).rounded(.up))
+        } else {
+            photosLeftEstimate = nil
+        }
+        var parts: [String: Double] = [:]
+        for p in VenuePart.allCases { if let v = s.part(p) { parts[p.rawValue] = (v * 1000).rounded() / 10 } }
+        store.venueCoverage = [
+            "voxel_m": Double(venue.rules.voxel),
+            "voxels": s.total,
+            "modelises": s.ok,
+            "a_completer": s.faible,
+            "masques": s.masque,
+            "non_couverts": s.sombre,
+            "pct": (s.progress * 1000).rounded() / 10,
+            "par_partie": parts,
+        ]
+        refreshCloud()
+    }
+
+    /// Ce qu'il reste à faire, en clair.
+    var venueAdvice: String {
+        let s = venueSummary
+        let goal = settings.modele.objectif_pct / 100
+        if s.total < 200 {
+            return "Balayez lentement le lieu entier (sol, murs, plafond, gradins) pour que l'app découvre la matière."
+        }
+        if s.progress >= goal {
+            return "Objectif atteint. Complétez encore les zones orange ou violettes si vous le souhaitez."
+        }
+        if s.total > 0, Double(s.masque) / Double(s.total) > 0.1 {
+            return "Beaucoup de zones violettes : faites le tour des objets qui les cachent (passe Tour d'objet ou en marchant autour)."
+        }
+        let weakest = VenuePart.allCases.compactMap { p in s.part(p).map { (p, $0) } }
+            .filter { $0.1 < goal }.min { $0.1 < $1.1 }
+        switch weakest?.0 {
+        case .plafond?: return "Le plafond est en retard : visez-le en marchant en crabe dessous (ponts, IPN, enceintes)."
+        case .sol?: return "Le sol est en retard : visez vers le bas en longeant les allées et la fosse."
+        case .murs?: return "Les murs sont en retard : longez-les de côté, à 2 à 4 m, en les gardant de face."
+        case .volumes?: return "Gradins, scène et objets en retard : passez entre les rangées, faites le tour des objets orange."
+        case nil: return "Suivez la flèche vers la zone à compléter la plus proche."
+        }
+    }
+
+    /// Nuage de points coloré : l'état de chaque voxel, dans l'image.
+    private func refreshCloud() {
+        let m = settings.modele
+        let shown: [CapturePass] = [.liaison, .entree, .marche, .tour, .completer]
+        let show = m.afficher_nuage && shown.contains(pass)
+        guard show else {
+            cloudRoot.childNodes.forEach { $0.removeFromParentNode() }
+            return
+        }
+        guard venue.dirty else { return }
+        venue.dirty = false
+        var pos: [SCNVector3] = []
+        var col: [SIMD4<Float>] = []
+        let maxD = Float(m.distance_max_m) * 1.5
+        for (k, v) in venue.voxels where venue.isValid(v) {
+            let p = venue.center(k)
+            guard simd_length(p - cameraPosition) < maxD else { continue }
+            let c: SIMD4<Float>
+            switch venue.state(v) {
+            case .ok: c = SIMD4(0.16, 0.78, 0.35, 0.55)
+            case .faible: c = SIMD4(1.0, 0.67, 0.0, 0.95)
+            case .masque: c = SIMD4(0.67, 0.24, 0.9, 0.95)
+            default: c = SIMD4(0.85, 0.1, 0.15, 0.9)
+            }
+            pos.append(SCNVector3(p.x, p.y, p.z))
+            col.append(c)
+        }
+        cloudRoot.childNodes.forEach { $0.removeFromParentNode() }
+        guard !pos.isEmpty else { return }
+        let vs = SCNGeometrySource(vertices: pos)
+        let data = col.withUnsafeBufferPointer { Data(buffer: $0) }
+        let cs = SCNGeometrySource(data: data, semantic: .color, vectorCount: col.count, usesFloatComponents: true,
+                                   componentsPerVector: 4, bytesPerComponent: MemoryLayout<Float>.size,
+                                   dataOffset: 0, dataStride: MemoryLayout<SIMD4<Float>>.stride)
+        let idx = (0..<UInt32(pos.count)).map { $0 }
+        let el = SCNGeometryElement(indices: idx, primitiveType: .point)
+        el.pointSize = CGFloat(m.taille_point_px)
+        el.minimumPointScreenSpaceRadius = 2
+        el.maximumPointScreenSpaceRadius = CGFloat(m.taille_point_px)
+        let g = SCNGeometry(sources: [vs, cs], elements: [el])
+        let mat = SCNMaterial()
+        mat.lightingModel = .constant
+        mat.diffuse.contents = UIColor.white
+        mat.writesToDepthBuffer = false
+        mat.readsFromDepthBuffer = false
+        g.materials = [mat]
+        let node = SCNNode(geometry: g)
+        node.renderingOrder = 20
+        cloudRoot.addChildNode(node)
     }
 
     // MARK: Carte de couverture

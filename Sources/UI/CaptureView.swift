@@ -124,7 +124,7 @@ struct CaptureView: View {
             }
             if controller.pass != .preparation && controller.pass != .maitresse {
                 HStack(spacing: 10) {
-                    legend(Color(white: 0.1), "non couvert")
+                    legend(controller.pass == .completer ? Color.red : Color(white: 0.1), "non couvert")
                     legend(.orange, "à compléter")
                     legend(.green, "couvert")
                     legend(.purple, "masqué")
@@ -174,13 +174,17 @@ struct CaptureView: View {
             .foregroundStyle(.white)
         } else if controller.pass == .accroches {
             RigPanel(store: store, controller: controller)
+        } else if controller.pass == .completer {
+            CompletePanel(controller: controller, store: store)
         } else if controller.pass == .tour {
+            VenueBadge(controller: controller)
             TourPanel(controller: controller)
         } else if controller.pass == .marche {
+            VenueBadge(controller: controller)
             WalkPanel(controller: controller, store: store)
         } else if controller.pass == .liaison || controller.pass == .entree {
             HStack {
-                Text("Lieu couvert : \(Int(controller.venueProgress * 100)) %")
+                Text("Lieu modélisé : \(Int(controller.venueSummary.progress * 100)) %")
                 if controller.maskedArea >= 0.5 {
                     Text(String(format: "· masqué %.0f m²", controller.maskedArea)).foregroundStyle(.purple)
                 }
@@ -254,6 +258,33 @@ struct Crosshair: View {
                     .padding(6)
                     .background((ok ? Color.green : Color.red).opacity(0.75), in: Capsule())
                     .foregroundStyle(.white)
+            } else if controller.pass == .completer {
+                VStack(spacing: 2) {
+                    if let b = controller.targetBearingDeg, let d = controller.targetDistance {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.up").rotationEffect(.degrees(Double(b)))
+                            if let h = controller.targetHeightDelta, abs(h) > 1 {
+                                Image(systemName: h > 0 ? "arrow.up.to.line" : "arrow.down.to.line")
+                            }
+                        }
+                        .font(.title2.weight(.bold))
+                        Text(String(format: "Zone à compléter : %.0f m", d)
+                             + (controller.targetHeightDelta.map { $0 > 1 ? ", en haut" : ($0 < -1 ? ", en bas" : "") } ?? ""))
+                            .font(.caption2)
+                    }
+                    Text(controller.aimGain >= s.modele.gain_min_voxels
+                         ? "Cette vue apporte \(controller.aimGain) zones"
+                         : "Cette vue n'apporte presque rien")
+                        .font(.caption2.weight(.semibold))
+                    if !controller.stable { Text("Ralentissez").font(.caption2) }
+                    if let pp = controller.peoplePct, pp > s.personnes.alerte_pct {
+                        Text("Personne dans le champ").font(.caption2.weight(.bold)).foregroundStyle(.yellow)
+                    }
+                }
+                .padding(6)
+                .background((controller.aimGain >= s.modele.gain_min_voxels ? Color.green : Color.black).opacity(0.65),
+                            in: RoundedRectangle(cornerRadius: 8))
+                .foregroundStyle(.white)
             } else if controller.pass != .preparation, let surf = controller.aimSurface {
                 let angOK = (controller.aimAngleDeg ?? 90) <= Float(s.couverture.bande_angle_max_deg)
                 let gsdOK = (controller.aimGsdMm ?? 99) <= Float(s.couverture.bande_mm_par_px_max)

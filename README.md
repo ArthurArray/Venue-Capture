@@ -1,4 +1,4 @@
-# Venue Capture — app iPhone 0.3.0
+# Venue Capture — app iPhone 0.5.0
 
 Venue Capture regroupe l'app iPhone (ce dépôt) et le traitement sur le media server
 (`ledcap`, commande `python -m ledcap`). Le paquet produit garde l'extension `.ledcap`,
@@ -7,6 +7,25 @@ lue par l'add-on Blender LED Wall. Jusqu'à la 0.2.0, l'app s'appelait « Captur
 App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
 `images/` + `capture.json` (format de capture 2), lu tel quel par `python -m ledcap`
 (ledcap-build ≥ 0.3.0 ; le format 1 de l'app 0.1 reste lu).
+
+## Nouveautés de la 0.5 (lieu entier : voir ce qui est modélisé, compléter jusqu'au bout)
+
+- **Couverture 3D du lieu entier** : l'espace est découpé en cubes de 25 cm. Un cube existe dès
+  que l'AR y voit de la matière (points suivis, et profondeur LiDAR s'il y en a) : sol, murs,
+  plafond, mais aussi gradins, sièges, scène, régie, ponts. Il passe au vert quand au moins deux
+  photos le voient de près sous des angles assez écartés pour mesurer le relief ; orange = à
+  compléter, violet = caché derrière un objet, rouge = jamais photographié.
+- **Nuage de points coloré** dans l'image (passes Liaison, Entrée, Marche, Tour, Compléter) et
+  **carte vue de dessus** du lieu avec votre position.
+- **Passe « Compléter le lieu »** (à faire en dernier, autant de fois que nécessaire) : flèche
+  vers la zone à compléter la plus intéressante, « Lieu modélisé : x % » avec le détail sol /
+  murs / plafond / volumes, conseil de la prochaine chose à faire, estimation des photos restantes.
+- **Nombre de photos adapté au lieu** : dans cette passe, l'app ne déclenche que si la vue apporte
+  au moins 25 cubes à compléter (après 30 cm de déplacement ou 12° de rotation). Une petite salle
+  finit avec peu de photos, une arène avec beaucoup, sans réglage à changer.
+- Bilan : « Lieu modélisé » avec l'objectif (90 % par défaut) et les parties en retard ;
+  résumé écrit dans capture.json (`venue_coverage`, pour information).
+- Réglages : section `modele` de capture_defaults.json.
 
 ## Nouveautés de la 0.4 (relief en mode photos seules)
 - **Passe « Marche »** : on parcourt toute la salle (allées, rangées de gradins, scène) en alternant

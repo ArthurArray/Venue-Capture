@@ -38,6 +38,15 @@ struct FinishView: View {
             out.append(Check(ok: v >= 0.95,
                              text: "Bande \(surf.label) : \(Int(v * 100)) % couverte, \(store.count(surface: surf)) photos"))
         }
+        let vs = controller.venueSummary
+        let goal = s.modele.objectif_pct / 100
+        var venueText = "Lieu modélisé : \(Int(vs.progress * 100)) % (objectif \(Int(goal * 100)) %)"
+        let late = VenuePart.allCases.compactMap { p in vs.part(p).map { (p, $0) } }.filter { $0.1 < goal }
+        if !late.isEmpty {
+            venueText += " · à compléter : " + late.map { "\($0.0.label) \(Int($0.1 * 100)) %" }.joined(separator: ", ")
+                + ". Passe « Compléter le lieu »."
+        }
+        out.append(Check(ok: vs.progress >= goal, text: venueText))
         out.append(Check(ok: store.count(.liaison) >= s.passes.photos_liaison_min,
                          text: "Liaison : \(store.count(.liaison)) / \(s.passes.photos_liaison_min) photos"))
         out.append(Check(ok: store.count(.entree) > 0 || !s.passes.mur_entree_obligatoire,

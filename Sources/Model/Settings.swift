@@ -100,6 +100,24 @@ struct CaptureSettings: Codable {
         var tour_distance_max_m: Double
     }
 
+    /// Couverture 3D du lieu entier et passe « Compléter le lieu ».
+    struct Modele: Codable {
+        var voxel_m: Double
+        var points_min: Int
+        var distance_max_m: Double
+        var profondeur_largeur_px: Int
+        var points_toutes_les_s: Double
+        var lidar_pas_px: Int
+        var objectif_pct: Double
+        var gain_min_voxels: Int
+        var pas_min_m: Double
+        var angle_min_deg: Double
+        var afficher_nuage: Bool
+        var taille_point_px: Double
+        var carte_cellule_m: Double
+        var cible_cellule_m: Double
+    }
+
     var mires: Mires
     var couverture: Couverture
     var declenchement: Declenchement
@@ -111,6 +129,7 @@ struct CaptureSettings: Codable {
     var accroches: Accroches
     var personnes: Personnes
     var volumes: Volumes
+    var modele: Modele
 
     static let overrideFileName = "capture_settings.json"
 
