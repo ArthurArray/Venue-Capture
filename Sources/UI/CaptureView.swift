@@ -174,6 +174,10 @@ struct CaptureView: View {
             .foregroundStyle(.white)
         } else if controller.pass == .accroches {
             RigPanel(store: store, controller: controller)
+        } else if controller.pass == .tour {
+            TourPanel(controller: controller)
+        } else if controller.pass == .marche {
+            WalkPanel(controller: controller, store: store)
         } else if controller.pass == .liaison || controller.pass == .entree {
             HStack {
                 Text("Lieu couvert : \(Int(controller.venueProgress * 100)) %")

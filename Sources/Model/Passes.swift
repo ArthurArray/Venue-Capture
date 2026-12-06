@@ -22,7 +22,7 @@ enum SurfaceKey: String, Codable, CaseIterable {
 
 /// Les passes du protocole, dans l'ordre.
 enum CapturePass: String, Codable, CaseIterable, Identifiable {
-    case preparation, echelle, maitresse, bandes, liaison, entree, accroches
+    case preparation, echelle, maitresse, bandes, liaison, entree, marche, tour, accroches
 
     var id: String { rawValue }
 
@@ -34,6 +34,8 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
         case .bandes: return "Bandes à prolonger"
         case .liaison: return "Liaison"
         case .entree: return "Mur d'entrée"
+        case .marche: return "Marche dans la salle"
+        case .tour: return "Tour d'objet"
         case .accroches: return "Points d'accroche et IPN"
         }
     }
@@ -46,6 +48,8 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
         case .bandes: return "Bandes"
         case .liaison: return "Liaison"
         case .entree: return "Entrée"
+        case .marche: return "Marche"
+        case .tour: return "Tour"
         case .accroches: return "Accroches"
         }
     }
@@ -64,6 +68,10 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
             return "Marchez lentement du sweet spot vers le mur LED en regardant tout autour. L'app déclenche tous les 50 cm. Visez les zones sombres."
         case .entree:
             return "Retournez-vous au milieu de la salle et photographiez le mur opposé au LED."
+        case .marche:
+            return "Parcourez toute la salle lentement, en zigzag : allées, gradins, devant et sur la scène. Alternez la visée : devant vous, vers le sol (marches, sièges) et vers le plafond (ponts, IPN, enceintes). L'app déclenche seule ; la carte du bas montre les endroits déjà parcourus."
+        case .tour:
+            return "Touchez l'objet à modéliser (poteau, régie, nez de scène, bout de gradin, pied de pont). Faites-en le tour en le gardant au centre : un tour à sa hauteur, un tour plus haut en regardant vers le bas. Chaque secteur se remplit en vert. Touchez un autre objet pour passer au suivant."
         case .accroches:
             return "Visez un point d'accroche (ou une extrémité d'IPN) avec la croix et déclenchez. Déplacez-vous d'au moins 1 m sur le côté, visez le même point et déclenchez encore. Validez quand l'écart est vert."
         }
@@ -78,6 +86,6 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    var allowsAuto: Bool { self == .bandes || self == .liaison || self == .entree }
+    var allowsAuto: Bool { self == .bandes || self == .liaison || self == .entree || self == .marche || self == .tour }
     var takesPhotos: Bool { self != .preparation }
 }

@@ -85,6 +85,20 @@ struct CaptureSettings: Codable {
         var portee_impact_max_m: Double
     }
 
+    struct Volumes: Codable {
+        var marche_pas_m: Double
+        var marche_angle_deg: Double
+        var marche_cellule_m: Double
+        var marche_plafond_deg: Double
+        var marche_sol_deg: Double
+        var marche_vues_plafond_min: Int
+        var tour_secteurs: Int
+        var tour_elevation_seuil_deg: Double
+        var tour_visee_max_deg: Double
+        var tour_distance_min_m: Double
+        var tour_distance_max_m: Double
+    }
+
     var mires: Mires
     var couverture: Couverture
     var declenchement: Declenchement
@@ -95,6 +109,7 @@ struct CaptureSettings: Codable {
     var zones: Zones
     var accroches: Accroches
     var personnes: Personnes
+    var volumes: Volumes
 
     static let overrideFileName = "capture_settings.json"
 

@@ -8,6 +8,18 @@ App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
 `images/` + `capture.json` (format de capture 2), lu tel quel par `python -m ledcap`
 (ledcap-build ≥ 0.3.0 ; le format 1 de l'app 0.1 reste lu).
 
+## Nouveautés de la 0.4 (relief en mode photos seules)
+- **Passe « Marche »** : on parcourt toute la salle (allées, rangées de gradins, scène) en alternant
+  la visée devant, vers le sol et vers le plafond. Déclenchement automatique tous les 60 cm ou à
+  chaque rotation de 20°. Une carte vue de dessus montre les endroits déjà parcourus, avec les
+  compteurs de vues vers le plafond (ponts, IPN, enceintes) et vers le sol (marches, sièges).
+- **Passe « Tour d'objet »** : on touche un objet (poteau, régie, nez de scène, bout de gradin,
+  pied de pont), puis on en fait le tour en le gardant au centre. Deux anneaux de 24 secteurs
+  s'affichent autour de l'objet (tour à sa hauteur, tour plus haut en vue plongeante) et se
+  remplissent en vert ; la photo part seule quand l'objet est au centre et le secteur vide.
+  Le nom de l'objet et son centre sont écrits dans `capture.json` (`object`, `object_center`).
+- Réglages dans la section `volumes` de `capture_defaults.json`.
+
 ## Nouveautés de la 0.3 (fidélité des modèles 3D)
 - **Parallaxe exigée** : une zone du lieu ne passe au vert que si deux bonnes photos la voient
   sous des angles écartés d'au moins 10° (`couverture.lieu_parallaxe_min_deg`). Sans cet écart,

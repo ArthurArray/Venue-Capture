@@ -34,6 +34,9 @@ struct PhotoRecord: Codable {
     /// Masque des personnes (PNG, orientation du capteur, 255 = personne) et part de l'image couverte.
     var people_mask: String?
     var people_pct: Double?
+    /// Passe « Tour d'objet » : nom de l'objet et centre visé (repère AR de la photo).
+    var object: String? = nil
+    var object_center: [Double]? = nil
 }
 
 /// Lieu où l'on capture : un dossier par capture dans Documents/Captures.
@@ -205,6 +208,14 @@ final class CaptureStore: ObservableObject {
         return "\(prefix)\(n)"
     }
 
+    /// Nom du prochain objet de la passe « Tour d'objet ».
+    func nextObjectName() -> String {
+        let used = Set(photos.compactMap { $0.object })
+        var i = used.count + 1
+        while used.contains("Objet \(i)") { i += 1 }
+        return "Objet \(i)"
+    }
+
     func count(_ pass: CapturePass) -> Int { photos.filter { $0.pass == pass.rawValue }.count }
 
     func count(surface: SurfaceKey) -> Int {
@@ -213,7 +224,8 @@ final class CaptureStore: ObservableObject {
 
     /// Enregistre une photo (JPEG + métadonnées). L'écriture se fait hors du fil principal.
     func save(frame: ARFrame, pass: CapturePass, surface: SurfaceKey?, quality: FrameQuality,
-              depthFrame: ARFrame?, aim: Float? = nil, peopleMask: CVPixelBuffer? = nil, completion: @escaping (PhotoRecord) -> Void) {
+              depthFrame: ARFrame?, aim: Float? = nil, peopleMask: CVPixelBuffer? = nil,
+              object: (String, SIMD3<Float>)? = nil, completion: @escaping (PhotoRecord) -> Void) {
         let index = nextIndex
         nextIndex += 1
         let name = String(format: "%04d_%@", index, pass.rawValue)
@@ -237,7 +249,8 @@ final class CaptureStore: ObservableObject {
             sharpness: quality.sharpness, clipped_pct: quality.clippedPct,
             tracking: Self.trackingName(cam.trackingState),
             timestamp: frame.timestamp, depth: nil, depth_size: nil, zone: zone, ar_frame: arFrame,
-            aim_m: aim.map { Double($0) })
+            aim_m: aim.map { Double($0) },
+            object: object?.0, object_center: object.map { o in [o.1.x, o.1.y, o.1.z].map { Double($0) } })
 
         let pixelBuffer = frame.capturedImage
         let saveDepth = lidar && settings.lidar.enregistrer_profondeur

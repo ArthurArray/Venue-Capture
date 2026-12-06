@@ -46,6 +46,16 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     @Published var rigDraft: RigPoint?
     @Published var rigEnd = 0
     @Published var rigKind: RigPoint.Kind = .point
+    /// Passe « Tour d'objet » : objet en cours, secteurs remplis, secteur où se trouve le téléphone.
+    @Published var tourObject: TourObject?
+    @Published var tourSector: Int?
+    @Published var tourAimOK = false
+    /// Passe « Marche » : carrés parcourus (repère AR courant), position, vues plafond / sol.
+    @Published var walkCells: Set<SIMD2<Int32>> = []
+    @Published var walkPosition: SIMD2<Float>?
+    @Published var walkHeading: Float = 0
+    @Published var ceilingShots = 0
+    @Published var floorShots = 0
 
     private var coverages: [UUID: SurfaceCoverage] = [:]
     private var overlays: [UUID: SCNNode] = [:]
@@ -69,6 +79,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     private var frameCameras: [PhotoCamera] = []
     private var photosSinceMap = 0
     private let rigRoot = SCNNode()
+    private let tourRoot = SCNNode()
 
     init(store: CaptureStore) {
         self.store = store
@@ -81,6 +92,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         sceneView.automaticallyUpdatesLighting = false
         sceneView.rendersCameraGrain = false
         sceneView.scene.rootNode.addChildNode(rigRoot)
+        sceneView.scene.rootNode.addChildNode(tourRoot)
         if let r = store.savedRoom, store.roomFrame == store.arFrame {
             room.restore(point: r.point, normal: r.normal, floorY: r.floorY, anchor: r.anchor)
         }
@@ -171,6 +183,8 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         anchorsByID = [:]
         lastShotTransform = nil
         surfacesFound = 0
+        tourObject = nil
+        rebuildVolumeState()
         sceneView.session.run(makeConfig(), options: [.resetTracking, .removeExistingAnchors])
         refreshRigNodes()
         message = room.isDefined ? nil
@@ -192,6 +206,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             c.resetCells()
             for cam in frameCameras { c.integrate(cam, rules: rules, occluders: occ) }
         }
+        rebuildVolumeState()
     }
 
     /// Verrouille exposition et balance des blancs : toutes les photos auront le même rendu.
@@ -270,6 +285,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
 
     /// Touche sur l'écran : en préparation, désigne le mur LED.
     func handleTap(at point: CGPoint) {
+        if pass == .tour { selectTourObject(at: point); return }
         guard pass == .preparation else { return }
         guard let q = sceneView.raycastQuery(from: point, allowing: .existingPlaneGeometry, alignment: .vertical),
               let hit = sceneView.session.raycast(q).first,
@@ -310,6 +326,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             updateTracking(cam.trackingState)
             updateLevel(t)
             updateAim(frame)
+            updateVolumeAim(t)
             peoplePct = peopleSegmentation ? frame.segmentationBuffer.map { CaptureStore.peoplePercent($0) } : nil
             let d = settings.declenchement
             stable = linSpeed < Float(d.vitesse_max_m_s) && angSpeedDeg < Float(d.rotation_max_deg_s)
@@ -381,7 +398,16 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             return Self.distance(last, camera.transform) >= step
                 || Self.angleDeg(last, camera.transform) >= Float(d.angle_liaison_deg)
         }
+        if pass == .tour {
+            guard tourAimOK, let o = tourObject, let k = tourSector, !o.filled.contains(k) else { return false }
+            return true
+        }
         guard let last = lastShotTransform else { return true }
+        if pass == .marche {
+            let v = settings.volumes
+            return Self.distance(last, camera.transform) >= Float(v.marche_pas_m)
+                || Self.angleDeg(last, camera.transform) >= Float(v.marche_angle_deg)
+        }
         return Self.distance(last, camera.transform) >= Float(d.pas_liaison_m)
             || Self.angleDeg(last, camera.transform) >= Float(d.angle_liaison_deg)
     }
@@ -391,6 +417,10 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         guard pass.takesPhotos, !capturing else { return }
         if relocalizing {
             message = "Attendez le recalage sur la capture précédente, ou choisissez « Nouveau repère »."
+            return
+        }
+        if pass == .tour && tourObject == nil {
+            message = "Touchez d'abord l'objet dont vous allez faire le tour."
             return
         }
         var hit: SIMD3<Float>?
@@ -463,10 +493,13 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         let depthView = Self.depthView(sceneView.session.currentFrame ?? lastDepthFrame)
         let peopleMask = peopleSegmentation
             ? (frame.segmentationBuffer ?? sceneView.session.currentFrame?.segmentationBuffer) : nil
+        let shotTransform = frame.camera.transform
+        let object = pass == .tour ? tourObject.map { ($0.name, $0.center) } : nil
         store.save(frame: frame, pass: pass, surface: surface, quality: quality,
                    depthFrame: lastDepthFrame, aim: aimDistance ?? hit.map { simd_length($0 - self.cameraPosition) },
-                   peopleMask: peopleMask) { [weak self] rec in
+                   peopleMask: peopleMask, object: object) { [weak self] rec in
             guard let self = self else { return }
+            self.registerVolumeShot(shotTransform, pass: pass)
             self.frameCameras.append(cam)
             let occ = Array(self.coverages.values)
             for c in self.coverages.values { c.integrate(cam, rules: self.rules, occluders: occ, depth: depthView) }
@@ -494,7 +527,142 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     private func passChanged() {
         lastShotTransform = nil
         message = nil
+        refreshTourNodes()
         for c in coverages.values { c.dirty = true }
+    }
+
+    // MARK: Relief : tour d'objet et marche dans la salle
+
+    /// Touche en passe « Tour » : l'objet visé devient le centre du tour.
+    private func selectTourObject(at point: CGPoint) {
+        guard let q = sceneView.raycastQuery(from: point, allowing: .estimatedPlane, alignment: .any),
+              let h = sceneView.session.raycast(q).first else {
+            message = "Objet non trouvé : approchez-vous, balayez-le lentement puis touchez-le à nouveau."
+            return
+        }
+        let p = SIMD3(h.worldTransform.columns.3.x, h.worldTransform.columns.3.y, h.worldTransform.columns.3.z)
+        let v = settings.volumes
+        guard simd_length(p - cameraPosition) <= Float(v.tour_distance_max_m) * 1.5 else {
+            message = "Objet trop loin : approchez-vous à moins de \(Int(v.tour_distance_max_m)) m."
+            return
+        }
+        tourObject = TourObject(name: store.nextObjectName(), center: p, frame: store.arFrame,
+                                sectors: max(8, v.tour_secteurs))
+        lastShotTransform = nil
+        message = "\(tourObject!.name) : faites-en le tour en le gardant au centre. Un tour à sa hauteur, puis un tour plus haut en regardant vers le bas."
+        refreshTourNodes()
+    }
+
+    func nextTourObject() {
+        tourObject = nil
+        refreshTourNodes()
+        message = "Touchez l'objet suivant."
+    }
+
+    /// Secteur (tour × angle) où se trouve la caméra par rapport au centre de l'objet.
+    private func tourSectorIndex(_ o: TourObject, cameraAt c: SIMD3<Float>) -> Int {
+        let v = c - o.center
+        let az = atan2(v.z, v.x)
+        var k = Int(((az + .pi) / (2 * .pi)) * Float(o.sectors))
+        k = min(max(k, 0), o.sectors - 1)
+        let elev = atan2(v.y, max(0.01, simd_length(SIMD2(v.x, v.z)))) * 180 / .pi
+        let tier = elev >= Float(settings.volumes.tour_elevation_seuil_deg) ? 1 : 0
+        return tier * o.sectors + k
+    }
+
+    private func updateVolumeAim(_ t: simd_float4x4) {
+        let c = SIMD3(t.columns.3.x, t.columns.3.y, t.columns.3.z)
+        if pass == .tour, let o = tourObject, o.frame == store.arFrame {
+            let v = settings.volumes
+            let fwd = -SIMD3(t.columns.2.x, t.columns.2.y, t.columns.2.z)
+            let to = o.center - c
+            let d = simd_length(to)
+            let ang = acos(max(-1, min(1, simd_dot(simd_normalize(to), fwd)))) * 180 / .pi
+            let k = tourSectorIndex(o, cameraAt: c)
+            let aimOK = ang <= Float(v.tour_visee_max_deg)
+                && d >= Float(v.tour_distance_min_m) && d <= Float(v.tour_distance_max_m)
+            if k != tourSector || aimOK != tourAimOK {
+                tourSector = k
+                tourAimOK = aimOK
+                refreshTourNodes()
+            }
+        } else if tourSector != nil {
+            tourSector = nil
+            tourAimOK = false
+        }
+        if pass == .marche {
+            walkPosition = SIMD2(c.x, c.z)
+            walkHeading = atan2(-t.columns.2.x, -t.columns.2.z)
+        }
+    }
+
+    /// Met à jour secteurs, carrés parcourus et vues plafond / sol après une photo.
+    private func registerVolumeShot(_ t: simd_float4x4, pass: CapturePass) {
+        let c = SIMD3(t.columns.3.x, t.columns.3.y, t.columns.3.z)
+        let pitch = asin(max(-1, min(1, -t.columns.2.y))) * 180 / .pi
+        if pass == .tour, var o = tourObject, o.frame == store.arFrame {
+            o.filled.insert(tourSectorIndex(o, cameraAt: c))
+            tourObject = o
+            refreshTourNodes()
+            if o.filled.count >= o.total {
+                message = "\(o.name) : tour complet. Touchez l'objet suivant."
+            }
+        }
+        if pass == .marche || pass == .liaison || pass == .tour {
+            let cell = Float(max(0.2, settings.volumes.marche_cellule_m))
+            walkCells.insert(SIMD2(Int32(floor(c.x / cell)), Int32(floor(c.z / cell))))
+            if pitch >= Float(settings.volumes.marche_plafond_deg) { ceilingShots += 1 }
+            if pitch <= Float(settings.volumes.marche_sol_deg) { floorShots += 1 }
+        }
+    }
+
+    /// Recalcule l'état des passes de relief à partir des photos du repère courant (reprise, annulation).
+    private func rebuildVolumeState() {
+        walkCells = []
+        ceilingShots = 0
+        floorShots = 0
+        if var o = tourObject { o.filled = []; tourObject = o }
+        for r in store.photos(inFrame: store.arFrame) {
+            guard let pass = CapturePass(rawValue: r.pass), r.ar_transform.count == 4 else { continue }
+            let m = r.ar_transform
+            var t = matrix_identity_float4x4
+            for row in 0..<4 { for col in 0..<4 { t[col][row] = Float(m[row][col]) } }
+            if pass == .tour, r.object != tourObject?.name {
+                registerVolumeShot(t, pass: .liaison)
+                continue
+            }
+            registerVolumeShot(t, pass: pass)
+        }
+        refreshTourNodes()
+    }
+
+    /// Anneaux de secteurs autour de l'objet : vert = photographié, orange = à faire, blanc = ici.
+    private func refreshTourNodes() {
+        tourRoot.childNodes.forEach { $0.removeFromParentNode() }
+        guard pass == .tour, let o = tourObject, o.frame == store.arFrame else { return }
+        let radius: Float = 0.35
+        for tier in 0..<2 {
+            for k in 0..<o.sectors {
+                let idx = tier * o.sectors + k
+                let az = (Float(k) + 0.5) / Float(o.sectors) * 2 * .pi - .pi
+                let seg = SCNBox(width: CGFloat(2 * .pi * radius / Float(o.sectors) * 0.8),
+                                 height: 0.03, length: 0.03, chamferRadius: 0)
+                let color: UIColor = idx == tourSector ? (tourAimOK ? .white : .lightGray)
+                    : o.filled.contains(idx) ? .systemGreen : .systemOrange
+                seg.firstMaterial?.diffuse.contents = color.withAlphaComponent(0.9)
+                seg.firstMaterial?.lightingModel = .constant
+                let n = SCNNode(geometry: seg)
+                n.simdPosition = o.center + SIMD3(cos(az) * radius, Float(tier) * 0.08, sin(az) * radius)
+                n.simdOrientation = simd_quatf(angle: -az - .pi / 2, axis: SIMD3(0, 1, 0))
+                tourRoot.addChildNode(n)
+            }
+        }
+        let dot = SCNSphere(radius: 0.03)
+        dot.firstMaterial?.diffuse.contents = UIColor.systemYellow
+        dot.firstMaterial?.lightingModel = .constant
+        let n = SCNNode(geometry: dot)
+        n.simdPosition = o.center
+        tourRoot.addChildNode(n)
     }
 
     // MARK: Points d'accroche et IPN
@@ -793,5 +961,19 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         let fa = -SIMD3(a.columns.2.x, a.columns.2.y, a.columns.2.z)
         let fb = -SIMD3(b.columns.2.x, b.columns.2.y, b.columns.2.z)
         return acos(max(-1, min(1, simd_dot(fa, fb)))) * 180 / .pi
+    }
+}
+
+/// Objet de la passe « Tour d'objet ».
+struct TourObject {
+    let name: String
+    let center: SIMD3<Float>
+    let frame: Int
+    let sectors: Int
+    var filled: Set<Int> = []
+    var total: Int { 2 * sectors }
+    /// Part des secteurs remplis pour le tour bas (0) ou haut (1).
+    func progress(_ tier: Int) -> Double {
+        Double(filled.filter { $0 / sectors == tier }.count) / Double(sectors)
     }
 }

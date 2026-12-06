@@ -83,5 +83,20 @@
     "alerte_pct": 1.0,
     "bloquer_auto_pct": 1.0,
     "_aide": "Personnes : l'app enregistre avec chaque photo un masque des personnes (iPhone XS et plus récent) ; le traitement ignore ces zones. alerte_pct : part de l'image occupée par des personnes au-delà de laquelle l'app prévient ; bloquer_auto_pct : au-delà, le déclenchement automatique attend."
+  },
+
+  "volumes": {
+    "marche_pas_m": 0.6,
+    "marche_angle_deg": 20.0,
+    "marche_cellule_m": 1.0,
+    "marche_plafond_deg": 35.0,
+    "marche_sol_deg": -30.0,
+    "marche_vues_plafond_min": 30,
+    "tour_secteurs": 24,
+    "tour_elevation_seuil_deg": 20.0,
+    "tour_visee_max_deg": 12.0,
+    "tour_distance_min_m": 0.5,
+    "tour_distance_max_m": 5.0,
+    "_aide": "Passes du relief (gradins, sièges, scène, poteaux, accroches). Marche : une photo tous les marche_pas_m ou à chaque rotation de marche_angle_deg ; la carte compte les carrés de marche_cellule_m parcourus, et les vues vers le plafond (visée au-dessus de marche_plafond_deg) et vers le sol (sous marche_sol_deg). Tour d'objet : tour_secteurs secteurs par tour, deux tours séparés par tour_elevation_seuil_deg (vue de face / vue plongeante), déclenchement quand l'objet est à moins de tour_visee_max_deg du centre de l'image et entre tour_distance_min_m et tour_distance_max_m."
   }
 }
