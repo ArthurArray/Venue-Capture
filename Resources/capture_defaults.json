@@ -119,7 +119,7 @@
     "precision_cible_mm": 20.0,
     "precision_px": 0.5,
     "stereo_largeur_px": 1600,
-    "detail_min": 1.2,
+    "detail_min": 2.0,
     "luminance_min": 25,
     "lidar_precision_mm": 10.0,
     "lidar_portee_m": 5.0,
