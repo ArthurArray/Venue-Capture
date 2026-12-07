@@ -98,6 +98,10 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     private var lastGainTime: TimeInterval = 0
     private var lastVenueTime: TimeInterval = 0
     private var venueWallsDirty = true
+    /// Zones de la reprise importée (0 = pas de reprise).
+    @Published var repriseZones = 0
+    /// Détail des photos du repère courant (par fichier), pour recalculer la couverture.
+    private var detailByFile: [String: DetailGrid] = [:]
     /// Apport des dernières photos (points de couverture gagnés), pour estimer ce qu'il reste.
     private var recentGains: [Double] = []
 
@@ -119,6 +123,22 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             room.restore(point: r.point, normal: r.normal, floorY: r.floorY, anchor: r.anchor)
         }
         if store.resumed { pass = room.isDefined ? .liaison : .preparation }
+        venue.lidarRecorded = store.lidar && lidarSupported
+        applyReprise()
+    }
+
+    /// Zones à reprendre importées (reprise.json du traitement), dans le repère AR courant.
+    private func applyReprise() {
+        guard let r = store.loadReprise() else { return }
+        repriseZones = r.total
+        if r.points.isEmpty {
+            if r.total > 0 {
+                message = "Reprise : les zones à reprendre sont dans un autre repère AR que celui-ci. Reprenez la capture qui les contient."
+            }
+            return
+        }
+        venue.setRedo(r.points, radius: Float(max(0.25, settings.modele.reprise_rayon_m)), fromPhoto: r.fromPhoto)
+        message = "Reprise : \(r.points.count) zones à reprendre (en rouge). Une fois recalé, passe « Compléter le lieu » : la flèche y conduit."
     }
 
     // MARK: Session
@@ -190,6 +210,13 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             self.store.saveWorldMap(map, frame: frame)
         }
         photosSinceMap = 0
+        writeVenueVoxels()
+    }
+
+    /// Couverture 3D du repère courant, pour le contrôle du traitement (couverture_lieu.json).
+    func writeVenueVoxels() {
+        guard settings.modele.exporter_voxels, !store.photos.isEmpty else { return }
+        store.writeVenueVoxels(venue.exportRows(), voxel: venue.rules.voxel, frame: store.arFrame)
     }
 
     /// Redémarre le suivi dans un nouveau repère (ascenseur, relocalisation impossible).
@@ -207,6 +234,8 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         surfacesFound = 0
         tourObject = nil
         venue.reset()
+        detailByFile = [:]
+        repriseZones = 0
         recentGains = []
         rebuildVolumeState()
         sceneView.session.run(makeConfig(), options: [.resetTracking, .removeExistingAnchors])
@@ -231,7 +260,12 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             for cam in frameCameras { c.integrate(cam, rules: rules, occluders: occ) }
         }
         venue.resetViews()
-        for cam in frameCameras { venue.integrate(cam) }
+        for (i, rec) in store.photos.enumerated() where (rec.ar_frame ?? 0) == store.arFrame {
+            guard let cam = PhotoCamera(record: rec) else { continue }
+            let detail = detailByFile[rec.file] ?? store.loadDetail(file: rec.file)
+            if let d = detail { detailByFile[rec.file] = d }
+            venue.integrate(cam, photo: i, detail: detail)
+        }
         rebuildVolumeState()
     }
 
@@ -525,6 +559,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     private func process(frame: ARFrame, pass: CapturePass, surface: SurfaceKey?, auto: Bool,
                          hit: SIMD3<Float>? = nil) {
         let quality = FrameQuality.measure(frame.capturedImage)
+        let detail = DetailGrid.measure(frame.capturedImage)
         let q = settings.qualite
         var history = sharpnessByPass[pass] ?? []
         if q.rejeter_floues, history.count >= 3, pass != .accroches {
@@ -566,7 +601,12 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             let occ = Array(self.coverages.values)
             for c in self.coverages.values { c.integrate(cam, rules: self.rules, occluders: occ, depth: depthView) }
             let before = self.venueScore()
-            self.venue.integrate(cam, lidar: depthView, lidarTolerance: self.rules.occlusionTolerance)
+            if let d = detail {
+                self.detailByFile[rec.file] = d
+                self.store.saveDetail(d, file: rec.file)
+            }
+            self.venue.integrate(cam, lidar: depthView, lidarTolerance: self.rules.occlusionTolerance,
+                                 photo: self.store.photos.count - 1, detail: detail)
             self.recentGains.append(Double(self.venueScore() - before))
             if self.recentGains.count > 15 { self.recentGains.removeFirst() }
             self.aimGain = 0
@@ -902,7 +942,9 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
 
     /// Points de matière : points suivis par ARKit, et profondeur LiDAR si elle est disponible.
     private func collectVenuePoints(_ frame: ARFrame) {
-        var pts: [SIMD3<Float>] = frame.rawFeaturePoints?.points ?? []
+        let feats: [SIMD3<Float>] = frame.rawFeaturePoints?.points ?? []
+        if !feats.isEmpty { venue.addPoints(feats) }
+        var pts: [SIMD3<Float>] = []
         if let d = Self.depthView(frame) {
             let step = max(2, settings.modele.lidar_pas_px)
             let maxD = Float(settings.modele.distance_max_m)
@@ -921,7 +963,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
                 v += step
             }
         }
-        if !pts.isEmpty { venue.addPoints(pts) }
+        if !pts.isEmpty { venue.addPoints(pts, lidar: true) }
     }
 
     /// Points de couverture : 2 par voxel modélisé, 1 par voxel à compléter.
@@ -985,6 +1027,11 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             "non_couverts": s.sombre,
             "pct": (s.progress * 1000).rounded() / 10,
             "par_partie": parts,
+            "surfaces_unies": s.lisse,
+            "precision_attendue_mediane_mm": s.sigmaMedianMm.map { Double(($0 * 10).rounded() / 10) } ?? -1,
+            "precision_atteinte_pct": (s.precisionOkPct * 1000).rounded() / 10,
+            "precision_cible_mm": settings.modele.precision_cible_mm,
+            "reprise": ["zones": repriseZones, "cubes": s.redoTotal, "cubes_faits": s.redoOk],
         ]
         refreshCloud()
     }
@@ -996,8 +1043,21 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         if s.total < 200 {
             return "Balayez lentement le lieu entier (sol, murs, plafond, gradins) pour que l'app découvre la matière."
         }
+        if s.redoTotal > 0, s.redoOk < s.redoTotal {
+            return "Reprise : \(s.redoTotal - s.redoOk) cubes à refaire (rouge) sur \(s.redoTotal). Suivez la flèche et photographiez-les de deux endroits écartés."
+        }
+        if s.lissePct * 100 > settings.modele.lisse_alerte_pct {
+            return store.lidar
+                ? "Zones bleues : surface unie ou sombre. Approchez-vous à moins de 5 m pour que le LiDAR la mesure."
+                : "Zones bleues : surface unie ou trop sombre, la photo seule ne la mesurera pas. Approchez-vous, éclairez, posez une mire ou repassez en mode LiDAR."
+        }
         if s.progress >= goal {
             return "Objectif atteint. Complétez encore les zones orange ou violettes si vous le souhaitez."
+        }
+        if s.total > 0, Double(s.faible) / Double(s.total) > 0.15, let m = s.sigmaMedianMm,
+           m > Float(settings.modele.precision_cible_mm) {
+            return String(format: "Précision attendue %.0f cm, il faut %.0f cm : rapprochez-vous ou écartez davantage vos photos (un grand pas de côté entre deux vues).",
+                          Double(m) / 10, settings.modele.precision_cible_mm / 10)
         }
         if s.total > 0, Double(s.masque) / Double(s.total) > 0.1 {
             return "Beaucoup de zones violettes : faites le tour des objets qui les cachent (passe Tour d'objet ou en marchant autour)."
@@ -1035,6 +1095,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             case .ok: c = SIMD4(0.16, 0.78, 0.35, 0.55)
             case .faible: c = SIMD4(1.0, 0.67, 0.0, 0.95)
             case .masque: c = SIMD4(0.67, 0.24, 0.9, 0.95)
+            case .lisse: c = SIMD4(0.15, 0.5, 1.0, 0.95)
             default: c = SIMD4(0.85, 0.1, 0.15, 0.9)
             }
             pos.append(SCNVector3(p.x, p.y, p.z))
@@ -1126,6 +1187,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         case .faible: return (255, 170, 0, a)
         case .sombre: return (10, 10, 25, UInt8(min(255, Int(a) + 60)))
         case .masque: return (170, 60, 230, UInt8(min(255, Int(a) + 40)))
+        case .lisse: return (40, 130, 255, a)
         case .hors: return (0, 0, 0, 0)
         }
     }

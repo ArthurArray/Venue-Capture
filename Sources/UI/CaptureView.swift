@@ -128,6 +128,7 @@ struct CaptureView: View {
                     legend(.orange, "à compléter")
                     legend(.green, "couvert")
                     legend(.purple, "masqué")
+                    legend(.blue, "uni ou sombre")
                 }
                 .font(.caption2)
             }

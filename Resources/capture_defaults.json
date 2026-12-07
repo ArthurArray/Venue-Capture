@@ -116,6 +116,17 @@
     "taille_point_px": 7.0,
     "carte_cellule_m": 1.0,
     "cible_cellule_m": 2.0,
+    "precision_cible_mm": 20.0,
+    "precision_px": 0.5,
+    "stereo_largeur_px": 1600,
+    "detail_min": 1.2,
+    "luminance_min": 25,
+    "lidar_precision_mm": 10.0,
+    "lidar_portee_m": 5.0,
+    "lisse_alerte_pct": 5.0,
+    "reprise_rayon_m": 0.75,
+    "exporter_voxels": true,
+    "_aide_confiance": "Confiance (app 0.6.0). Précision attendue d'un cube : distance × precision_px / focale / sin(écart entre deux vues), la focale étant ramenée à stereo_largeur_px (résolution de la stéréo du traitement) ; un cube ne passe au vert que si elle est ≤ precision_cible_mm (2 cm : implantation Depence). Surface unie ou trop sombre (bleu) : dans toutes les bonnes vues, le détail de l'image (|laplacien| moyen après moyenne par carrés de 12 px, en niveaux de gris) reste < detail_min, ou la luminance < luminance_min : la stéréo n'y mesurera rien ; il faut s'approcher, éclairer, poser des mires ou passer en mode LiDAR. En mode LiDAR, un cube touché par la profondeur enregistrée (≤ lidar_portee_m) est mesuré à lidar_precision_mm. Alerte au-delà de lisse_alerte_pct % de cubes bleus. Reprise : les cubes à moins de reprise_rayon_m d'une zone de reprise.json repartent de zéro. exporter_voxels : écrit couverture_lieu.json (cubes, état, précision) pour le contrôle du traitement.",
     "_aide": "Couverture 3D du lieu entier (sol, murs, plafond et volumes : gradins, scène, régie, ponts). L'espace est découpé en cubes de voxel_m ; un cube existe quand l'AR y a vu au moins points_min points (relevés toutes les points_toutes_les_s secondes ; avec LiDAR, un point de profondeur tous les lidar_pas_px pixels). Un cube est modélisé (vert) quand lieu_vues_min photos le voient à moins de lieu_mm_par_px_max et sous des angles écartés de lieu_parallaxe_min_deg (section couverture), à moins de distance_max_m. Ce qui est caché derrière un autre cube compte comme masqué (violet), via une profondeur de profondeur_largeur_px de large. Passe « Compléter » : déclenchement quand la photo apporterait au moins gain_min_voxels cubes à compléter, après pas_min_m de déplacement ou angle_min_deg de rotation : le nombre de photos s'adapte donc à la taille du lieu et à ce qu'il manque. Objectif affiché dans le bilan : objectif_pct. Nuage de points coloré dans l'image (afficher_nuage, taille_point_px), carte vue de dessus en carrés de carte_cellule_m, flèche vers le groupe de cubes à compléter le plus intéressant (regroupement par cible_cellule_m)."
   }
 }

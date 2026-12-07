@@ -12,6 +12,14 @@ struct VenueRules {
     let margin: Float
     let zbufW: Int
     let zbufH: Int
+    // confiance (app ≥ 0.6.0)
+    let precisionTargetMm: Float
+    let sigmaPx: Float
+    let stereoWidth: Float
+    let detailMin: Float
+    let lumaMin: Float
+    let lidarSigmaMm: Float
+    let lidarRange: Float
 
     init(_ s: CaptureSettings) {
         let m = s.modele
@@ -24,6 +32,13 @@ struct VenueRules {
         margin = Float(s.couverture.marge_image)
         zbufW = max(16, m.profondeur_largeur_px)
         zbufH = max(12, m.profondeur_largeur_px * 3 / 4)
+        precisionTargetMm = Float(m.precision_cible_mm)
+        sigmaPx = Float(max(0.05, m.precision_px))
+        stereoWidth = Float(max(320, m.stereo_largeur_px))
+        detailMin = Float(m.detail_min)
+        lumaMin = Float(m.luminance_min)
+        lidarSigmaMm = Float(m.lidar_precision_mm)
+        lidarRange = Float(m.lidar_portee_m)
     }
 }
 
@@ -48,17 +63,37 @@ struct VenueVoxel {
     var masked: Int = 0           // photos où il était dans le champ mais caché
     var bestGsdMm: Float = .infinity
     var dirs: [SIMD3<Float>] = [] // directions voxel -> caméra des bonnes vues, 4 au plus
+    var dists: [Float] = []       // distances de ces vues (m)
     var parallaxDeg: Float = 0
     var part: VenuePart = .volumes
+    /// Précision attendue du relief (mm) : meilleure paire de vues, d'après la distance,
+    /// l'écart angulaire et la résolution de la stéréo du traitement.
+    var sigmaMm: Float = .infinity
+    /// Plus fort détail (contraste local) vu dans les bonnes vues ; -1 = pas encore jugé.
+    var detail: Float = -1
+    /// Points LiDAR tombés dedans (mode LiDAR : profondeur mesurée, enregistrée).
+    var lidar: Int = 0
 
     var known: Bool { support > 0 }
 
-    mutating func addDirection(_ d: SIMD3<Float>) {
-        for e in dirs {
-            let a = acos(max(-1, min(1, simd_dot(e, d)))) * 180 / .pi
+    mutating func addDirection(_ d: SIMD3<Float>, distance: Float, focalPx: Float, sigmaPx: Float) {
+        for (i, e) in dirs.enumerated() {
+            let c = max(-1, min(1, simd_dot(e, d)))
+            let a = acos(c) * 180 / .pi
             parallaxDeg = max(parallaxDeg, a)
+            let sinA = sqrt(max(0, 1 - c * c))
+            if a > 1 {
+                // erreur de profondeur d'une paire ≈ distance × (bruit angulaire) / sin(écart)
+                let r = max(distance, dists[i])
+                sigmaMm = min(sigmaMm, r * sigmaPx / focalPx / sinA * 1000)
+            }
         }
-        if dirs.count < 4 { dirs.append(d) }
+        if dirs.count < 4 { dirs.append(d); dists.append(distance) }
+    }
+
+    mutating func clearViews() {
+        views = 0; masked = 0; bestGsdMm = .infinity; dirs = []; dists = []; parallaxDeg = 0
+        sigmaMm = .infinity; detail = -1
     }
 }
 
@@ -68,6 +103,8 @@ struct CoarseDepth {
     let cam: PhotoCamera
     let w: Int, h: Int
     var z: [Float]
+    var photo: Int = 0            // numéro de la photo (ordre de la capture)
+    var detail: DetailGrid? = nil
 
     func depth(_ u: Float, _ v: Float) -> Float? {
         let i = Int(u / cam.width * Float(w)), j = Int(v / cam.height * Float(h))
@@ -93,6 +130,12 @@ final class VenueCoverage {
     /// Surfaces verticales détectées (point, normale) : ce qui les touche compte comme « murs ».
     var walls: [(SIMD3<Float>, SIMD3<Float>)] = []
     var dirty = true
+    /// Mode LiDAR (profondeur enregistrée et fusionnée au traitement) : les voxels qu'elle
+    /// touche sont mesurés même sur une surface unie.
+    var lidarRecorded = false
+    /// Reprise (app ≥ 0.6.0) : voxels à refaire, avec le numéro de la première photo qui compte
+    /// pour eux (les photos d'avant l'import sont ignorées pour ces voxels).
+    private(set) var redo: [SIMD3<Int32>: Int] = [:]
 
     init(rules: VenueRules) { self.rules = rules }
 
@@ -107,6 +150,7 @@ final class VenueCoverage {
     func reset() {
         voxels = [:]
         depths = []
+        redo = [:]
         dirty = true
     }
 
@@ -114,23 +158,53 @@ final class VenueCoverage {
     func resetViews() {
         for k in Array(voxels.keys) {
             var v = voxels[k]!
-            v.views = 0; v.masked = 0; v.bestGsdMm = .infinity; v.dirs = []; v.parallaxDeg = 0
+            v.clearViews()
             voxels[k] = v
         }
         depths = []
         dirty = true
     }
 
+    /// Zones à reprendre (reprise.json du traitement), dans le repère AR courant : les voxels
+    /// à moins de radius de ces points repartent de zéro, et un voxel est créé au centre de
+    /// chaque zone (un trou du modèle n'a parfois aucun point AR).
+    func setRedo(_ centers: [SIMD3<Float>], radius: Float, fromPhoto: Int) {
+        redo = [:]
+        let n = Int32(ceil(radius / rules.voxel))
+        for c in centers {
+            let kc = key(c)
+            for dx in -n...n { for dy in -n...n { for dz in -n...n {
+                let k = kc &+ SIMD3(dx, dy, dz)
+                if simd_length(center(k) - c) <= radius { redo[k] = fromPhoto }
+            } } }
+            var v = voxels[kc] ?? VenueVoxel()
+            v.support = max(v.support, rules.pointsMin)
+            v.part = classify(center(kc))
+            voxels[kc] = v
+        }
+        for k in Array(voxels.keys) where redo[k] != nil {
+            var v = voxels[k]!
+            v.clearViews()
+            voxels[k] = v
+        }
+        dirty = true
+    }
+
+    var hasRedo: Bool { !redo.isEmpty }
+
     /// Ajoute des points de matière. Un voxel qui devient valide est confronté aux photos
     /// déjà prises : il hérite de leur couverture.
-    func addPoints(_ pts: [SIMD3<Float>]) {
+    func addPoints(_ pts: [SIMD3<Float>], lidar: Bool = false) {
         for p in pts {
             let k = key(p)
             var v = voxels[k] ?? VenueVoxel()
             v.support += 1
+            if lidar && lidarRecorded { v.lidar += 1 }
             if v.support == rules.pointsMin {
                 v.part = classify(center(k))
-                for d in depths { observe(&v, at: center(k), from: d, occlusion: true) }
+                for d in depths where (redo[k] ?? 0) <= d.photo {
+                    observe(&v, at: center(k), from: d, occlusion: true)
+                }
                 dirty = true
             }
             voxels[k] = v
@@ -181,12 +255,17 @@ final class VenueCoverage {
     }
 
     /// Ajoute une photo : chaque voxel visible et non caché gagne une vue.
-    func integrate(_ cam: PhotoCamera, lidar: DepthView? = nil, lidarTolerance: Float = 0.15) {
-        let d = coarseDepth(cam)
+    /// photo : numéro de la photo dans la capture ; detail : détail de l'image par blocs.
+    func integrate(_ cam: PhotoCamera, lidar: DepthView? = nil, lidarTolerance: Float = 0.15,
+                   photo: Int = Int.max, detail: DetailGrid? = nil) {
+        var d = coarseDepth(cam)
+        d.photo = photo
+        d.detail = detail
         depths.append(d)
         for k in Array(voxels.keys) {
             var v = voxels[k]!
             guard isValid(v) else { continue }
+            if let from = redo[k], photo < from { continue }
             let p = center(k)
             if let l = lidar, let hidden = l.occludes(p, tolerance: lidarTolerance), hidden {
                 if cam.project(p, margin: rules.margin) != nil { v.masked += 1; voxels[k] = v }
@@ -214,13 +293,34 @@ final class VenueCoverage {
         let gsd = dist / cam.fx * 1000
         v.views += 1
         v.bestGsdMm = min(v.bestGsdMm, gsd)
-        if gsd <= rules.gsdMax { v.addDirection(simd_normalize(cam.position - p)) }
+        if gsd <= rules.gsdMax {
+            let focal = cam.fx * rules.stereoWidth / max(cam.width, 1)
+            v.addDirection(simd_normalize(cam.position - p), distance: dist, focalPx: focal, sigmaPx: rules.sigmaPx)
+            if let g = d.detail, let b = g.at(proj.0 / cam.width, proj.1 / cam.height) {
+                // trop sombre : le bruit domine, la stéréo ne mesure rien de fiable
+                v.detail = max(v.detail, b.luma < rules.lumaMin ? 0 : b.contrast)
+            }
+        }
         return true
+    }
+
+    /// Le LiDAR enregistré mesure ce voxel (portée courte, surface unie comprise).
+    func lidarMeasured(_ v: VenueVoxel) -> Bool {
+        lidarRecorded && v.lidar >= rules.pointsMin && v.dists.contains { $0 <= rules.lidarRange }
+    }
+
+    /// Précision attendue (mm), LiDAR compris ; .infinity = pas encore mesurable.
+    func expectedSigma(_ v: VenueVoxel) -> Float {
+        lidarMeasured(v) ? min(v.sigmaMm, rules.lidarSigmaMm) : v.sigmaMm
     }
 
     func state(_ v: VenueVoxel) -> CellState {
         if v.views == 0 { return v.masked > 0 ? .masque : .sombre }
-        return v.dirs.count >= rules.viewsMin && v.parallaxDeg >= rules.parallaxMin ? .ok : .faible
+        if lidarMeasured(v) { return .ok }
+        // surface unie ou trop sombre dans toutes les bonnes vues : la stéréo n'y verra rien
+        if v.detail >= 0 && v.detail < rules.detailMin { return .lisse }
+        let geometry = v.dirs.count >= rules.viewsMin && v.parallaxDeg >= rules.parallaxMin
+        return geometry && v.sigmaMm <= rules.precisionTargetMm ? .ok : .faible
     }
 
     /// Ce que la caméra apporterait si l'on déclenchait maintenant : nombre de voxels à
@@ -232,6 +332,8 @@ final class VenueCoverage {
             let p = center(k)
             guard let proj = cam.project(p, margin: rules.margin), proj.2 <= rules.distanceMax,
                   proj.2 / cam.fx * 1000 <= rules.gsdMax else { continue }
+            // surface unie : une vue de plus n'aide que de bien plus près (le motif apparaît)
+            if state(v) == .lisse, proj.2 / cam.fx * 1000 > 0.6 * v.bestGsdMm { continue }
             if let zb = d.depth(proj.0, proj.1) {
                 let along = -(cam.transform.inverse * SIMD4<Float>(p, 1)).z
                 if along > zb + 1.5 * rules.voxel + 0.03 * along { continue }
@@ -250,8 +352,16 @@ final class VenueCoverage {
         var faible = 0
         var sombre = 0
         var masque = 0
+        var lisse = 0
         var byPart: [VenuePart: (ok: Int, total: Int)] = [:]
+        /// Précision attendue médiane (mm) des voxels déjà mesurables, et part des voxels
+        /// dont la précision attendue atteint la cible.
+        var sigmaMedianMm: Float?
+        var precisionOkPct: Double = 0
+        var redoTotal = 0
+        var redoOk = 0
         var progress: Double { total > 0 ? Double(ok) / Double(total) : 0 }
+        var lissePct: Double { total > 0 ? Double(lisse) / Double(total) : 0 }
         func part(_ p: VenuePart) -> Double? {
             guard let t = byPart[p], t.total > 0 else { return nil }
             return Double(t.ok) / Double(t.total)
@@ -260,20 +370,55 @@ final class VenueCoverage {
 
     func summary() -> Summary {
         var s = Summary()
-        for v in voxels.values where isValid(v) {
+        var sig: [Float] = []
+        var precOk = 0
+        for (k, v) in voxels where isValid(v) {
             s.total += 1
             let st = state(v)
+            let e = expectedSigma(v)
+            if e.isFinite { sig.append(e) }
+            if e <= rules.precisionTargetMm { precOk += 1 }
+            if redo[k] != nil { s.redoTotal += 1; if st == .ok { s.redoOk += 1 } }
             var t: (ok: Int, total: Int) = s.byPart[v.part] ?? (ok: 0, total: 0)
             t.total += 1
             switch st {
             case .ok: s.ok += 1; t.ok += 1
             case .faible: s.faible += 1
             case .masque: s.masque += 1
+            case .lisse: s.lisse += 1
             default: s.sombre += 1
             }
             s.byPart[v.part] = t
         }
+        if !sig.isEmpty { sig.sort(); s.sigmaMedianMm = sig[sig.count / 2] }
+        s.precisionOkPct = s.total > 0 ? Double(precOk) / Double(s.total) : 0
         return s
+    }
+
+    static func name(_ st: CellState) -> String {
+        switch st {
+        case .ok: return "ok"
+        case .faible: return "faible"
+        case .lisse: return "lisse"
+        case .masque: return "masque"
+        case .sombre: return "sombre"
+        case .hors: return "hors"
+        }
+    }
+
+    /// Voxels exportés pour le traitement (couverture_lieu.json) : centre (repère AR), état,
+    /// précision attendue (mm, -1 inconnue), détail (-1 non jugé).
+    func exportRows() -> [[Any]] {
+        var out: [[Any]] = []
+        out.reserveCapacity(voxels.count)
+        for (k, v) in voxels where isValid(v) {
+            let p = center(k)
+            let e = expectedSigma(v)
+            out.append([(p.x * 1000).rounded() / 1000, (p.y * 1000).rounded() / 1000, (p.z * 1000).rounded() / 1000,
+                        Self.name(state(v)), e.isFinite ? (e * 10).rounded() / 10 : -1,
+                        v.detail >= 0 ? (v.detail * 100).rounded() / 100 : -1])
+        }
+        return out
     }
 
     /// Zone à compléter la plus intéressante : beaucoup de voxels à compléter, pas trop loin.
@@ -302,6 +447,7 @@ final class VenueCoverage {
             switch s {
             case .ok: return 0
             case .faible: return 2
+            case .lisse: return 1
             case .masque: return 3
             case .sombre: return 4
             case .hors: return -1

@@ -116,6 +116,17 @@ struct CaptureSettings: Codable {
         var taille_point_px: Double
         var carte_cellule_m: Double
         var cible_cellule_m: Double
+        // confiance (app ≥ 0.6.0)
+        var precision_cible_mm: Double
+        var precision_px: Double
+        var stereo_largeur_px: Double
+        var detail_min: Double
+        var luminance_min: Double
+        var lidar_precision_mm: Double
+        var lidar_portee_m: Double
+        var lisse_alerte_pct: Double
+        var reprise_rayon_m: Double
+        var exporter_voxels: Bool
     }
 
     var mires: Mires

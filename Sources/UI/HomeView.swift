@@ -1,5 +1,6 @@
 import ARKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct HomeView: View {
     @EnvironmentObject var library: CaptureLibrary
@@ -69,6 +70,8 @@ struct SavedCaptureRow: View {
     let url: URL
     var onResume: () -> Void
     @State private var zip: URL?
+    @State private var importing = false
+    @State private var importMessage: String?
 
     private var photoCount: Int {
         let images = url.appendingPathComponent("images")
@@ -85,12 +88,25 @@ struct SavedCaptureRow: View {
             Spacer()
             Button(action: onResume) { Image(systemName: "play.circle") }
                 .buttonStyle(.borderless)
+            // zones à reprendre, écrites par le traitement (…_reprise.json)
+            Button { importing = true } label: { Image(systemName: "arrow.uturn.backward.circle") }
+                .buttonStyle(.borderless)
             if let zip = zip {
                 ShareLink(item: zip) { Image(systemName: "square.and.arrow.up") }
             } else {
                 Button { zip = Self.makeZip(url) } label: { Image(systemName: "archivebox") }
                     .buttonStyle(.borderless)
             }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+            if case .success(let src) = result {
+                importMessage = CaptureLibrary.importReprise(from: src, into: url)
+            }
+        }
+        .alert("Reprise", isPresented: Binding(get: { importMessage != nil }, set: { if !$0 { importMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(importMessage ?? "")
         }
     }
 

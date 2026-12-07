@@ -47,6 +47,27 @@ struct FinishView: View {
                 + ". Passe « Compléter le lieu »."
         }
         out.append(Check(ok: vs.progress >= goal, text: venueText))
+        // confiance : ce que le traitement pourra vraiment mesurer
+        let target = s.modele.precision_cible_mm
+        if let m = vs.sigmaMedianMm {
+            out.append(Check(ok: vs.precisionOkPct >= goal,
+                             text: String(format: "Précision attendue : %.1f cm en médiane, %.0f %% du lieu à ± %.0f cm (cible Depence)",
+                                          Double(m) / 10, vs.precisionOkPct * 100, target / 10)))
+        }
+        if vs.lisse > 0 {
+            out.append(Check(ok: vs.lissePct * 100 <= s.modele.lisse_alerte_pct,
+                             text: String(format: "Surfaces unies ou trop sombres : %.0f %% du lieu (bleu). ", vs.lissePct * 100)
+                                + (store.lidar ? "Le LiDAR les mesure à moins de 5 m."
+                                   : "La photo seule les devinera : approchez-vous, éclairez, posez des mires ou utilisez le mode LiDAR.")))
+        }
+        if controller.repriseZones > 0 {
+            out.append(Check(ok: vs.redoTotal > 0 && vs.redoOk >= vs.redoTotal,
+                             text: "Reprise : \(vs.redoOk) / \(vs.redoTotal) cubes refaits (\(controller.repriseZones) zones signalées par le traitement)"))
+        }
+        let ready = vs.progress >= goal && vs.precisionOkPct >= goal && vs.lissePct * 100 <= s.modele.lisse_alerte_pct
+        out.insert(Check(ok: ready, text: ready
+                         ? "Prêt pour Depence : le lieu est couvert et mesurable à la précision voulue. Le contrôle final se fait au traitement (rapport « Fidélité du modèle »)."
+                         : "Pas encore prêt pour Depence : voir les lignes orange ci-dessous."), at: 0)
         out.append(Check(ok: store.count(.liaison) >= s.passes.photos_liaison_min,
                          text: "Liaison : \(store.count(.liaison)) / \(s.passes.photos_liaison_min) photos"))
         out.append(Check(ok: store.count(.entree) > 0 || !s.passes.mur_entree_obligatoire,
@@ -100,6 +121,7 @@ struct FinishView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Continuer") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Quitter") {
+                        controller.writeVenueVoxels()
                         store.writeJSON()
                         dismiss()
                         onClose()

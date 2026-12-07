@@ -68,7 +68,9 @@ struct DepthView {
 /// État d'une cellule pour l'affichage.
 /// non couvert (sombre), à compléter (orange), couvert (vert),
 /// masqué (violet) : dans le champ, mais caché par un objet à chaque photo.
-enum CellState { case hors, sombre, faible, ok, masque }
+/// État d'une cellule ou d'un voxel. lisse (app ≥ 0.6.0) : vu de près, mais surface unie ou
+/// trop sombre, que la stéréo du traitement ne pourra pas mesurer.
+enum CellState { case hors, sombre, faible, ok, masque, lisse }
 
 struct CellCoverage {
     var views: Int = 0

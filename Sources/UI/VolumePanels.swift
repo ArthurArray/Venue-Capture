@@ -130,6 +130,7 @@ struct CompletePanel: View {
                                     in: RoundedRectangle(cornerRadius: 4))
                     }
                 }
+                ConfidenceLine(summary: s, settings: store.settings.modele, reprise: controller.repriseZones)
                 if let n = controller.photosLeftEstimate, s.progress < goal {
                     Text("Encore ≈ \(n) photos à ce rythme · \(store.photos.count) prises").font(.caption2)
                 } else {
@@ -146,7 +147,8 @@ struct CompletePanel: View {
 }
 
 /// Carte vue de dessus du lieu : vert = modélisé, orange = à compléter, violet = caché,
-/// rouge = jamais photographié ; point blanc = vous ; cercle jaune = zone conseillée.
+/// bleu = surface unie ou sombre, rouge = jamais photographié ; point blanc = vous ;
+/// cercle jaune = zone conseillée.
 struct VenueMap: View {
     @ObservedObject var controller: ARCaptureController
     let cell: Float
@@ -170,6 +172,7 @@ struct VenueMap: View {
                 case .ok: color = .green.opacity(0.75)
                 case .faible: color = .orange
                 case .masque: color = .purple
+                case .lisse: color = .blue
                 default: color = .red.opacity(0.85)
                 }
                 ctx.fill(Path(r), with: .color(color))
@@ -200,5 +203,35 @@ struct VenueBadge: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 8).padding(.vertical, 3)
             .background(.black.opacity(0.55), in: Capsule())
+    }
+}
+
+/// Confiance (app ≥ 0.6.0) : précision attendue du relief, surfaces unies, reprise.
+struct ConfidenceLine: View {
+    let summary: VenueCoverage.Summary
+    let settings: CaptureSettings.Modele
+    var reprise: Int = 0
+
+    var body: some View {
+        let s = summary
+        let target = settings.precision_cible_mm
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 6) {
+                if let m = s.sigmaMedianMm {
+                    Text(String(format: "Précision attendue ≈ %.1f cm", Double(m) / 10))
+                        .foregroundStyle(Double(m) <= target ? .green : .orange)
+                }
+                Text(String(format: "%.0f %% à ± %.0f cm", s.precisionOkPct * 100, target / 10))
+            }
+            if s.lisse > 0 {
+                Text(String(format: "Surfaces unies ou sombres : %.0f %%", s.lissePct * 100))
+                    .foregroundStyle(s.lissePct * 100 > settings.lisse_alerte_pct ? .blue : .white)
+            }
+            if reprise > 0 {
+                Text("Reprise : \(s.redoOk) / \(s.redoTotal) cubes refaits (\(reprise) zones)")
+                    .foregroundStyle(s.redoTotal > 0 && s.redoOk >= s.redoTotal ? .green : .red)
+            }
+        }
+        .font(.caption2)
     }
 }
