@@ -907,10 +907,25 @@ def build(cap_dir, out_path, cfg, work=None):
         try:
             files, detail_q, _ = dense.build_detailed(
                 rec, image_dir, work, cfg, frame, dims, cap, os.path.join(cap_dir, "images"),
-                {c.name: c for c in cams.values()}, gains, load_lin, lin_to_srgb, os.path.join(stage, "venue"))
+                {c.name: c for c in cams.values()}, gains, load_lin, lin_to_srgb, os.path.join(stage, "venue"),
+                sims=sims)
             if venue_json is None:
                 venue_json = {}
             venue_json["detailed"] = {k: f"venue/{v}" for k, v in files.items()}
+            reprise = detail_q.pop("_reprise", None)
+            fid = detail_q.get("fidelite") or {}
+            if fid.get("fichiers"):
+                venue_json["detailed"]["confiance"] = fid["fichiers"]["modele"]
+            if reprise is not None:
+                with open(os.path.join(stage, "reprise.json"), "w", encoding="utf-8") as f:
+                    json.dump(reprise, f, indent=1, ensure_ascii=False)
+                # à côté du paquet aussi : à copier sur l'iPhone pour la reprise sur place
+                with open(os.path.splitext(out_path)[0] + "_reprise.json", "w", encoding="utf-8") as f:
+                    json.dump(reprise, f, indent=1, ensure_ascii=False)
+            if fid.get("verdict") and fid["verdict"] != "fiable":
+                warnings.append(f"Fidélité du modèle : {fid['verdict']} ("
+                                + "; ".join(fid.get("raisons", [])[:4])
+                                + f"). {fid.get('zones_a_reprendre', 0)} zones à reprendre : voir reprise.json.")
             if detail_q.get("texels_sans_photo_pct", 0) > 25:
                 warnings.append(f"Modèle détaillé : {detail_q['texels_sans_photo_pct']:.0f} % de la surface "
                                 "sans photo nette (texture complétée) : compléter la couverture.")
@@ -1013,6 +1028,60 @@ def build(cap_dir, out_path, cfg, work=None):
     return manifest
 
 
+def _report_fidelite(f):
+    """Section « Fidélité du modèle » du rapport (ledcap-build ≥ 0.6.0)."""
+    if not f or "surface" not in f:
+        return []
+    coul = {"fiable": "#1e8e3e", "réserves": "#e37400", "à reprendre": "#c5221f"}[f["verdict"]]
+    texte = {"fiable": "Fiable : le modèle reproduit la salle telle que photographiée.",
+             "réserves": "Utilisable avec réserves : certaines parties sont devinées ou peu sûres.",
+             "à reprendre": "À reprendre : des parties importantes n'ont pas été mesurées."}[f["verdict"]]
+    h = ["<h2>Fidélité du modèle</h2>",
+         f"<p style='padding:10px 14px;border-radius:8px;background:{coul};color:#fff;font-weight:600'>{texte}</p>"]
+    if f.get("raisons"):
+        h.append("<ul>" + "".join(f"<li>{r}</li>" for r in f["raisons"]) + "</ul>")
+    noms = {"tout": "Ensemble", "sol": "Sol", "murs": "Murs", "plafond": "Plafond", "volumes": "Volumes (gradins, scène, objets)"}
+    h.append("<table><tr><th>Partie</th><th>Surface</th><th style='color:#1e8e3e'>Mesurée</th>"
+             "<th style='color:#e37400'>Peu sûre</th><th style='color:#c5221f'>Devinée</th>"
+             "<th>Points de contrôle : écart médian / 90 %</th><th>Points sans surface</th></tr>")
+    for k, s in f["surface"].items():
+        c = f.get("points_controle", {}).get(k)
+        cc = f"{c['ecart_median_cm']} / {c['ecart_90_cm']} cm ({c['points']} pts)" if c else "-"
+        cs = f"{c['sans_surface_pct']} %" if c else "-"
+        h.append(f"<tr><td>{noms.get(k, k)}</td><td>{s['surface_m2']} m²</td><td>{s['mesure_pct']} %</td>"
+                 f"<td>{s['peu_sur_pct']} %</td><td>{s['invente_pct']} %</td><td>{cc}</td><td>{cs}</td></tr>")
+    h.append("</table>")
+    h.append("<p>Mesurée : des points denses, confirmés par plusieurs photos, sont sur la surface. "
+             "Devinée : aucune photo ne l'a mesurée, le maillage l'a inventée pour boucher un trou. "
+             "Points de contrôle : points de l'alignement (autre méthode que le modèle dense) comparés au modèle ; "
+             "un point sans surface autour signale un trou.</p>")
+    t = f.get("temoins")
+    if t and t.get("concordance_pct") is not None:
+        h.append(f"<h3>Photos témoins</h3><p>{t['photos']} photos mises de côté (non utilisées pour la texture) : "
+                 f"le modèle vu depuis leur point de vue concorde avec la vraie photo sur "
+                 f"<b>{t['concordance_pct']} %</b> des blocs détaillés. Les moins bonnes d'abord :</p>")
+        h += [f"<p><img src='{p}' style='max-width:100%'></p>" for p in t.get("planches", [])]
+    a = f.get("accord_app")
+    if a and a.get("vert_confirme_pct") is not None:
+        h.append(f"<h3>Accord avec l'app</h3><p>Cubes verts dans l'app : {a['vert_confirme_pct']} % de leur "
+                 f"surface mesurée dans le modèle, {a['ok']['sans_surface_pct']} % sans aucune surface (trou)"
+                 + "".join(f" ; cubes {n} : {a[e]['surface_mesuree_pct']} %" for e, n in (
+                     ("faible", "à compléter"), ("lisse", "unis ou sombres"), ("masque", "masqués"),
+                     ("sombre", "non couverts")) if e in a)
+                 + ".</p>")
+    fi = f.get("fichiers", {})
+    if fi:
+        h.append("<h3>Cartes de confiance</h3><p>Vert mesuré, orange peu sûr, rouge deviné. "
+                 "Modèle coloré : " + fi["modele"] + " (Blender : Fichier > Importer > glTF, affichage "
+                 "Solide > Attribut).</p>")
+        h.append(f"<p>Vu de dessus (sans le plafond) :<br><img src='{fi['carte_dessus']}' style='max-width:100%'></p>")
+        h.append(f"<p>Plafond vu d'en dessous :<br><img src='{fi['carte_plafond']}' style='max-width:100%'></p>")
+    if f.get("zones_a_reprendre"):
+        h.append(f"<p>{f['zones_a_reprendre']} zones à reprendre, listées dans reprise.json (à importer dans "
+                 "l'app pour y retourner).</p>")
+    return h
+
+
 def write_report(path, m):
     q = m["quality"]
     rows = [("Photos alignées", f"{q['images_aligned']} / {q['images_total']}"),
@@ -1062,6 +1131,7 @@ def write_report(path, m):
         rows.append((f"Contrôle {k}", f"mesuré {c['mesure']} m, calculé {c['calcule']} m ({c['ecart_pct']} %)"))
     html += [f"<tr><td>{a}</td><td>{b}</td></tr>" for a, b in rows]
     html.append("</table>")
+    html += _report_fidelite((q.get("detailed_model") or {}).get("fidelite"))
     if q.get("warnings"):
         html.append("<h2>À vérifier</h2><ul>" + "".join(f"<li>{w}</li>" for w in q["warnings"]) + "</ul>")
     open(path, "w", encoding="utf-8").write("\n".join(html))

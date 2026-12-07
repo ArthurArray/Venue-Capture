@@ -7,14 +7,48 @@ Les documents (fiche, mires) prennent une lettre de révision (rév. A, B, C…)
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
 | Add-on Blender `ledwall_extension` | 0.8.0 | format .ledcap 1, paquets « mur_led » et « lieu » (points d'accroche, plan coté et modèle détaillé lus) |
-| Venue Capture, traitement (`ledcap-build`) | 0.5.0 | lit les formats de capture 1 et 2, produit le format .ledcap 1 |
-| Format de paquet `.ledcap` | 1 (champs ajoutés : zones, rigging, plan, venue.detailed) | add-on ≥ 0.2.0 ; points d'accroche : add-on ≥ 0.3.0 |
+| Venue Capture, traitement (`ledcap-build`) | 0.6.0 | lit les formats de capture 1 et 2, produit le format .ledcap 1 (contrôle de fidélité, reprise.json) |
+| Format de paquet `.ledcap` | 1 (champs ajoutés : zones, rigging, plan, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json) | add-on ≥ 0.2.0 ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | ledcap-build ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M1 rév. A | réglages par défaut : carré 50 mm (A3) |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.3.0 | embarque ledcap-build 0.5.0 ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
-| Venue Capture, app iPhone (ex « Capture LED Wall ») | 0.4.0 (compilée, pas encore essayée sur iPhone) | écrit le format de capture 2 (champs LiDAR ajoutés), lu par ledcap-build ≥ 0.3.0 ; confiance et pose LiDAR utilisées par ≥ 0.5.0 |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.4.0 | embarque ledcap-build 0.6.0 ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+| Venue Capture, app iPhone (ex « Capture LED Wall ») | 0.6.0 (compilée, pas encore essayée sur iPhone) | écrit le format de capture 2 (champs LiDAR ajoutés), lu par ledcap-build ≥ 0.3.0 ; confiance et pose LiDAR utilisées par ≥ 0.5.0 ; couverture_lieu.json lue et reprise.json écrit par ≥ 0.6.0 |
 
 ## Historique
+
+### 2026-12-07 (confiance du scan)
+- App iPhone 0.6.0 (build 8, sur la 0.5.0) : **précision attendue** de chaque cube (distance,
+  écart entre les vues, résolution de la stéréo du traitement), vert seulement à ± 2 cm
+  (`precision_cible_mm`) ; **surfaces unies ou trop sombres en bleu** (détail de chaque photo
+  mesuré par blocs, `detail_min`, `luminance_min`) ; sol, plafond et murs vus à plus de 60° de
+  leur normale ne comptent plus ; bilan « Prêt pour Depence » ; `couverture_lieu.json` (cubes,
+  état, précision) écrit avec la capture ; **reprise** : import de `<paquet>_reprise.json`
+  (bouton ↩︎ d'une capture), zones remises en rouge, seules les nouvelles photos les valident.
+  Réglages `modele` (`_aide_confiance`). Format de capture inchangé (2, fichiers ajoutés).
+- ledcap-build 0.6.0 (sur la 0.5.0) : **contrôle de fidélité** du modèle détaillé, sans vérité
+  terrain : surface mesurée / peu sûre / devinée (points denses sous chaque sommet), trous sur
+  les faces de la salle, points de contrôle de l'alignement, photos témoins (4 %, 12 au plus,
+  retirées de la texture, modèle rendu depuis leur point de vue et comparé bloc par bloc),
+  verdict par partie (« fiable », « réserves », « à reprendre ») dans le rapport, modèle coloré
+  `fidelite/confiance.glb`, cartes vue de dessus et plafond, planches des témoins,
+  `reprise.json` (zones à reprendre, repère salle et repères AR de l'app). Accord avec
+  `couverture_lieu.json` de l'app ≥ 0.6.0. Réglages `[controle_fidelite]`.
+- Application bureau 0.4.0 : embarque ledcap-build 0.6.0 ; « Voir le rapport » extrait aussi
+  les images du contrôle.
+- Mesures, salle de synthèse (145 photos), photos seules, moteur intégré :
+
+  | Classe annoncée par le traitement | Surface | Vraie erreur médiane | Part à moins de 2 cm | Part fausse de plus de 5 cm |
+  | --- | --- | --- | --- | --- |
+  | Mesurée | 104 m² | 0,36 cm | 99,1 % | 0,3 % |
+  | Peu sûre | 31 m² | 0,39 cm | 86,7 % | 4,2 % |
+  | Devinée | 14 m² | 3,9 cm | 27,3 % | 39,8 % |
+
+  96 % de la surface réellement fausse (> 5 cm) est signalée (peu sûre ou devinée). Trous : sol
+  35 %, plafond 29 %, murs 9 % ; verdict « à reprendre ». Photos témoins : 97 % de concordance.
+  Règles de l'app rejouées sur les vraies poses (`tests/simu_app_confiance.py`) : la vraie
+  surface des cubes verts est reconstruite à 91 % (murs) et 94 % (plafond) à moins de 2 cm, mais
+  à 55 % (sol) et 28 % (volumes) avec le moteur intégré (CPU) : l'app garantit la couverture,
+  pas la qualité du moteur ; c'est le contrôle du traitement qui tranche.
 
 ### 2026-12-06 (relief en mode photos seules)
 - App iPhone 0.4.0 (build 6, sur la 0.3.0) : passe **« Marche dans la salle »** (déclenchement

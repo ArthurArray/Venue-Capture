@@ -1061,7 +1061,7 @@ def simplify(V, F, ratio, work):
 # ---------------------------------------------------------------------------
 
 def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_cams, gains, load_lin,
-                   lin_to_srgb, out_dir):
+                   lin_to_srgb, out_dir, sims=None):
     md = cfg["modele_detaille"]
     t0 = time.time()
     engine = choose_engine(cfg)
@@ -1071,6 +1071,7 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
     s = frame.s
     stats = dict(moteur=engine)
     lidar_used = 0
+    P_dense = cnt_dense = None
     if engine == "openmvs":
         V, F = openmvs_mesh(dense_dir, md, mask_dir)
         if md["lidar"] and any(e.get("depth") for e in cap.get("images", [])):
@@ -1105,12 +1106,14 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
                 stats["points_lidar"] = n_li
                 _log(f"profondeur LiDAR : {len(ld)} photos, {n_li} points")
                 del ld
-        P, N, C, _ = acc.result()
+        P, N, C, cnt_dense = acc.result()
         if len(P) < 1000:
             raise RuntimeError("trop peu de points denses pour mailler")
         stats["points_denses"] = int(len(P))
         _log(f"{len(P)} points denses fusionnés ({time.time() - t0:.0f} s)")
         V, F = poisson(P, N, C, work, md, s)
+        P_dense = P  # gardés pour le contrôle de fidélité
+        del N, C
     # repère salle
     V = frame.to_room(V)
     W_, H_, D_ = dims["width"], dims["height"], dims["depth"]
@@ -1138,12 +1141,18 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
     stats["faces"] = int(len(F))
     stats["lidar_photos"] = lidar_used
     files = {}
-    bake_cams = list(pcams.values())
+    # contrôle de fidélité : quelques photos témoins ne servent pas à la texture
+    cc = cfg.get("controle_fidelite", {})
+    from . import confiance
+    temoins = confiance.choisir_temoins(list(pcams), cc) if cc.get("exporter") else []
+    bake_cams = [c for n, c in pcams.items() if n not in set(temoins)]
+    tex_ctrl = None
     for stem, Vx, Fx, mm, mx in (("lieu_detaille", V, F, md["texture_mm_par_px"], md["texture_px_max"]),):
         vmap, idx, uv, tw, th, eff = unwrap(Vx, Fx, mm, mx)
         _log(f"texture {tw} x {th} px, {eff:.1f} mm/px")
         tex, tst = bake(Vx, Fx, vmap, idx, uv, tw, th, bake_cams, frame, os.path.join(dense_dir, "images"),
                         md, gains, _undist_loader(load_lin, mask_dir))
+        tex_ctrl = (idx, uv, tex, Vx[vmap])
         tex8 = (lin_to_srgb(tex) * 255 + 0.5).astype(np.uint8)
         files.update({k: f"{stem}/{v}" for k, v in
                       write_textured(os.path.join(out_dir, stem), stem, Vx, Fx, vmap, idx, uv, tex8,
@@ -1160,6 +1169,29 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
                             md["formats"])
         files.update({"leger_" + k: f"lieu_leger/{v}" for k, v in lf.items()})
         stats["faces_version_legere"] = int(len(Fl))
+    if os.environ.get("LEDCAP_GARDER_CONTROLE"):  # mise au point : entrées du contrôle gardées
+        np.savez(os.path.join(work, "controle_entrees.npz"), V=V, F=F,
+                 P=P_dense if P_dense is not None else np.zeros((0, 3)),
+                 cnt=cnt_dense if cnt_dense is not None else np.zeros(0),
+                 idx=tex_ctrl[0], uv=tex_ctrl[1], tex=tex_ctrl[2], Vt=tex_ctrl[3], temoins=np.array(temoins))
+        import pickle
+        with open(os.path.join(work, "controle_entrees.pkl"), "wb") as fh:
+            pickle.dump(dict(frame=frame, gains=gains, sims=sims, dims=dims, cfg=cfg), fh)
+    if cc.get("exporter"):
+        try:
+            fid, reprise, _ = confiance.evaluer(
+                V, F, P_dense, cnt_dense, rec, frame, dims, cc, tex=tex_ctrl, temoins=temoins, pcams=pcams,
+                image_dir=os.path.join(dense_dir, "images"), load_lin=_undist_loader(load_lin, mask_dir),
+                gains=gains, out_dir=os.path.join(os.path.dirname(out_dir), "fidelite"), sims=sims,
+                src_dir=os.path.dirname(src_dir))
+            fid["photos_temoins"] = temoins
+            stats["fidelite"] = fid
+            stats["_reprise"] = reprise
+        except Exception as e:  # le contrôle ne doit pas empêcher le paquet
+            import traceback
+            traceback.print_exc()
+            stats["fidelite"] = dict(erreur=str(e))
+    del P_dense
     stats["duree_s"] = round(time.time() - t0, 1)
     _log(f"modèle détaillé terminé en {stats['duree_s']:.0f} s")
     return files, stats, (V, F)

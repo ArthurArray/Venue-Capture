@@ -77,6 +77,37 @@ La profondeur **LiDAR** de l'app (mode LiDAR, portée ~5 m) est ajoutée aux car
 Le rapport donne le moteur, le nombre de faces, la résolution de texture et la part de surface
 sans photo nette. `--verifier` indique le moteur qui sera utilisé.
 
+## Contrôle de fidélité (0.6)
+Sur un vrai lieu, il n'y a pas de vérité terrain. Le traitement dit donc lui-même, partie par
+partie (sol, murs, plafond, volumes), ce qui a été **mesuré** et ce qui a été **deviné**, avec
+trois contrôles indépendants, et donne un verdict dans le rapport : « fiable », « réserves » ou
+« à reprendre ».
+
+1. **Carte de confiance** : le maillage de Poisson bouche les trous, une surface peut donc
+   paraître complète sans qu'aucune photo ne l'ait mesurée. Chaque sommet est « mesuré » (points
+   denses confirmés par plusieurs photos à moins de 1,5 cm), « peu sûr » (à moins de 5 cm) ou
+   « deviné ». Modèle coloré `fidelite/confiance.glb` (vert, orange, rouge ; Blender : affichage
+   Solide > Attribut), cartes `fidelite/carte_dessus.png` (sans le plafond) et
+   `fidelite/carte_plafond.png` (vu d'en dessous).
+   **Trous** : sur chaque face de la boîte de la salle, part de la surface où le modèle n'a
+   rien du tout (ni la face, ni un objet posé devant), en gris foncé sur les cartes.
+2. **Points de contrôle** : les points 3D de l'alignement (une autre méthode que la stéréo
+   dense) sont comparés au modèle : écart médian et à 90 %, et points sans surface autour
+   (trou dans le modèle).
+3. **Photos témoins** : 4 % des photos (12 au plus) ne servent pas à la texture ; le modèle est
+   rendu depuis leur point de vue et comparé à la vraie photo bloc par bloc. Une géométrie
+   fausse décale les textures venues des autres photos. Planches `fidelite/temoin_*.jpg`
+   (photo | modèle vu du même endroit | blocs concordants en vert, en écart en rouge).
+
+Les zones non mesurées sont regroupées dans `reprise.json` (dans le paquet, et à côté :
+`<paquet>_reprise.json`), en repère salle et dans les repères AR de l'app. Sur place, dans
+l'app iPhone ≥ 0.6.0 : bouton ↩︎ de la capture, choisir ce fichier, reprendre la capture (▶︎) :
+les zones apparaissent en rouge et la passe « Compléter le lieu » y conduit.
+
+Si la capture vient de l'app ≥ 0.6.0, `couverture_lieu.json` (cubes de 25 cm, état, précision
+attendue) est comparé au modèle : part de la surface des cubes verts réellement mesurée.
+Réglages : `[controle_fidelite]` de `defaults.toml`.
+
 ## Plan coté (facultatif)
 Un plan vu de dessus (PDF, PNG ou JPG ; un DWG s'exporte d'abord en PDF) recale l'échelle sur
 ses cotes et se retrouve posé au sol dans Blender. Dans le `ledcap.toml` du lieu :
@@ -112,8 +143,9 @@ fichier passé par `--config`. Les réglages utilisés sont recopiés dans le ma
 | `ledcap/ar.py` | poses AR de l'app : recalage, paires guidées, points d'accroche |
 | `ledcap/colmap_exe.py` | calcul GPU par COLMAP CUDA (colmap.exe) quand pycolmap n'a pas CUDA |
 | `ledcap/pipeline.py` | alignement, échelle, repère, géométrie, textures, export, rapport |
+| `ledcap/confiance.py` | contrôle de fidélité (0.6) : confiance des sommets, trous, points de contrôle, photos témoins, verdict, reprise |
 | `ledcap/dense.py` | modèle détaillé : profondeurs, fusion, maillage, plans, texture, versions |
 | `tools/mires_pdf.py` | mires ChArUco à imprimer |
-| `tests/` | salle de synthèse (volumes et LiDAR simulé : `SYNTH_VOLUMES=1 SYNTH_LIDAR=1`), poses AR simulées (`ajout_ar.py`), fidélité géométrique (`fidelite.py`), tests de bout en bout |
+| `tests/` | salle de synthèse (volumes et LiDAR simulé : `SYNTH_VOLUMES=1 SYNTH_LIDAR=1`), poses AR simulées (`ajout_ar.py`), fidélité géométrique (`fidelite.py`), confiance annoncée contre erreur réelle (`confiance_verite.py`), règles de couverture de l'app rejouées (`simu_app_confiance.py`), tests de bout en bout |
 
 Voir `VERSIONS.md` pour la numérotation et l'historique.

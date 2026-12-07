@@ -312,6 +312,10 @@ class App:
         os.makedirs(dest, exist_ok=True)
         with zipfile.ZipFile(out) as z:
             z.extract("rapport.html", dest)
+            # images du contrôle de fidélité (cartes, photos témoins), lues par le rapport
+            for n in z.namelist():
+                if n.startswith("fidelite/") and not n.endswith(".glb"):
+                    z.extract(n, dest)
         ouvrir(os.path.join(dest, "rapport.html"))
 
     def fermer(self):

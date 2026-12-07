@@ -218,3 +218,63 @@ residu_coin_max_m = 0.15
 largeur_m = 0.0
 hauteur_m = 0.0
 profondeur_m = 0.0
+
+[controle_fidelite]
+# Contrôle de fidélité du modèle détaillé (ledcap-build ≥ 0.6.0) : sans vérité terrain, dit
+# ce qui a été mesuré et ce qui a été deviné, partie par partie, et donne un verdict.
+exporter = true
+# 1. Confiance des sommets : « mesuré » si un point dense est à moins de mesure_max_cm et
+# qu'au moins voisins_min points denses sont à moins de voisinage_cm ; « peu sûr » jusqu'à
+# peu_sur_max_cm ; au-delà « deviné » (surface inventée par le maillage pour boucher un trou).
+mesure_max_cm = 1.5
+voisins_min = 6
+voisinage_cm = 3.0
+peu_sur_max_cm = 5.0
+# Vues fusionnées minimales par point dense (1 = tout point dense ; la fusion exige déjà
+# l'accord de plusieurs photos).
+vues_min = 1
+# 2. Points de contrôle : points 3D de l'alignement vus par au moins controle_vues_min photos,
+# erreur de reprojection ≤ controle_erreur_px_max ; écart au maillage échantillonné tous les
+# echantillon_cm ; un point à plus de controle_orphelin_cm du maillage signale un trou.
+controle_vues_min = 3
+controle_erreur_px_max = 1.0
+echantillon_cm = 0.8
+controle_orphelin_cm = 10.0
+# 3. Photos témoins : temoins_pct % des photos (au plus temoins_max) ne servent pas à la
+# texture ; le modèle est rendu depuis leur point de vue (temoins_largeur_px de large) et
+# comparé par blocs de temoin_bloc_px : concordant si la corrélation ≥ temoin_zncc_min ;
+# un bloc d'écart-type < temoin_contraste_min (surface unie) n'est pas jugé.
+temoins_pct = 4.0
+temoins_max = 12
+temoins_largeur_px = 640
+temoin_bloc_px = 32
+temoin_zncc_min = 0.6
+temoin_contraste_min = 0.025
+planches_max = 6
+# Verdict par partie (sol, murs, plafond, volumes) : « fiable » si au moins
+# objectif_mesure_pct % de la surface est mesurée, au plus invente_max_pct % devinée,
+# 90 % des points de contrôle à moins de controle_ecart_max_cm et des témoins concordants à
+# temoins_concordance_min_pct % ; « à reprendre » si l'on est à plus de marge_reprise_pct
+# points sous l'objectif (ou 3 fois trop de surface devinée). Parties de moins de
+# partie_surface_min_m2 ignorées.
+objectif_mesure_pct = 90.0
+invente_max_pct = 3.0
+controle_ecart_max_cm = 2.0
+temoins_concordance_min_pct = 80.0
+marge_reprise_pct = 20.0
+partie_surface_min_m2 = 2.0
+# Trous : sur chaque face de la boîte de la salle (sol, plafond, murs), cellules de
+# trous_cellule_m sans aucun sommet du modèle dans la colonne vers l'intérieur (toute la hauteur
+# pour sol et plafond, trous_profondeur_m pour les murs ; un objet posé devant compte comme
+# plein ; tolérance trous_marge_m derrière la face). Au-delà de trous_max_pct % : réserves.
+trous_cellule_m = 0.10
+trous_profondeur_m = 1.0
+trous_marge_m = 0.10
+trous_max_pct = 3.0
+# Zones à reprendre : surface non mesurée regroupée par cubes de reprise_cellule_m ; une zone
+# compte à partir de reprise_surface_min_m2 (un point de contrôle sans surface compte pour
+# reprise_poids_point_m2) ; au plus reprise_max zones.
+reprise_cellule_m = 1.0
+reprise_surface_min_m2 = 0.3
+reprise_poids_point_m2 = 0.02
+reprise_max = 60

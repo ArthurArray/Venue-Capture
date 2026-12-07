@@ -1,4 +1,4 @@
-# Venue Capture — app iPhone 0.5.0
+# Venue Capture — app iPhone 0.6.0
 
 Venue Capture regroupe l'app iPhone (ce dépôt) et le traitement sur le media server
 (`ledcap`, commande `python -m ledcap`). Le paquet produit garde l'extension `.ledcap`,
@@ -7,6 +7,27 @@ lue par l'add-on Blender LED Wall. Jusqu'à la 0.2.0, l'app s'appelait « Captur
 App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
 `images/` + `capture.json` (format de capture 2), lu tel quel par `python -m ledcap`
 (ledcap-build ≥ 0.3.0 ; le format 1 de l'app 0.1 reste lu).
+
+## Nouveautés de la 0.6 (confiance : savoir dès le scan si le modèle sera fidèle)
+
+- **Précision attendue** de chaque cube : d'après la distance des photos, l'écart d'angle entre
+  elles et la résolution de la stéréo du traitement, l'app calcule à quelle précision le relief
+  sera mesuré. Un cube ne passe au vert que si elle est d'au moins 2 cm (`precision_cible_mm`,
+  pour l'implantation Depence). Affichée en passe « Compléter » : « Précision attendue ≈ x cm,
+  y % à ± 2 cm », avec le conseil de se rapprocher ou d'écarter davantage les vues.
+- **Surfaces unies ou trop sombres (bleu)** : chaque photo est analysée par blocs ; un cube vu
+  de près mais toujours sans motif (mur peint uni, rideau noir) ou dans le noir est marqué bleu :
+  la photo seule ne le mesurera pas, le modèle le devinerait. Conseil : s'approcher, éclairer,
+  poser une mire, ou mode LiDAR (qui mesure ces surfaces à moins de 5 m).
+- **Bilan « Prêt pour Depence »** en tête de l'écran Terminer : lieu couvert, mesurable à la
+  précision voulue, peu de surfaces unies.
+- **Couverture exportée** (`couverture_lieu.json` : cubes, état, précision attendue) : le
+  traitement ≥ 0.6.0 vérifie que les cubes verts ont bien été mesurés.
+- **Reprise sur place** : le traitement écrit `<paquet>_reprise.json` (zones devinées ou peu
+  sûres). Dans l'accueil, bouton ↩︎ d'une capture → choisir ce fichier, puis ▶︎ pour reprendre :
+  après recalage, ces zones repartent en rouge (les anciennes photos ne comptent plus pour
+  elles) et la passe « Compléter le lieu » y conduit, avec le compte des cubes refaits.
+- Réglages dans la section `modele` de `capture_defaults.json` (`_aide_confiance`).
 
 ## Nouveautés de la 0.5 (lieu entier : voir ce qui est modélisé, compléter jusqu'au bout)
 
