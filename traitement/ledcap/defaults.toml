@@ -227,7 +227,7 @@ exporter = true
 # qu'au moins voisins_min points denses sont à moins de voisinage_cm ; « peu sûr » jusqu'à
 # peu_sur_max_cm ; au-delà « deviné » (surface inventée par le maillage pour boucher un trou).
 mesure_max_cm = 1.5
-voisins_min = 6
+voisins_min = 4
 voisinage_cm = 3.0
 peu_sur_max_cm = 5.0
 # Vues fusionnées minimales par point dense (1 = tout point dense ; la fusion exige déjà

@@ -85,7 +85,7 @@ trois contrôles indépendants, et donne un verdict dans le rapport : « fiable 
 
 1. **Carte de confiance** : le maillage de Poisson bouche les trous, une surface peut donc
    paraître complète sans qu'aucune photo ne l'ait mesurée. Chaque sommet est « mesuré » (points
-   denses confirmés par plusieurs photos à moins de 1,5 cm), « peu sûr » (à moins de 5 cm) ou
+   denses confirmés par plusieurs photos à moins de 1,5 cm, au moins 4 à moins de 3 cm), « peu sûr » (à moins de 5 cm) ou
    « deviné ». Modèle coloré `fidelite/confiance.glb` (vert, orange, rouge ; Blender : affichage
    Solide > Attribut), cartes `fidelite/carte_dessus.png` (sans le plafond) et
    `fidelite/carte_plafond.png` (vu d'en dessous).

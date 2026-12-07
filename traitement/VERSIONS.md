@@ -35,16 +35,18 @@ Les documents (fiche, mires) prennent une lettre de révision (rév. A, B, C…)
   `couverture_lieu.json` de l'app ≥ 0.6.0. Réglages `[controle_fidelite]`.
 - Application bureau 0.4.0 : embarque ledcap-build 0.6.0 ; « Voir le rapport » extrait aussi
   les images du contrôle.
-- Mesures, salle de synthèse (145 photos), photos seules, moteur intégré :
+- Mesures, salle de synthèse (145 photos), moteur intégré (CPU) :
 
-  | Classe annoncée par le traitement | Surface | Vraie erreur médiane | Part à moins de 2 cm | Part fausse de plus de 5 cm |
-  | --- | --- | --- | --- | --- |
-  | Mesurée | 104 m² | 0,36 cm | 99,1 % | 0,3 % |
-  | Peu sûre | 31 m² | 0,39 cm | 86,7 % | 4,2 % |
-  | Devinée | 14 m² | 3,9 cm | 27,3 % | 39,8 % |
+  | Classe annoncée par le traitement | Photos seules : surface | à moins de 2 cm | faux de plus de 5 cm | LiDAR + photos : surface | à moins de 2 cm | faux de plus de 5 cm |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | Mesurée | 114 m² | 99,2 % | 0,3 % | 175 m² | 99,6 % | 0,0 % |
+  | Peu sûre | 21 m² | 81,1 % | 6,0 % | 18 m² | 94,7 % | 2,1 % |
+  | Devinée | 14 m² | 27,3 % | 39,8 % | 3 m² | 25,9 % | 36,8 % |
 
-  96 % de la surface réellement fausse (> 5 cm) est signalée (peu sûre ou devinée). Trous : sol
-  35 %, plafond 29 %, murs 9 % ; verdict « à reprendre ». Photos témoins : 97 % de concordance.
+  95 % de la surface réellement fausse (> 5 cm) est signalée (peu sûre ou devinée), dans les
+  deux cas. Photos seules : trous sol 35 %, plafond 29 %, murs 9 %, verdict « à reprendre ».
+  LiDAR + photos : trous sol 0,4 %, plafond 4,8 %, murs 2,9 %, verdict « réserves » (plafond
+  troué, volumes devinés à 7 %). Photos témoins : 97 % et 99 % de concordance.
   Règles de l'app rejouées sur les vraies poses (`tests/simu_app_confiance.py`) : la vraie
   surface des cubes verts est reconstruite à 91 % (murs) et 94 % (plafond) à moins de 2 cm, mais
   à 55 % (sol) et 28 % (volumes) avec le moteur intégré (CPU) : l'app garantit la couverture,
