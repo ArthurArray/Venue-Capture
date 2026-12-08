@@ -103,6 +103,9 @@ final class SurfaceCoverage {
     var extentRot: Float = 0
     var isVertical: Bool
     var classification: SurfaceKey?      // classification ARKit si disponible (LiDAR)
+    /// Plan horizontal vu par en dessous à sa découverte (plafond, dessous de balcon) ;
+    /// nil pour un plan vertical. Fixé une fois : monter ou descendre ne le change plus.
+    var facingDown: Bool?
     var surface: SurfaceKey = .autre
     var cells: [Int64: CellCoverage] = [:]
     let cellSize: Float
@@ -296,8 +299,11 @@ final class RoomModel {
         let n = s.normalWorld
         let cw = s.centerWorld
         if !s.isVertical {
-            if let fy = floorY { return cw.y < fy + 0.5 ? .sol : .plafond }
-            return cw.y < cameraY ? .sol : .plafond
+            // app ≥ 0.6.0 : une marche de gradin, le dessus de la scène ou un balcon ne sont
+            // pas du plafond, même plus hauts que le sol : seul ce qui a été vu d'en dessous l'est
+            if s.facingDown ?? (cw.y > cameraY) { return .plafond }
+            if let fy = floorY, cw.y > fy + 0.5 { return .autre }
+            return .sol
         }
         guard isDefined else { return .autre }
         var nh = n

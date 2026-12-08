@@ -141,6 +141,15 @@ struct CaptureSettings: Codable {
     var personnes: Personnes
     var volumes: Volumes
     var modele: Modele
+    var niveaux: Niveaux
+
+    /// Lieux sur plusieurs hauteurs : escaliers, gradins, fosse, balcons (app ≥ 0.6.0).
+    struct Niveaux: Codable {
+        var saut_suivi_m: Double
+        var pause_apres_saut_s: Double
+        var raccord_vertical_m: Double
+        var plafond_au_dessus_m: Double
+    }
 
     static let overrideFileName = "capture_settings.json"
 

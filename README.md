@@ -28,6 +28,12 @@ App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
   après recalage, ces zones repartent en rouge (les anciennes photos ne comptent plus pour
   elles) et la passe « Compléter le lieu » y conduit, avec le compte des cubes refaits.
 - Réglages dans la section `modele` de `capture_defaults.json` (`_aide_confiance`).
+- **Plusieurs hauteurs (escaliers, gradins, fosse, balcons)** : seul un plan vu d'en dessous
+  compte comme plafond (avant, une marche ou le dessus de la scène devenait « plafond ») ; le sol
+  du lieu est le plus grand plan vu d'au-dessus. Une photo de raccord part à chaque changement de
+  hauteur de 30 cm (passes Liaison, Marche, Compléter) pour relier les niveaux. Un **saut du suivi
+  AR** (recalage brusque d'ARKit) est détecté : déclenchement suspendu 2 s, message, compteur dans
+  le bilan. Conseil de sécurité dans les escaliers. Réglages : section `niveaux`.
 
 ## Nouveautés de la 0.5 (lieu entier : voir ce qui est modélisé, compléter jusqu'au bout)
 

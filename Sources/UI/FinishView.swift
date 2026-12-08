@@ -60,6 +60,9 @@ struct FinishView: View {
                                 + (store.lidar ? "Le LiDAR les mesure à moins de 5 m."
                                    : "La photo seule les devinera : approchez-vous, éclairez, posez des mires ou utilisez le mode LiDAR.")))
         }
+        if controller.trackingJumps > 0 {
+            out.append(Check(ok: false, text: "Suivi AR : \(controller.trackingJumps) saut(s) détecté(s). La carte de couverture peut être décalée par endroits : vérifiez que les zones vertes sont bien en face des vraies surfaces. Le traitement recale les photos lui-même."))
+        }
         if controller.repriseZones > 0 {
             out.append(Check(ok: vs.redoTotal > 0 && vs.redoOk >= vs.redoTotal,
                              text: "Reprise : \(vs.redoOk) / \(vs.redoTotal) cubes refaits (\(controller.repriseZones) zones signalées par le traitement)"))

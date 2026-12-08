@@ -25,6 +25,9 @@ Les documents (fiche, mires) prennent une lettre de révision (rév. A, B, C…)
   état, précision) écrit avec la capture ; **reprise** : import de `<paquet>_reprise.json`
   (bouton ↩︎ d'une capture), zones remises en rouge, seules les nouvelles photos les valident.
   Réglages `modele` (`_aide_confiance`). Format de capture inchangé (2, fichiers ajoutés).
+  Build 9 : lieux sur plusieurs hauteurs (plafond = plan vu d'en dessous seulement, sol = plus
+  grand plan vu d'au-dessus, photo de raccord tous les 30 cm de hauteur, sauts du suivi AR
+  détectés et comptés, `sauts_de_suivi` dans `venue_coverage`). Réglages `niveaux`.
 - ledcap-build 0.6.0 (sur la 0.5.0) : **contrôle de fidélité** du modèle détaillé, sans vérité
   terrain : surface mesurée / peu sûre / devinée (points denses sous chaque sommet), trous sur
   les faces de la salle, points de contrôle de l'alignement, photos témoins (4 %, 12 au plus,

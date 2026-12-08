@@ -98,6 +98,11 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     private var lastGainTime: TimeInterval = 0
     private var lastVenueTime: TimeInterval = 0
     private var venueWallsDirty = true
+    /// Sauts du suivi AR détectés dans ce repère, et dernier saut.
+    @Published var trackingJumps = 0
+    private var lastJumpTime: TimeInterval = -100
+    private var vertSpeed: Float = 0
+    private var lastStairsHint: TimeInterval = -100
     /// Zones de la reprise importée (0 = pas de reprise).
     @Published var repriseZones = 0
     /// Détail des photos du repère courant (par fichier), pour recalculer la couverture.
@@ -234,6 +239,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         surfacesFound = 0
         tourObject = nil
         venue.reset()
+        trackingJumps = 0
         detailByFile = [:]
         repriseZones = 0
         recentGains = []
@@ -329,6 +335,11 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
                 default: cov.classification = nil
                 }
             }
+            if plane.alignment == .horizontal, cov.facingDown == nil {
+                cov.facingDown = cov.classification == .plafond
+                    || cov.centerWorld.y > cameraY + Float(settings.niveaux.plafond_au_dessus_m)
+                venueWallsDirty = true
+            }
             cov.dirty = true
             coverages[plane.identifier] = cov
             // surface apparue après des photos : elle hérite de leur couverture
@@ -336,7 +347,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
                 let occ = Array(coverages.values)
                 for cam in frameCameras { cov.integrate(cam, rules: rules, occluders: occ) }
             }
-            if plane.alignment == .horizontal {
+            if plane.alignment == .horizontal, cov.facingDown != true {
                 let y = cov.centerWorld.y
                 if y < cameraY - 0.8, room.floorY.map({ y < $0 }) ?? true { room.floorY = y }
             }
@@ -375,6 +386,8 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         if let p = prevTransform, frame.timestamp > prevTime {
             let dt = Float(frame.timestamp - prevTime)
             let pp = SIMD3(p.columns.3.x, p.columns.3.y, p.columns.3.z)
+            checkTrackingJump(from: pp, dt: dt, now: frame.timestamp)
+            vertSpeed = 0.9 * vertSpeed + 0.1 * abs(cameraPosition.y - pp.y) / dt
             linSpeed = 0.8 * linSpeed + 0.2 * simd_length(cameraPosition - pp) / dt
             angSpeedDeg = 0.8 * angSpeedDeg + 0.2 * Self.angleDeg(p, t) / dt
         }
@@ -391,6 +404,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             peoplePct = peopleSegmentation ? frame.segmentationBuffer.map { CaptureStore.peoplePercent($0) } : nil
             let d = settings.declenchement
             stable = linSpeed < Float(d.vitesse_max_m_s) && angSpeedDeg < Float(d.rotation_max_deg_s)
+            stairsAdvice(now: now)
             if shouldAutoCapture(now: now, camera: cam) { capture(auto: true) }
         }
         if now - lastRenderTime > 0.3 {
@@ -409,6 +423,26 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             lastVenueTime = now
             refreshVenue()
         }
+    }
+
+    /// Saut du suivi AR (app ≥ 0.6.0) : déplacement impossible à pied entre deux images.
+    /// Arrive après une perte de suivi (escalier, mur uni, geste brusque) quand ARKit se
+    /// recale. Les photos d'avant et d'après ne sont plus dans le même repère exact : la
+    /// carte de couverture peut être décalée. On suspend le déclenchement et on prévient.
+    private func checkTrackingJump(from pp: SIMD3<Float>, dt: Float, now: TimeInterval) {
+        guard dt > 0, dt < 0.25, !relocalizing else { return }
+        let jump = simd_length(cameraPosition - pp)
+        guard jump >= Float(settings.niveaux.saut_suivi_m) else { return }
+        trackingJumps += 1
+        lastJumpTime = now
+        message = String(format: "Le suivi a sauté de %.0f cm : restez immobile, filmez une zone déjà photographiée bien éclairée, puis reprenez. Si les zones vertes ne sont plus en face des vraies surfaces, choisissez « Redémarrer le suivi ».", jump * 100)
+    }
+
+    /// Conseils dans les escaliers et les gradins.
+    private func stairsAdvice(now: TimeInterval) {
+        guard pass.takesPhotos, vertSpeed > 0.12, now - lastStairsHint > 30 else { return }
+        lastStairsHint = now
+        message = "Escalier ou gradins : arrêtez-vous à chaque palier ou rangée, l'app photographie tous les \(Int(settings.niveaux.raccord_vertical_m * 100)) cm de hauteur pour relier les niveaux. Ne regardez pas l'écran en marchant."
     }
 
     private func updateTracking(_ s: ARCamera.TrackingState) {
@@ -457,6 +491,13 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         let d = settings.declenchement
         guard now - lastShotTime > d.intervalle_min_s else { return false }
         if let pp = peoplePct, pp > settings.personnes.bloquer_auto_pct { return false }
+        // après un saut du suivi, attendre qu'il se stabilise
+        guard now - lastJumpTime > settings.niveaux.pause_apres_saut_s else { return false }
+        // raccord entre niveaux : une photo à chaque changement de hauteur (escalier, gradins)
+        if [.liaison, .marche, .completer].contains(pass), let last = lastShotTransform,
+           abs(camera.transform.columns.3.y - last.columns.3.y) >= Float(settings.niveaux.raccord_vertical_m) {
+            return true
+        }
         if pass == .bandes {
             guard let s = aimSurface, SurfaceKey.bandSurfaces.contains(s) || !room.isDefined, aimInBand,
                   let ang = aimAngleDeg, ang <= Float(settings.couverture.bande_angle_max_deg),
@@ -976,9 +1017,13 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     private func refreshVenue() {
         if venueWallsDirty {
             venueWallsDirty = false
-            venue.floorY = room.floorY
-            let horiz = coverages.values.filter { !$0.isVertical }.map { $0.centerWorld.y }
-            venue.ceilingY = horiz.filter { $0 > cameraY + 0.5 }.max()
+            // sol principal : le plus grand plan horizontal vu d'au-dessus (pas une marche,
+            // pas le fond d'une fosse plus petite) ; plafond : plans vus d'en dessous seulement
+            let up = coverages.values.filter { !$0.isVertical && $0.facingDown != true }
+            venue.floorY = up.max { $0.extentW * $0.extentH < $1.extentW * $1.extentH }
+                .flatMap { $0.extentW * $0.extentH >= 4 ? $0.centerWorld.y : nil } ?? room.floorY
+            venue.ceilingY = coverages.values.filter { !$0.isVertical && $0.facingDown == true }
+                .map { $0.centerWorld.y }.max()
             venue.walls = coverages.values.filter { $0.isVertical && $0.extentW * $0.extentH > 2 }
                 .map { ($0.centerWorld, $0.normalWorld) }
             venue.reclassify()
@@ -1028,6 +1073,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             "pct": (s.progress * 1000).rounded() / 10,
             "par_partie": parts,
             "surfaces_unies": s.lisse,
+            "sauts_de_suivi": trackingJumps,
             "precision_attendue_mediane_mm": s.sigmaMedianMm.map { Double(($0 * 10).rounded() / 10) } ?? -1,
             "precision_atteinte_pct": (s.precisionOkPct * 1000).rounded() / 10,
             "precision_cible_mm": settings.modele.precision_cible_mm,
