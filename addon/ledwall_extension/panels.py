@@ -130,8 +130,64 @@ class LEDWALL_PT_audience(_Base, bpy.types.Panel):
             box.label(text="Au-delà, plus de profondeur ne coûte presque rien.")
 
 
+class LEDWALL_PT_lights(_Base, bpy.types.Panel):
+    bl_label = "5. Éclairages animés (BPM)"
+    bl_idname = "LEDWALL_PT_lights"
+
+    def draw(self, context):
+        from . import lighting
+        p = context.scene.ledwall
+        col = self.layout.column()
+        col.operator("ledwall.add_led_bars", icon="LIGHT_AREA")
+        col.operator("ledwall.add_fixture_row", icon="LIGHT_SPOT")
+        row = col.row(align=True)
+        row.operator("ledwall.add_fixture", text="Lyre au curseur").kind = "LYRE"
+        row.operator("ledwall.add_fixture", text="PAR").kind = "PAR"
+        row.operator("ledwall.add_fixture", text="Barre").kind = "BARRE"
+        fxs = lighting.fixtures()
+        col.label(text=f"{len(fxs)} projecteur(s)")
+        col.prop(p, "light_gain")
+        col.operator("ledwall.refresh_lightable", icon="SHADING_RENDERED")
+        row = col.row(align=True)
+        row.prop(p, "halo")
+        sub = row.row(align=True)
+        sub.active = p.halo
+        sub.prop(p, "halo_strength", text="Force")
+        row.operator("ledwall.set_halo", text="", icon="CHECKMARK")
+
+        box = col.box()
+        box.label(text="Boucle", icon="TIME")
+        row = box.row(align=True)
+        row.prop(p, "bpm")
+        row.prop(p, "loop_beats")
+        box.prop(p, "loop_fps")
+        n, _fpb, bpm = lighting.loop_frames(context.scene)
+        sc = context.scene
+        fps = sc.render.fps / sc.render.fps_base
+        box.label(text=f"{n} images à {fps:g} im/s"
+                  + (f", BPM effectif {bpm:.2f}" if abs(bpm - p.bpm) > 0.01 else ""))
+
+        box = col.box()
+        box.label(text="Effet", icon="MOD_WAVE")
+        box.prop(p, "fx_scope", expand=True)
+        box.prop(p, "fx_effect")
+        box.prop(p, "fx_rate")
+        if p.fx_effect in ("FONDU", "BALAYAGE", "COULEUR"):
+            box.prop(p, "fx_offset")
+        elif p.fx_effect in ("PIX_CHASE", "PIX_FILL"):
+            box.prop(p, "fx_offset", text="Continu sur toute la rangée")
+        if p.fx_effect == "PIX_CHASE":
+            box.prop(p, "fx_pix_width")
+        if p.fx_effect == "BALAYAGE":
+            box.prop(p, "fx_amplitude")
+        box.operator("ledwall.apply_effect", icon="PLAY")
+        box.operator("ledwall.clear_effect", icon="X")
+        col.label(text="Les effets s'additionnent : intensité, couleur et")
+        col.label(text="mouvement sont trois pistes séparées.")
+
+
 class LEDWALL_PT_render(_Base, bpy.types.Panel):
-    bl_label = "5. Spectateur et rendu"
+    bl_label = "6. Spectateur et rendu"
     bl_idname = "LEDWALL_PT_render"
 
     def draw(self, context):
@@ -175,7 +231,7 @@ class LEDWALL_PT_render(_Base, bpy.types.Panel):
 
 
 classes = (LEDWALL_PT_room, LEDWALL_PT_extension, LEDWALL_PT_led, LEDWALL_PT_audience,
-           LEDWALL_PT_render)
+           LEDWALL_PT_lights, LEDWALL_PT_render)
 
 
 def register():
