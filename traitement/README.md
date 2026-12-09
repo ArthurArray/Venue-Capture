@@ -266,4 +266,4 @@ fichier passé par `--config`. Les réglages utilisés sont recopiés dans le ma
 | `tools/mires_pdf.py` | mires ChArUco à imprimer |
 | `tests/` | salle de synthèse (volumes et LiDAR simulé : `SYNTH_VOLUMES=1 SYNTH_LIDAR=1`), poses AR simulées (`ajout_ar.py`), fidélité géométrique (`fidelite.py`), confiance annoncée contre erreur réelle (`confiance_verite.py`), règles de couverture de l'app rejouées (`simu_app_confiance.py`), arène d'essai du modèle propre (`synth_propre.py`, `propre_test.py`), tests de bout en bout |
 
-Voir `VERSIONS.md` pour la numérotation et l'historique.
+Voir `../journaux/traitement.md` pour la numérotation et l'historique (versions : `python3 .github/scripts/versions.py liste`).

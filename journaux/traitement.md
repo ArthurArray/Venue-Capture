@@ -1,0 +1,116 @@
+# Journal du traitement : moteur `vcap`, application bureau, format .vcap, mires, fiche
+
+Versions actuelles : moteur dans `traitement/vcap/__init__.py` (`__version__`), application
+bureau dans `traitement/venuecapture/packaging_info.py` (`APP_VERSION`)
+(`python3 .github/scripts/versions.py liste`). Release : tag `desktop-v<version bureau>`
+(exécutables Mac Apple Silicon et Windows x64, moteur embarqué).
+
+| Élément | Version actuelle | Compatible avec |
+| --- | --- | --- |
+| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.10.0 (lieux complexes ; 0.9.0 = plan coté) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
+| Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, plan_lignes.json, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
+| Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
+| Mires ChArUco | M2 rév. A (8 mires : n° 1-6 A3 carré 50 mm, n° 7-8 A4 carré 35 mm) | moteur ≥ 0.8.2 ; n° 1-2 = mires A3 de M1 rév. A ; M1 A4 retirée |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.7.0 | embarque le moteur vcap 0.10.0 ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+
+Règle : toute modification du code du traitement (`traitement/vcap/`, `traitement/venuecapture/`,
+`traitement/packaging/`, `requirements*.txt`) monte la version de l'application bureau, et celle
+du moteur si `traitement/vcap/` change ; ajouter ici, en haut, un titre qui cite les nouveaux
+numéros, par ex. `## bureau 0.6.5 · vcap 0.8.5 — <date>`. La CI refuse sinon (voir CLAUDE.md).
+Mettre à jour le tableau ci-dessus si une compatibilité change.
+
+## bureau 0.7.0 · vcap 0.10.0 — 2026-12-09
+- Note : vcap 0.10.0 est arrivé sur main sans nouvelle version de l'application bureau ; la
+  release `desktop-v0.7.0` embarque donc le moteur 0.10.0 (lieux complexes) en plus du plan coté.
+- Moteur vcap 0.10.0 : `[lieu] type = "auto"` (lu dans la capture). En lieu complexe, le contrôle
+  de fidélité ne suppose plus de boîte : pourtour par tranches de hauteur (`Pourtour`), trous par
+  rayons lancés depuis des points de station (plein air reconnu) ; dimensions de salle par
+  percentile du nuage ; modèle propre : faces de boîte gardées en plans seulement si appui ≥ 85 %,
+  accroches hors des parois du pourtour.
+- Essais de synthèse (`tests/synth_lieux_complexes.py`, `lieux_complexes_test.py`,
+  `simu_app_lieu_complexe.py`) : Zénith, méthode boîte 32 % des murs reconnus et faux trous ;
+  méthode pourtour 99,7 %, 0 faux trou, 5/5 trous trouvés. Arène type Espace 3000 : app simulée
+  90 % de couverture après « Compléter » guidé par zone.
+- Limites : gradin en éventail (Zénith) pas encore en marches paramétriques en arc (découpé en
+  petits blocs droits) ; une coursive au niveau du dernier rang peut compter comme un rang de plus.
+
+## bureau 0.7.0 · vcap 0.9.0 — 2026-12-09
+- Moteur vcap 0.9.0 / application bureau 0.7.0 (demande d'Arthur : le plan coté doit servir
+  avant Blender, pour un export parfait vers Depence) :
+  - plan lu en **traits** : DXF (ezdxf ; unité du fichier, calques de cotes/textes/hachures
+    ignorés, blocs éclatés), PDF ou image (détecteur de segments LSD, échelle par deux points
+    pointés ou 1/N) ; un DWG s'enregistre en DXF ;
+  - **calage automatique** sur le scan, sans coins à pointer : recherche globale (quart de tour,
+    échelle à 0,25 % près, translation par corrélation FFT de la vue de dessus des surfaces
+    verticales) puis affinage point-droite robuste ; plan rejeté si moins de 25 % des murs du
+    scan tombent sur ses traits (`accord_min_pct`) ;
+  - le plan fait foi pour l'échelle (`recaler_echelle`, ±5 %) : la capture est recalée AVANT
+    tout export ; paquet : `plan.png` posé au sol (add-on, inchangé) et `plan_lignes.json`
+    (traits en repère salle) ;
+  - **modèle propre aimanté au plan** (`[modele_propre] plan_*`) : murs (si plan et scan
+    s'accordent à 10 cm, sinon désaccord signalé), nez des rangs et giron, fond du dernier rang,
+    joues et allées des gradins, bords des plateformes ; traits du plan exportés en rubans au
+    sol (objet « Plan coté ») ; section « Plan coté » du rapport ;
+  - ligne de commande `--plan FICHIER [--plan-echelle x1,y1,x2,y2,m]`, aussi avec
+    `--modele-propre` (calage complet sur le maillage) ;
+  - application : ligne « Plan coté vu de dessus », pointage de l'échelle d'un PDF/image en deux
+    clics affinés à la loupe ;
+  - essais : `tests/plan_test.py` (arène, scan faux de 1,5 %, bruit 1,5 cm, 100 trous) : échelle
+    retrouvée à 0,001 % (DXF), témoins à 0,1 cm (DXF) / 4 cm (image 1/100 à 200 dpi) ; modèle
+    propre : écarts max sans plan 9 cm (coursive), 1,4 cm (nez) → avec plan 0,1 cm et 0,0 cm.
+- Icône Venue Capture (choix C4) : app iPhone 0.7.2 build 12 (AppIcon), application bureau
+  (Mac .icns, Windows .ico), icône des paquets .vcap (Mac : type de document déclaré ;
+  Windows : bouton « Associer les .vcap », clés de l'utilisateur seulement).
+
+## bureau 0.6.4 · vcap 0.8.4 — 2026-12-09
+- Moteur vcap 0.8.4 / application bureau 0.6.4 (demande d'Arthur) : **avancement** en 12 étapes
+  (`vcap/avancement.py`) : « Étape x/12 », % de l'étape, % global pondéré par la durée habituelle
+  de chaque étape (`[avancement] poids`), temps écoulé et restant estimé. Journal : une ligne
+  « ── Étape x/12 » par étape ; application : deux barres (étape, global), lignes
+  `@@VCAP {json}` (VCAP_AVANCEMENT=json) et, pour les calculs COLMAP d'un seul tenant, lecture
+  de « Processed file [i/n] » / « Processing block [i/n] ». Boutons sur deux rangées.
+- glb du modèle propre écrit sans scipy (matériau uni par objet) : il manquait dans les
+  exécutables (« No module named 'scipy' »).
+
+
+## bureau 0.6.3 · vcap 0.8.3 — 2026-12-09
+- Moteur vcap 0.8.3 / application bureau 0.6.3 : cause trouvée. PoissonRecon (dans COLMAP /
+  pycolmap 4.2.1) a une course de données dans l'extraction parallèle de la surface, que les
+  processeurs x86 masquent et que les ARM (Apple Silicon) révèlent : « Failed to close loop »
+  (colmap/colmap#4335, mkazhdan/PoissonRecon#332). Réglage `poisson_fils = "auto"` : un seul
+  fil sur ARM, tous ailleurs ; essais suivants à 1 fil, maillage de secours en dernier recours.
+  Diagnostic sur Mac ARM : workflow « Diagnostic Poisson (Mac ARM) », `tests/poisson_arm64.py`.
+
+## bureau 0.6.2 · vcap 0.8.2 — 2026-12-09
+- Moteur vcap 0.8.2 / application bureau 0.6.2 :
+  - sur le Mac d'Arthur, Poisson (pycolmap) s'arrêtait à chaque essai, même allégé : après
+    `poisson_essais` (3) essais, **maillage de secours** sans PoissonRecon (distance signée aux
+    points orientés, grille `secours_voxel_m` 2 cm, tétraèdres, numpy seul) ; `maillage = "secours"`
+    pour sauter Poisson ; boîte d'essai bruitée à 0,5 mm en médiane ;
+  - bilan sur place : un modèle non produit par échec du logiciel n'envoie plus rescanner ;
+  - **mires M2 rév. A** : 8 mires toutes différentes (DICT_5X5_250, premiers ids 0, 17 … 119),
+    n° 1-6 A3 (50 mm), n° 7-8 A4 (35 mm), côté de carré par mire (`carres_m_par_mire`),
+    réglages du traitement + mires déclarées par l'app réunis (`spec_mires`), une seule détection
+    des marqueurs par photo ; essai `tests/mires_m2_test.py`.
+
+
+## bureau 0.6.1 · vcap 0.8.1 — 2026-12-09
+- Moteur vcap 0.8.1 / application bureau 0.6.1 : sur le Mac d'Arthur, le contrôle rapide de la
+  capture de test s'arrêtait net dans le maillage de Poisson (PoissonRecon de pycolmap,
+  « Failed to close loop », SIGABRT). Poisson tourne désormais dans un processus à part
+  (`--poisson-enfant`, usage interne) ; s'il s'arrête, nouvel essai avec les points nettoyés
+  (un par cube de 4 mm, normales unitaires), puis profondeur -1 et -2 (réglages
+  `poisson_essais`, `poisson_pas_nettoyage_m`). Essai de mise au point : `VCAP_TEST_POISSON_ECHEC=n`
+  fait échouer les n premiers essais.
+
+## bureau 0.6.0 · vcap 0.8.0 — 2026-12-09
+- Décision d'Arthur : abandon du nom « ledcap ». Moteur de traitement 0.8.0 (sur la 0.7.0, même
+  calcul) : module `vcap` (`python -m vcap`, alias `python -m venuecapture`), journal `[vcap]`,
+  paquets **`.vcap`** (manifeste `format = "vcap"`, FORMAT_VERSION 1 inchangé), réglages du lieu
+  `vcap.toml`, capture.json `format = "vcap-capture"`, variable `VCAP_GARDER_CONTROLE`, cache
+  `~/.cache/vcap`. Toujours lus : anciens paquets `.ledcap`, `ledcap.toml`, `LEDCAP_GARDER_CONTROLE`,
+  cache `~/.cache/ledcap`, capture.json « ledcap-capture ».
+- Application bureau 0.6.0 (moteur 0.8.0).
+
+## Versions antérieures
+Voir [archive-2026-12-09.md](archive-2026-12-09.md) (ancien VERSIONS.md commun, inchangé).
