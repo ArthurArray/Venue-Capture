@@ -97,7 +97,7 @@ def verifier():
     erreurs = 0
     modules = [("numpy", "numpy"), ("OpenCV", "cv2"), ("COLMAP (pycolmap)", "pycolmap"),
                ("trimesh", "trimesh"), ("Pillow", "PIL"), ("HEIC (pillow-heif)", "pillow_heif"),
-               ("PDF du plan (pypdfium2)", "pypdfium2"), ("PDF des mires (reportlab)", "reportlab"),
+               ("PDF du plan (pypdfium2)", "pypdfium2"), ("plan DXF (ezdxf)", "ezdxf"), ("PDF des mires (reportlab)", "reportlab"),
                ("dépliage UV du modèle détaillé (xatlas)", "xatlas")]
     import importlib
     for nom, mod in modules:

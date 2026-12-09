@@ -36,6 +36,7 @@ COULEURS = {  # RVB 0-255 par catégorie (matériaux de l'OBJ et vue de dessus)
     "accroches": (235, 125, 35),
     "volumes": (150, 150, 150),
     "reperes": (220, 40, 160),
+    "plan": (225, 30, 30),
 }
 TOL_CAT = {"enveloppe": "tolerance_enveloppe_m", "accroches": "tolerance_accroches_m",
            "gradins": "tolerance_volumes_m", "allees": "tolerance_volumes_m",
@@ -950,7 +951,9 @@ def plateformes(Pu, Pd, grille, Hm, exclus, pc, z_sol, aire_ech, n0, ctx=None):
     X, Y = grille.centres()
     for L in range(1, n):
         cm = lab == L
-        if cm.sum() * c * c < pc["plateformes_surface_min_m2"]:
+        # le noyau plat perd une demi-fenêtre sur chaque bord : petit seuil ici, vrai seuil après
+        # avoir recollé les bords (une régie de 1,2 x 0,8 m n'a qu'un noyau de ~0,4 m²)
+        if cm.sum() * c * c < 0.3 * pc["plateformes_surface_min_m2"]:
             continue
         top = float(np.median(Hm[cm]))
         # recoller les cellules de bord (coupées) au même niveau
@@ -963,6 +966,9 @@ def plateformes(Pu, Pd, grille, Hm, exclus, pc, z_sol, aire_ech, n0, ctx=None):
             continue
         if ctx is not None:
             poly = recaler_bords(poly, ctx["Pv"], ctx["Nv"], z_sol + 0.03, top - 0.02)
+        aire_poly = 0.5 * abs(float(np.sum(poly[:, 0] * np.roll(poly[:, 1], -1) - np.roll(poly[:, 0], -1) * poly[:, 1])))
+        if aire_poly < pc["plateformes_surface_min_m2"]:
+            continue
         aire = float(cm.sum() * c * c)
         # épaisseur : dessous vu (surfaces tournées vers le bas sous l'emprise) ?
         ins_d = dans_polygone(Pd[:, :2], poly) & (Pd[:, 2] < top - 0.03) & (Pd[:, 2] > top - pc["plateformes_epaisseur_max_m"])
@@ -1227,9 +1233,11 @@ def ecart(Vo, Fo, scan, pc, cat, rng):
     return out
 
 
-def construire(V, F, dims, pc, cls=None, rng=None, reperes=None, cotes=None):
+def construire(V, F, dims, pc, cls=None, rng=None, reperes=None, cotes=None, plan=None):
     """Modèle propre depuis le maillage détaillé (repère salle). dims : width/height/depth.
     cls : classe de confiance par sommet ("mesure", "peu_sur", "invente") ou None.
+    plan : dict(segments (n, 2, 2) en repère salle, reglages = section [plan], calage = "affiner"
+    (déjà calé par le traitement) ou "complet" (à caler ici)), ou None.
     Renvoie (objets, resume) ; objets = liste de dict(nom, categorie, V, F, ...)."""
     t_0 = time.time()
     rng = rng or np.random.default_rng(0)
@@ -1248,6 +1256,12 @@ def construire(V, F, dims, pc, cls=None, rng=None, reperes=None, cotes=None):
     _log(f"{len(P)} points de surface ({aire_ech * 1e4:.1f} cm² par point)")
     lo, hi, env = enveloppe(P, N, lo, hi, pc, aire_ech)
     z_sol, z_plaf = lo[2], hi[2]
+    # plan coté : calage affiné sur les surfaces verticales du scan dense, puis murs aimantés
+    S_plan, plan_res = None, None
+    if plan is not None and len(plan.get("segments", [])):
+        S_plan, plan_res = _caler_plan(plan, P, N, z_sol, pc)
+        if S_plan is not None:
+            plan_res["parois"] = plan_parois(lo, hi, env, S_plan, pc)
     on_env = np.zeros(len(P), bool)
     for r in env:
         if r["plan"]:
@@ -1313,6 +1327,17 @@ def construire(V, F, dims, pc, cls=None, rng=None, reperes=None, cotes=None):
             break
         Pu = Pu[keep]
     _log(f"{len(blocs)} gradins, {len(plats)} plateformes, {len(acc)} accroches")
+    if S_plan is not None:
+        plan_res["gradins"] = [plan_gradin(b, S_plan, pc) for b in blocs]
+        plan_res["plateformes"] = []
+        for p_ in plats:
+            poly, nc = plan_polygone(p_["emprise"], S_plan, pc) if pc["plan_fait_foi"] else (p_["emprise"], 0)
+            p_["emprise"] = np.asarray(poly).round(4).tolist()
+            p_["plan"] = dict(cotes_cales=int(nc))
+            plan_res["plateformes"].append(dict(nom=p_["nom"], cotes_cales=int(nc), cotes=len(poly)))
+        _log("plan : " + ", ".join(f"{x['nom']} {x['etat']}" for x in plan_res["parois"]) + " ; "
+             f"{sum(g['cale'] for g in plan_res['gradins'])}/{len(blocs)} gradins et "
+             f"{sum(x['cotes_cales'] > 0 for x in plan_res['plateformes'])}/{len(plats)} plateformes calés")
     # objets
     objets = []
     for r in env:
@@ -1341,6 +1366,10 @@ def construire(V, F, dims, pc, cls=None, rng=None, reperes=None, cotes=None):
         vu = np.zeros(len(Fa), bool)
         vu[-2:] = True     # l'écart d'une accroche se mesure sur son dessous (hauteur sous poutre)
         objets.append(dict(nom=r["nom"], categorie="accroches", V=Va, F=Fa, vu=vu, infos=r))
+    if S_plan is not None and pc["plan_traits_exporter"]:
+        Vt, Ft = traits_plan(S_plan, z_sol + 0.003, pc["plan_traits_largeur_m"])
+        objets.append(dict(nom="Plan coté (traits au sol)", categorie="plan", V=Vt, F=Ft,
+                           infos=dict(traits=int(len(S_plan)))))
     # repères visés avec l'app (points d'accroche, IPN nommés) : objets nommés, et contrôle
     # croisé avec les poutres trouvées dans le scan
     rep_json = []
@@ -1383,7 +1412,7 @@ def construire(V, F, dims, pc, cls=None, rng=None, reperes=None, cotes=None):
     scan = (Voisins(P), P, N)
     cotes_res, echelle = controle_cotes(ctx["cotes"], P, N, scan[0], blocs, acc, z_sol, pc)
     for o in objets:
-        if o["categorie"] not in ("volumes", "reperes"):
+        if o["categorie"] not in ("volumes", "reperes", "plan"):
             Fe = o["F"][o["vu"]] if "vu" in o else o["F"]
             o["ecart"] = ecart(o["V"], Fe, scan, pc, o["categorie"], rng)
     aire_tot = float(Af.sum())
@@ -1400,19 +1429,246 @@ def construire(V, F, dims, pc, cls=None, rng=None, reperes=None, cotes=None):
                                           contremarche_m=round(a["escalier"]["h"], 3) if a["escalier"] else None)
                                      for a in b["allees"]],
                       u=[round(x, 5) for x in b["u"]], v=[round(x, 5) for x in b["v"]],
-                      ajustement_libre=b.get("libre"), cotes_imposees=b.get("cotes_imposees")) for b in blocs],
+                      ajustement_libre=b.get("libre"), cotes_imposees=b.get("cotes_imposees"),
+                      plan=b.get("plan")) for b in blocs],
         plateformes=[{k: v for k, v in p.items() if not k.startswith("_")} for p in plats],
         accroches=[{k: v for k, v in r.items() if not k.startswith("_")} for r in acc],
         reperes=rep_json,
+        plan=plan_res,
         cotes=cotes_res, echelle_ecart_pct=echelle,
         volumes_scan_pct=round(100 * float(Af[res].sum()) / max(aire_tot, 1e-9), 1),
         objets=[dict(nom=o["nom"], categorie=o["categorie"], faces=int(len(o["F"])), **(o.get("ecart") or {}))
                 for o in objets],
         duree_s=round(time.time() - t_0, 1))
-    et = [o.get("ecart", {}).get("etat") for o in objets if o["categorie"] not in ("volumes", "reperes")]
+    et = [o.get("ecart", {}).get("etat") for o in objets if o["categorie"] not in ("volumes", "reperes", "plan")]
     resume["etats"] = {k: et.count(k) for k in ("conforme", "à vérifier", "écart")}
     _log(f"terminé en {resume['duree_s']:.0f} s : " + ", ".join(f"{v} {k}" for k, v in resume["etats"].items()))
     return objets, resume
+
+
+# ---------------------------------------------------------------------------
+# Plan coté (vcap ≥ 0.9.0) : parois, gradins et plateformes aimantés aux traits du plan
+# ---------------------------------------------------------------------------
+
+def _caler_plan(plan, P, N, z_sol, pc):
+    """Segments du plan en repère salle, calage affiné (ou complet) sur le scan dense."""
+    from . import plan as planm
+    reg = plan.get("reglages") or {}
+    S = np.asarray(plan["segments"], float).reshape(-1, 2, 2)
+    Q = planm.structure_scan(P, N, z_sol, reg)
+    res = dict(traits=int(len(S)), calage=plan.get("calage", "affiner"))
+    if len(Q) < 200:
+        res["etat"] = "scan sans surfaces verticales : plan non utilisé"
+        return None, res
+    if plan.get("calage") == "complet":
+        p, st = planm.caler(dict(segments=S), Q, reg, echelle_libre=True, log=_log)
+    elif plan.get("calage") == "verifier":
+        # plan déjà calé (et l'échelle recalée) sur le nuage clairsemé : le scan dense tranche entre
+        # les quarts de tour d'une salle presque symétrique, à échelle 1
+        p, st = planm.caler(dict(segments=S), Q, reg, echelle_libre=True, log=_log)
+        if abs(p[1] - 1) > 0.002:
+            p, st = planm.affiner(S, Q, [p[0], 1.0, p[2], p[3]], reg, echelle_libre=False, log=_log)
+    elif pc["plan_affiner"]:
+        p, st = planm.affiner(S, Q, [0.0, 1.0, 0.0, 0.0], reg, echelle_libre=False, log=_log)
+    else:
+        p, st = np.array([0.0, 1.0, 0.0, 0.0]), {}
+    res.update(st)
+    res["correction"] = dict(rotation_deg=round(math.degrees(p[0]), 4), echelle=round(float(p[1]), 5),
+                             translation_cm=[round(100 * p[2], 1), round(100 * p[3], 1)])
+    res["similitude"] = [float(x) for x in p]
+    if st.get("scan_sur_plan_10cm_pct", 100) < reg.get("accord_min_pct", 25):
+        res["etat"] = (f"calage incertain ({st['scan_sur_plan_10cm_pct']:.0f} % du scan sur le plan) : "
+                       "plan non utilisé")
+        _log("plan :", res["etat"])
+        return None, res
+    res["etat"] = "calé"
+    return planm.segments_salle(dict(segments=S), p), res
+
+
+def _paralleles(S, d, tol_deg):
+    D = S[:, 1] - S[:, 0]
+    L = np.linalg.norm(D, axis=1)
+    c = np.abs(D @ np.asarray(d, float)) / np.maximum(L, 1e-9)
+    return S[c >= math.cos(math.radians(tol_deg))]
+
+
+def _lignes(S, d, n, lo_al, hi_al, rec_min):
+    """Traits parallèles à d : (position le long de n, recouvrement de [lo_al, hi_al], longueur)."""
+    if not len(S):
+        return np.zeros(0), np.zeros(0)
+    a, b = S[:, 0] @ d, S[:, 1] @ d
+    s0, s1 = np.minimum(a, b), np.maximum(a, b)
+    rec = np.clip(np.minimum(s1, hi_al) - np.maximum(s0, lo_al), 0, None)
+    ref = np.minimum(np.maximum(s1 - s0, 1e-9), max(hi_al - lo_al, 1e-9))
+    ok = rec / ref >= rec_min
+    pos = (S[:, 0] @ n + S[:, 1] @ n) / 2
+    return pos[ok], rec[ok]
+
+
+def _plus_proche(pos, x, rayon):
+    if not len(pos):
+        return None
+    i = int(np.argmin(np.abs(pos - x)))
+    return float(pos[i]) if abs(pos[i] - x) <= rayon else None
+
+
+def plan_parois(lo, hi, env, S, pc):
+    """Murs (X, Y) recalés sur le trait du plan le plus proche, si plan et scan s'accordent."""
+    out = []
+    for r in env:
+        ax = r["axe"]
+        if ax == 2:
+            continue
+        d = np.array([0.0, 1.0]) if ax == 0 else np.array([1.0, 0.0])
+        n = np.array([1.0, 0.0]) if ax == 0 else np.array([0.0, 1.0])
+        o = 1 - ax
+        Sp = _paralleles(S, d, pc["plan_angle_deg"])
+        pos, _ = _lignes(Sp, d, n, lo[o], hi[o], pc["plan_recouvrement_min"])
+        cur = (lo, hi)[r["cote"]][ax]
+        x = _plus_proche(pos, cur, pc["plan_parois_recherche_m"])
+        info = dict(nom=r["nom"], scan_m=round(float(cur), 4))
+        if x is None:
+            info["etat"] = "absent du plan"
+        else:
+            info.update(plan_m=round(x, 4), ecart_cm=round(100 * (x - cur), 1))
+            if abs(x - cur) <= pc["plan_parois_accord_m"] and pc["plan_fait_foi"]:
+                (lo, hi)[r["cote"]][ax] = x
+                r["position_m"] = round(x, 4)
+                r["source"] = "plan"
+                info["etat"] = "calé sur le plan"
+            else:
+                info["etat"] = "désaccord plan / scan" if abs(x - cur) > pc["plan_parois_accord_m"] else "comparé"
+        out.append(info)
+    return out
+
+
+def plan_gradin(b, S, pc):
+    """Nez des rangs, fond du dernier rang, joues et allées d'un bloc calés sur les traits du plan."""
+    u, v = np.array(b["u"]), np.array(b["v"])
+    e = b["escalier"]
+    rangs = b["rangs"]
+    t_a, t_b = rangs[0]["t"][0], rangs[-1]["t"][1]
+    s_lo = float(min(r["s"][0] for r in rangs))
+    s_hi = float(max(r["s"][1] for r in rangs))
+    aim = pc["plan_aimant_m"]
+    tol = pc["plan_angle_deg"]
+    info = dict(nom=b.get("nom"))
+    # traits en travers (nez de marche) dans l'emprise
+    tl, _ = _lignes(_paralleles(S, v, tol), v, u, s_lo, s_hi, pc["plan_recouvrement_min"])
+    tl = tl[(tl > t_a - aim - 0.05) & (tl < t_b + aim + 0.05)]
+    ks, tp = [], []
+    for r in rangs:
+        x = _plus_proche(tl, e["t0"] + r["k"] * e["d"], min(aim, 0.35 * e["d"]))
+        if x is not None:
+            ks.append(r["k"])
+            tp.append(x)
+    ks, tp = np.array(ks, float), np.array(tp)
+    t0, d = e["t0"], e["d"]
+    # garde-fou : quelques nez isolés qui ne concordent pas (plan mal calé, autre trait) ne
+    # déplacent pas le gradin ; il faut la moitié des rangs, ou le nez du 1er rang
+    if len(ks) and not (len(ks) >= math.ceil(len(rangs) / 2) or rangs[0]["k"] in ks):
+        info["nez_non_concordants"] = int(len(ks))
+        ks, tp = np.zeros(0), np.zeros(0)
+    if len(ks) >= 2 and np.std(tp - ks * d - np.median(tp - ks * d)) > pc["plan_giron_ecart_max_m"]:
+        info["nez_non_concordants"] = int(len(ks))
+        ks, tp = np.zeros(0), np.zeros(0)
+    giron_fixe = bool((b.get("cotes_imposees") or {}).get("giron"))
+    if len(ks) >= 2 and len(np.unique(ks)) >= 2 and not giron_fixe:
+        A = np.c_[np.ones_like(ks), ks]
+        t0n, dn = np.linalg.lstsq(A, tp, rcond=None)[0]
+        if abs(dn - d) > pc["plan_giron_ecart_max_m"]:
+            t0n, dn = float(np.median(tp - ks * d)), d
+    elif len(ks) >= 1:
+        t0n, dn = float(np.median(tp - ks * d)), d
+    else:
+        t0n, dn = t0, d
+    if len(ks) and pc["plan_fait_foi"]:
+        dt0 = t0n - t0
+        for r in rangs:
+            fin_ext = r["t"][1] - (t0 + (r["k"] + 1) * d)   # prolongement du dernier rang
+            r["t"] = [t0n + r["k"] * dn, t0n + (r["k"] + 1) * dn + (fin_ext if r is rangs[-1] else 0.0)]
+        e["t0"], e["d"] = float(t0n), float(dn)
+        for a in b["allees"]:
+            if a.get("escalier"):
+                a["escalier"]["t0"] += dt0
+        info.update(nez_cales=int(len(ks)), decalage_nez_cm=round(100 * (t0n - t0), 1),
+                    giron_plan_m=round(float(dn), 4), giron_scan_m=round(float(d), 4))
+        # fond du dernier rang
+        x = _plus_proche(tl, rangs[-1]["t"][1], aim)
+        if x is not None and x > rangs[-1]["t"][0] + 0.2:
+            rangs[-1]["t"][1] = x
+            info["fond_cale"] = True
+    # joues (traits dans le sens de la montée) et allées
+    t_a, t_b = rangs[0]["t"][0], rangs[-1]["t"][1]
+    sl, _ = _lignes(_paralleles(S, u, tol), u, v, t_a, t_b, pc["plan_recouvrement_min"])
+    joues = 0
+    if pc["plan_fait_foi"]:
+        for q, bord in ((0, s_lo), (1, s_hi)):
+            x = _plus_proche(sl, bord, aim)
+            if x is None:
+                continue
+            for r in rangs:
+                if abs(r["s"][q] - bord) < 1e-6:
+                    r["s"][q] = x
+            joues += 1
+        for a in b["allees"]:
+            for q in (0, 1):
+                x = _plus_proche(sl, a["s"][q], min(aim, 0.3))
+                if x is not None:
+                    a["s"][q] = x
+                    info["allees_calees"] = info.get("allees_calees", 0) + 1
+    info["joues_calees"] = joues
+    b["emprise"] = dict(t=[rangs[0]["t"][0], rangs[-1]["t"][1]],
+                        s=[float(min(r["s"][0] for r in rangs)), float(max(r["s"][1] for r in rangs))])
+    info["cale"] = bool(len(ks) or joues)
+    b["plan"] = info
+    return info
+
+
+def plan_polygone(poly, S, pc):
+    """Chaque côté du polygone posé sur le trait parallèle du plan le plus proche (≤ aimant)."""
+    poly = np.asarray(poly, float)
+    n = len(poly)
+    lignes, cales = [], 0
+    for q in range(n):
+        A, B = poly[q], poly[(q + 1) % n]
+        L = float(np.linalg.norm(B - A))
+        a = (B - A) / max(L, 1e-9)
+        no = np.array([a[1], -a[0]])
+        Sp = _paralleles(S, a, pc["plan_angle_deg"])
+        pos, _ = _lignes(Sp, a, no, float(A @ a), float(B @ a), pc["plan_recouvrement_min"])
+        x = _plus_proche(pos, float(A @ no), pc["plan_aimant_m"])
+        dec = 0.0 if x is None else x - float(A @ no)
+        cales += x is not None
+        lignes.append((A + dec * no, a))
+    if not cales:
+        return poly, 0
+    out = []
+    for q in range(n):
+        (p1, a1), (p2, a2) = lignes[q - 1], lignes[q]
+        M = np.array([a1, -a2]).T
+        if abs(np.linalg.det(M)) < 1e-6:
+            out.append(p2)
+            continue
+        k = np.linalg.solve(M, p2 - p1)
+        out.append(p1 + k[0] * a1)
+    out = np.array(out)
+    if np.max(np.linalg.norm(out - poly, axis=1)) > 2.5 * pc["plan_aimant_m"]:
+        return poly, 0
+    return out, cales
+
+
+def traits_plan(S, z, largeur):
+    """Traits du plan en rubans plats au sol (repère pour Depence et Blender)."""
+    if not len(S):
+        return np.zeros((0, 3)), np.zeros((0, 3), int)
+    d = S[:, 1] - S[:, 0]
+    n = np.c_[-d[:, 1], d[:, 0]] / np.maximum(np.linalg.norm(d, axis=1), 1e-9)[:, None] * largeur / 2
+    P = np.stack([S[:, 0] - n, S[:, 1] - n, S[:, 1] + n, S[:, 0] + n], 1)
+    V = np.c_[P.reshape(-1, 2), np.full(len(P) * 4, z)]
+    i = np.arange(len(S))[:, None] * 4
+    F = np.concatenate([i + [0, 1, 2], i + [0, 2, 3]])
+    return V, F
 
 
 def _nom_obj(s):
@@ -1475,7 +1731,7 @@ def vue_dessus(objets, resume, px_m=0.05):
     w, h = int((hi[0] - lo[0]) * s) + 1, int((hi[1] - lo[1]) * s) + 1
     img = np.full((h, w, 3), 235, np.uint8)
     zbuf = np.full((h, w), -np.inf)
-    ordre = {"volumes": 0, "plateformes": 1, "gradins": 2, "allees": 3, "accroches": 4, "reperes": 5}
+    ordre = {"plan": -1, "volumes": 0, "plateformes": 1, "gradins": 2, "allees": 3, "accroches": 4, "reperes": 5}
     for o in sorted(objets, key=lambda o: ordre.get(o["categorie"], 0)):
         if o["categorie"] == "enveloppe" or not len(o["F"]):
             continue
@@ -1538,9 +1794,10 @@ def resume_court(res):
         accroches=[{k: a.get(k) for k in ("nom", "genre", "dessous_m", "longueur_m", "largeur_m", "repere")}
                    for a in res["accroches"]],
         reperes=res.get("reperes", []),
+        plan=res.get("plan"),
         cotes=res.get("cotes", []), echelle_ecart_pct=res.get("echelle_ecart_pct"),
         objets=[{k: o.get(k) for k in ("nom", "categorie", "etat", "appui_pct", "ecart_90_cm", "decalage_cm",
-                                       "tolerance_cm")} for o in res["objets"] if o["categorie"] not in ("volumes", "reperes")])
+                                       "tolerance_cm")} for o in res["objets"] if o["categorie"] not in ("volumes", "reperes", "plan")])
 
 
 def avertissements(res):
@@ -1561,14 +1818,22 @@ def avertissements(res):
     if res.get("echelle_ecart_pct") is not None and abs(res["echelle_ecart_pct"]) > 0.15:
         out.append(f"Échelle : les distances du modèle diffèrent de {res['echelle_ecart_pct']:+.2f} % des cotes "
                    "du télémètre : contrôler l'échelle (mires, cote de la salle) avant d'utiliser le modèle.")
+    pl = res.get("plan")
+    if pl:
+        if pl.get("etat") != "calé":
+            out.append(f"Plan coté : {pl.get('etat')}.")
+        for x in pl.get("parois", []):
+            if x["etat"] == "désaccord plan / scan":
+                out.append(f"Plan coté : {x['nom']} à {x['ecart_cm']:+.0f} cm du scan (plan ancien, travaux, "
+                           "ou trait mal choisi) : mur gardé à la position du scan, à vérifier au télémètre.")
     murs = [p["nom"] for p in res["enveloppe"]["parois"] if not p["plan"]]
     if murs:
         out.append("Modèle propre : " + ", ".join(murs) + " non plan(s) d'après le scan : gardé(s) en maillage scanné.")
     return out
 
 
-def traiter(V, F, dims, pc, out_dir, cls=None, reperes=None, cotes=None):
-    objets, res = construire(V, F, dims, pc, cls=cls, reperes=reperes, cotes=cotes)
+def traiter(V, F, dims, pc, out_dir, cls=None, reperes=None, cotes=None, plan=None):
+    objets, res = construire(V, F, dims, pc, cls=cls, reperes=reperes, cotes=cotes, plan=plan)
     files = exporter(objets, res, out_dir, pc.get("formats", ("obj", "glb")))
     return files, res
 
@@ -1602,6 +1867,12 @@ def depuis_paquet(paquet, sortie, cfg, dans_paquet=False):
         det = d.get("obj") or d.get("glb")  # contrôle rapide : glb seulement
         if not det:
             raise SystemExit("ce paquet n'a pas de modèle détaillé (venue/lieu_detaille) : rien à ajuster")
+        plan = None
+        pcp = cfg.get("plan", {})
+        if not pcp.get("fichier") and (m.get("plan") or {}).get("lignes") in z.namelist():
+            pl = json.loads(z.read(m["plan"]["lignes"]))
+            plan = dict(segments=pl["segments"], reglages=pcp, calage="affiner")
+            _log(f"plan coté du paquet : {len(pl['segments'])} traits")
         tmp = tempfile.mkdtemp(prefix="vcap_propre_")
         try:
             z.extract(det, tmp)
@@ -1618,7 +1889,16 @@ def depuis_paquet(paquet, sortie, cfg, dans_paquet=False):
     dims = {k: m["room"][k] for k in ("width", "height", "depth")}
     _log(f"{paquet} : {len(F)} faces, salle {dims['width']:.2f} x {dims['depth']:.2f} x {dims['height']:.2f} m")
     pc = cfg["modele_propre"]
-    files, res = traiter(V, F, dims, pc, sortie, reperes=m.get("rigging"), cotes=m.get("cotes"))
+    if pcp.get("fichier"):   # plan donné maintenant : lu et calé sur le maillage (rotation, échelle, position)
+        from . import plan as planm
+        lu = planm.lire(pcp, os.path.dirname(os.path.abspath(paquet)), os.path.join(sortie, "_plan"))
+        _log(f"plan coté {lu['fichier']} ({lu['type']}) : {len(lu['segments'])} traits, calage complet")
+        plan = dict(segments=lu["segments"], reglages=pcp, calage="complet")
+    files, res = traiter(V, F, dims, pc, sortie, reperes=m.get("rigging"), cotes=m.get("cotes"), plan=plan)
+    pr = res.get("plan") or {}
+    if pr.get("correction") and pr.get("calage") == "complet" and abs(pr["correction"]["echelle"] - 1) > 0.002:
+        _log(f"plan : le scan diffère de {100 * (pr['correction']['echelle'] - 1):+.2f} % du plan. Le modèle propre "
+             "garde l'échelle du scan ; pour recaler toute la capture sur le plan, relancer le traitement avec le plan.")
     for w in avertissements(res):
         _log(w)
     if dans_paquet:
