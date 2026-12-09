@@ -39,18 +39,34 @@ def main(argv=None):
                          "avec des cotes prises au télémètre (--config) ; sortie dans -o (dossier) ou à côté du paquet")
     ap.add_argument("--dans-paquet", action="store_true",
                     help="avec --modele-propre : met aussi à jour le paquet (venue/modele_propre, manifeste)")
+    ap.add_argument("--plan", metavar="FICHIER",
+                    help="plan coté vu de dessus (DXF de préférence, ou PDF, PNG, JPG) : calé automatiquement "
+                         "sur le scan, il corrige l'échelle et sert au modèle propre (Depence)")
+    ap.add_argument("--plan-echelle", metavar="x1,y1,x2,y2,metres",
+                    help="échelle d'un plan PDF ou image : deux points (pixels, PDF rendu à 200 dpi) et leur "
+                         "distance réelle")
     ap.add_argument("--version", action="version", version=f"Venue Capture, moteur vcap {__version__}")
     ap.add_argument("--afficher-reglages", action="store_true", help="affiche les réglages retenus et quitte")
     ap.add_argument("--verifier", action="store_true",
                     help="vérifie l'installation (bibliothèques et mini-alignement de test) et quitte")
     a = ap.parse_args(argv)
+    over = {}
+    if a.plan:
+        import os
+        over["plan"] = {"fichier": os.path.abspath(a.plan)}
+        if a.plan_echelle:
+            try:
+                x1, y1, x2, y2, d = [float(x) for x in a.plan_echelle.replace(";", ",").split(",")]
+            except ValueError:
+                ap.error("--plan-echelle : x1,y1,x2,y2,metres")
+            over["plan"].update(reference=[[x1, y1], [x2, y2], d], dpi=200)
     if a.verifier:
         from .verifier import verifier
         sys.exit(verifier())
     if a.modele_propre:
         import os
         from .propre import depuis_paquet
-        cfg = config.load(None, a.config)
+        cfg = config.load(None, a.config, over or None)
         sortie = a.output or os.path.splitext(a.modele_propre)[0] + "_modele_propre"
         files, res = depuis_paquet(a.modele_propre, sortie, cfg, a.dans_paquet)
         print(json.dumps(dict(sortie=sortie, fichiers=files, etats=res["etats"],
@@ -60,7 +76,6 @@ def main(argv=None):
         return
     if not a.capture:
         ap.error("indiquez le dossier de capture")
-    over = {}
     if a.bande:
         over["textures"] = {"bande_m": a.bande}
     if a.photo_maitresse:

@@ -1,4 +1,4 @@
-VENUE CAPTURE — application bureau 0.6.4 (moteur vcap 0.8.4, paquets .vcap format 1)
+VENUE CAPTURE — application bureau 0.7.0 (moteur vcap 0.9.0, paquets .vcap format 1)
 ==========================================================================================
 
 Transforme une capture (export de l'app iPhone, ou mode dossiers) en paquet .vcap pour
@@ -30,6 +30,13 @@ UTILISATION
     Il contient aussi journal.txt (journal complet de chaque traitement).
   - « Photo maîtresse » : facultatif. Photo prise face au futur mur LED quand le mur est choisi
     après la capture. Sans photo maîtresse, le paquet ne contient que le lieu entier (Depence).
+  - « Plan coté vu de dessus » : facultatif. DXF de préférence (un DWG s'enregistre en DXF),
+    sinon PDF ou image : l'application fait alors pointer deux points dont on connaît la distance
+    (chaque clic s'affine dans une loupe). Le plan est calé tout seul sur le scan ; il corrige
+    l'échelle de la capture et aligne le modèle propre (murs, gradins, scène, régie) sur ses
+    traits, avant l'export vers Blender et Depence. Désaccords plan / scan : dans le rapport.
+  - Icône : les paquets .vcap s'ouvrent dans Venue Capture par double-clic (Mac). Windows :
+    bouton « Associer les .vcap » (une fois, pour votre compte seulement).
   - « Réglages .toml » : facultatif, mêmes réglages que defaults.toml (voir README du traitement).
     Un vcap.toml (ou un ancien ledcap.toml) placé dans le dossier de capture est toujours lu.
   - Les anciens paquets .ledcap (avant la 0.6.0) restent lus.

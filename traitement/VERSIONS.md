@@ -7,12 +7,12 @@ Les documents (fiche, mires) prennent une lettre de révision (rév. A, B, C…)
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
 | Add-on Blender `ledwall_extension` | 0.11.0 | format .vcap 1 (et ancien .ledcap), paquets « mur_led » et « lieu » (points d'accroche, plan coté et modèle détaillé lus) ; extension depuis le scan détaillé ; éclairages animés au BPM, barres LED pixel-mappées |
-| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.8.4 | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence) ; lit encore les anciens .ledcap et ledcap.toml |
-| Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
+| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.9.0 | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
+| Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, plan_lignes.json, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M2 rév. A (8 mires : n° 1-6 A3 carré 50 mm, n° 7-8 A4 carré 35 mm) | moteur ≥ 0.8.2 ; n° 1-2 = mires A3 de M1 rév. A ; M1 A4 retirée |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.6.4 | embarque le moteur vcap 0.8.4 ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
-| Venue Capture, app iPhone (ex « Capture LED Wall ») | 0.7.1 (compilée, pas encore essayée sur iPhone) | écrit le format de capture 2 (champs LiDAR ajoutés), lu par le moteur ≥ 0.3.0 ; confiance et pose LiDAR utilisées par ≥ 0.5.0 ; couverture_lieu.json lue et reprise.json écrit par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0 |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.7.0 | embarque le moteur vcap 0.9.0 ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+| Venue Capture, app iPhone (ex « Capture LED Wall ») | 0.7.2 build 12 (icône C4 ; compilée, pas encore essayée sur iPhone) | écrit le format de capture 2 (champs LiDAR ajoutés), lu par le moteur ≥ 0.3.0 ; confiance et pose LiDAR utilisées par ≥ 0.5.0 ; couverture_lieu.json lue et reprise.json écrit par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0 |
 
 ## Historique
 
@@ -29,6 +29,34 @@ Les documents (fiche, mires) prennent une lettre de révision (rév. A, B, C…)
   effets en boucle sur un BPM de base (pulse, chenillard, strobe, fondu, balayage, couleur, fixe),
   boucle calée sur un nombre de temps ; export Resolume nommé `_<bpm>bpm_<temps>temps` (BPM Sync
   dans Resolume). Panneau rendu renuméroté « 6 ». PR 6 du dépôt Venue-Capture.
+
+### 2026-12-09 (plan coté avant Blender et Depence, icône)
+- Moteur vcap 0.9.0 / application bureau 0.7.0 (demande d'Arthur : le plan coté doit servir
+  avant Blender, pour un export parfait vers Depence) :
+  - plan lu en **traits** : DXF (ezdxf ; unité du fichier, calques de cotes/textes/hachures
+    ignorés, blocs éclatés), PDF ou image (détecteur de segments LSD, échelle par deux points
+    pointés ou 1/N) ; un DWG s'enregistre en DXF ;
+  - **calage automatique** sur le scan, sans coins à pointer : recherche globale (quart de tour,
+    échelle à 0,25 % près, translation par corrélation FFT de la vue de dessus des surfaces
+    verticales) puis affinage point-droite robuste ; plan rejeté si moins de 25 % des murs du
+    scan tombent sur ses traits (`accord_min_pct`) ;
+  - le plan fait foi pour l'échelle (`recaler_echelle`, ±5 %) : la capture est recalée AVANT
+    tout export ; paquet : `plan.png` posé au sol (add-on, inchangé) et `plan_lignes.json`
+    (traits en repère salle) ;
+  - **modèle propre aimanté au plan** (`[modele_propre] plan_*`) : murs (si plan et scan
+    s'accordent à 10 cm, sinon désaccord signalé), nez des rangs et giron, fond du dernier rang,
+    joues et allées des gradins, bords des plateformes ; traits du plan exportés en rubans au
+    sol (objet « Plan coté ») ; section « Plan coté » du rapport ;
+  - ligne de commande `--plan FICHIER [--plan-echelle x1,y1,x2,y2,m]`, aussi avec
+    `--modele-propre` (calage complet sur le maillage) ;
+  - application : ligne « Plan coté vu de dessus », pointage de l'échelle d'un PDF/image en deux
+    clics affinés à la loupe ;
+  - essais : `tests/plan_test.py` (arène, scan faux de 1,5 %, bruit 1,5 cm, 100 trous) : échelle
+    retrouvée à 0,001 % (DXF), témoins à 0,1 cm (DXF) / 4 cm (image 1/100 à 200 dpi) ; modèle
+    propre : écarts max sans plan 9 cm (coursive), 1,4 cm (nez) → avec plan 0,1 cm et 0,0 cm.
+- Icône Venue Capture (choix C4) : app iPhone 0.7.2 build 12 (AppIcon), application bureau
+  (Mac .icns, Windows .ico), icône des paquets .vcap (Mac : type de document déclaré ;
+  Windows : bouton « Associer les .vcap », clés de l'utilisateur seulement).
 
 ### 2026-12-09 (avancement du traitement)
 - Moteur vcap 0.8.4 / application bureau 0.6.4 (demande d'Arthur) : **avancement** en 12 étapes
