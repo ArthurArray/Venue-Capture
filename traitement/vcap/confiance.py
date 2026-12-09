@@ -18,6 +18,12 @@ Sorties : verdict par partie (sol, murs, plafond, volumes), modèle coloré par 
 (glb, couleurs de sommets), cartes vues de dessus et du dessous, planches des témoins, et
 liste des zones à reprendre (reprise.json), en repère salle et dans les repères AR de l'app
 pour la reprise sur place.
+
+Lieu complexe (vcap ≥ 0.10.0 : arène, Zénith, murs multiples ou en arc, gradins tout autour) :
+les parties et les trous ne supposent plus une boîte. Les murs sont le pourtour du lieu,
+tranche de hauteur par tranche de hauteur (ce qu'on touche en venant de l'extérieur) ; les
+trous sont les directions par lesquelles on « voit dehors » depuis des points où l'on peut
+se tenir dans le lieu (sol, gradins, coursives), en lançant des rayons dans le modèle.
 """
 import json
 import os
@@ -78,6 +84,173 @@ def parties(P, dims, e=0.06):
     lab[P[:, 2] < e] = "sol"
     lab[P[:, 2] > H - e] = "plafond"
     return lab
+
+
+def parties_lieu(P, dims, pourtour, e=0.06):
+    """Comme parties(), sans boîte : murs = pourtour du lieu (lieu complexe)."""
+    H = dims["height"]
+    lab = np.full(len(P), "volumes", object)
+    lab[pourtour.est_mur(P)] = "murs"
+    lab[P[:, 2] < e] = "sol"
+    lab[P[:, 2] > H - e] = "plafond"
+    return lab
+
+
+class Pourtour:
+    """Pourtour d'un lieu de forme quelconque, par tranches de hauteur (vcap ≥ 0.10.0).
+
+    Dans chaque tranche, la surface du modèle est rasterisée vue de dessus (cellules de
+    cell_m), les petites ouvertures fermées (fermeture_m), puis l'extérieur est rempli depuis
+    le bord : un point est sur un mur s'il est à moins de marge_m de l'extérieur. Murs
+    multiples, en angle, en arc de cercle : tous reconnus, sans supposer une boîte."""
+
+    def __init__(self, V, F, dims, cell_m=0.10, tranche_m=0.5, fermeture_m=0.5, marge_m=0.20, rng=None):
+        W, H = dims["width"], dims["height"]
+        self.c, self.t = cell_m, tranche_m
+        lo = np.array([min(-W / 2, float(V[:, 0].min())), min(0.0, float(V[:, 1].min()))])
+        hi = np.array([max(W / 2, float(V[:, 0].max())), max(dims["depth"], float(V[:, 1].max()))])
+        self.lo = lo - 3 * cell_m
+        self.nx = int(np.ceil((hi[0] - self.lo[0]) / cell_m)) + 4
+        self.ny = int(np.ceil((hi[1] - self.lo[1]) / cell_m)) + 4
+        self.nz = max(1, int(np.ceil(max(H, float(V[:, 2].max())) / tranche_m)))
+        S, _ = echantillons(V, F, cell_m * 0.7, max_n=8_000_000, rng=rng)
+        ix = np.clip(((S[:, 0] - self.lo[0]) / cell_m).astype(np.int64), 0, self.nx - 1)
+        iy = np.clip(((S[:, 1] - self.lo[1]) / cell_m).astype(np.int64), 0, self.ny - 1)
+        iz = np.clip((S[:, 2] / tranche_m).astype(np.int64), 0, self.nz - 1)
+        kf = max(1, int(round(fermeture_m / cell_m))) | 1
+        km = 2 * max(1, int(round(marge_m / cell_m))) + 1
+        self.dehors = np.zeros((self.nz, self.ny, self.nx), bool)
+        self.mur = np.zeros((self.nz, self.ny, self.nx), bool)
+        for k in range(self.nz):
+            occ = np.zeros((self.ny, self.nx), np.uint8)
+            sel = iz == k
+            occ[iy[sel], ix[sel]] = 1
+            occ = cv2.morphologyEx(occ, cv2.MORPH_CLOSE, np.ones((kf, kf), np.uint8))
+            libre = (occ == 0).astype(np.uint8)
+            n, lab = cv2.connectedComponents(libre, connectivity=4)
+            bord = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
+            bord = bord[bord > 0]
+            dehors = np.isin(lab, bord) & (libre > 0)
+            self.dehors[k] = dehors
+            self.mur[k] = (cv2.dilate(dehors.astype(np.uint8), np.ones((km, km), np.uint8)) > 0) & ~dehors
+
+    def _idx(self, P):
+        ix = ((P[:, 0] - self.lo[0]) / self.c).astype(np.int64)
+        iy = ((P[:, 1] - self.lo[1]) / self.c).astype(np.int64)
+        iz = np.clip((P[:, 2] / self.t).astype(np.int64), 0, self.nz - 1)
+        ok = (ix >= 0) & (iy >= 0) & (ix < self.nx) & (iy < self.ny)
+        return ix.clip(0, self.nx - 1), iy.clip(0, self.ny - 1), iz, ok
+
+    def est_mur(self, P):
+        ix, iy, iz, ok = self._idx(P)
+        return ~ok | self.mur[iz, iy, ix]
+
+    def est_dehors(self, P):
+        ix, iy, iz, ok = self._idx(P)
+        return ~ok | self.dehors[iz, iy, ix]
+
+
+def directions_sphere(n):
+    """n directions réparties sur la sphère (spirale de Fibonacci)."""
+    i = np.arange(n) + 0.5
+    z = 1 - 2 * i / n
+    r = np.sqrt(np.maximum(0, 1 - z * z))
+    a = np.pi * (1 + 5 ** 0.5) * i
+    return np.stack([r * np.cos(a), r * np.sin(a), z], 1)
+
+
+def trous_rayons(V, F, dims, cc, pourtour=None, rng=None):
+    """Trous du modèle d'un lieu de forme quelconque (vcap ≥ 0.10.0).
+
+    Le modèle est rasterisé en cubes de trous_rayons_cellule_m (épaissis d'un cube : une
+    fente plus fine ne compte pas). Des points « où l'on peut se tenir » sont tirés dans le
+    lieu (hauteur d'œil au-dessus d'un dessus : terrain, gradins, coursives, scène), et de
+    chacun on lance trous_rayons_directions rayons : un rayon qui sort du lieu sans rien
+    toucher passe par un trou. Part des rayons qui sortent, par direction : vers le bas (sol),
+    vers le haut (plafond), à l'horizontale (murs). Sans toit du tout (au-delà de
+    plein_air_pct % des rayons montants qui sortent), le lieu est dit en plein air et le
+    plafond n'est pas compté. Position d'un trou : le long du rayon, à la distance médiane
+    où les rayons voisins touchent le modèle.
+    Renvoie (pourcentages par partie, centres des trous, partie de chaque trou, infos)."""
+    rng = rng or np.random.default_rng(0)
+    c = cc.get("trous_rayons_cellule_m", 0.15)
+    W, H, D = dims["width"], dims["height"], dims["depth"]
+    lo = np.array([min(-W / 2, V[:, 0].min()), min(0.0, V[:, 1].min()), min(0.0, V[:, 2].min())]) - 2 * c
+    hi = np.array([max(W / 2, V[:, 0].max()), max(D, V[:, 1].max()), max(H, V[:, 2].max())]) + 2 * c
+    n3 = np.ceil((hi - lo) / c).astype(np.int64)
+    S, _ = echantillons(V, F, c * 0.5, max_n=12_000_000, rng=rng)
+    ii = np.clip(((S - lo) / c).astype(np.int64), 0, n3 - 1)
+    occ = np.zeros(tuple(n3), bool)
+    occ[ii[:, 0], ii[:, 1], ii[:, 2]] = True
+    del S, ii
+    d = occ.copy()
+    for ax in range(3):
+        d[(slice(None),) * ax + (slice(1, None),)] |= occ[(slice(None),) * ax + (slice(None, -1),)]
+        d[(slice(None),) * ax + (slice(None, -1),)] |= occ[(slice(None),) * ax + (slice(1, None),)]
+    occ = d
+    # points où l'on peut se tenir : dessus d'une surface, libre sur hauteur_libre_m au-dessus
+    oeil = cc.get("trous_rayons_oeil_m", 1.6)
+    m = int(np.ceil(1.8 / c))
+    dessus = occ[:, :, :-1] & ~occ[:, :, 1:]
+    ok = dessus.copy()
+    for j in range(1, m + 1):
+        sh = np.zeros_like(ok)
+        sh[:, :, :-j] = ~occ[:, :, 1 + j:]
+        ok &= sh
+    cand = np.argwhere(ok)
+    infos = dict(cellule_m=c)
+    if not len(cand):
+        return {}, np.zeros((0, 3)), np.zeros(0, object), dict(infos, origines=0)
+    O = lo + (cand + [0.5, 0.5, 1.0]) * c + [0, 0, oeil]
+    if pourtour is not None:
+        O = O[~pourtour.est_dehors(O)]
+    # un point par case de 2 m, puis tirage
+    _, first = np.unique(np.floor(O / 2.0).astype(np.int64), axis=0, return_index=True)
+    O = O[first]
+    nmax = int(cc.get("trous_rayons_origines", 48))
+    if len(O) > nmax:
+        O = O[rng.choice(len(O), nmax, replace=False)]
+    Dir = directions_sphere(int(cc.get("trous_rayons_directions", 1200)))
+    pas = c / 2
+    tmax = float(np.linalg.norm(hi - lo))
+    t = np.arange(c, tmax, pas)
+    voisins = np.argsort(-(Dir @ Dir.T), 1)[:, 1:13]
+    classe = np.where(Dir[:, 2] < -0.5, 0, np.where(Dir[:, 2] > 0.5, 1, 2))
+    noms = np.array(["sol", "plafond", "murs"], object)
+    sortis = np.zeros(3)
+    total = np.zeros(3)
+    pts, labs = [], []
+    for o in O:
+        dist = np.full(len(Dir), np.inf)
+        esc = np.zeros(len(Dir), bool)
+        for a in range(0, len(Dir), 200):
+            dd = Dir[a:a + 200]
+            q = o[None, None, :] + dd[:, None, :] * t[None, :, None]
+            g = ((q - lo) / c).astype(np.int64)
+            dedans = np.all((g >= 0) & (g < n3), axis=2)
+            gc = np.minimum(np.maximum(g, 0), n3 - 1)
+            touche = occ[gc[..., 0], gc[..., 1], gc[..., 2]] & dedans
+            hit = touche.any(1)
+            k = touche.argmax(1)
+            dist[a:a + 200] = np.where(hit, t[k], np.inf)
+            esc[a:a + 200] = ~hit
+        np.add.at(sortis, classe[esc], 1)
+        np.add.at(total, classe, 1)
+        for i in np.nonzero(esc)[0]:
+            dv = dist[voisins[i]]
+            dv = dv[np.isfinite(dv)]
+            if len(dv) >= 3:
+                pts.append(o + Dir[i] * float(np.median(dv)))
+                labs.append(noms[classe[i]])
+    pct = {str(noms[i]): round(float(sortis[i] / max(total[i], 1) * 100), 1) for i in range(3)}
+    P_t = np.array(pts) if pts else np.zeros((0, 3))
+    L_t = np.array(labs, object) if labs else np.zeros(0, object)
+    plein_air = pct["plafond"] >= cc.get("plein_air_pct", 80.0)
+    if plein_air:
+        pct.pop("plafond")
+        P_t, L_t = P_t[L_t != "plafond"], L_t[L_t != "plafond"]
+    infos.update(origines=int(len(O)), directions=int(len(Dir)), plein_air=bool(plein_air))
+    return pct, P_t, L_t, infos
 
 
 def echantillons(V, F, pas_m, max_n=4_000_000, rng=None):
@@ -409,7 +582,7 @@ def ecrire_glb(path, V, F, cls):
     m.export(path)
 
 
-def carte(V, F, cls, dims, vue, px_m=0.01, max_px=2400, P_trous=None, cell_trous=0.1):
+def carte(V, F, cls, dims, vue, px_m=0.01, max_px=2400, P_trous=None, cell_trous=0.1, lab_trous=None):
     """Vue orthographique colorée par la confiance : « dessus » (plafond retiré) ou
     « dessous » (plafond seul, vu d'en bas). Les trous du sol (ou du plafond) en gris foncé."""
     W, H, D = dims["width"], dims["height"], dims["depth"]
@@ -456,8 +629,11 @@ def carte(V, F, cls, dims, vue, px_m=0.01, max_px=2400, P_trous=None, cell_trous
         cov[fill] = 255
     # trous de la face vue (sol pour « dessus », plafond pour « dessous »)
     if P_trous is not None and len(P_trous):
-        zt = 0.0 if vue == "dessus" else H
-        T = P_trous[np.abs(P_trous[:, 2] - zt) < 1e-6]
+        if lab_trous is not None:   # lieu complexe : trous trouvés par les rayons
+            T = P_trous[lab_trous == ("sol" if vue == "dessus" else "plafond")]
+        else:
+            zt = 0.0 if vue == "dessus" else H
+            T = P_trous[np.abs(P_trous[:, 2] - zt) < 1e-6]
         hc = cell_trous / 2
         for q in T:
             x0, x1 = int((q[0] - hc + W / 2) / pm), int(np.ceil((q[0] + hc + W / 2) / pm))
@@ -478,7 +654,7 @@ def carte(V, F, cls, dims, vue, px_m=0.01, max_px=2400, P_trous=None, cell_trous
     return _texte(img, [titre, leg])
 
 
-def zones_reprise(V, cls, area_v, Pc_orphan, dims, cc, P_trous=None):
+def zones_reprise(V, cls, area_v, Pc_orphan, dims, cc, P_trous=None, pourtour=None):
     """Groupes de surface non mesurée (devinée, peu sûre, trous, points de contrôle sans
     surface), par cubes."""
     cell = cc["reprise_cellule_m"]
@@ -500,7 +676,7 @@ def zones_reprise(V, cls, area_v, Pc_orphan, dims, cc, P_trous=None):
     inv = inv.reshape(-1)
     s = np.bincount(inv, wgt, len(u))
     cen = np.stack([np.bincount(inv, P[:, i] * wgt, len(u)) for i in range(3)], 1) / np.maximum(s, 1e-12)[:, None]
-    lab = parties(cen, dims, e=cell / 2)
+    lab = parties(cen, dims, e=cell / 2) if pourtour is None else parties_lieu(cen, dims, pourtour, e=cell / 2)
     order = np.argsort(-s)
     out = []
     for i in order:
@@ -621,15 +797,25 @@ def verdict(st, ctrl, tem, cc, tr=None):
 
 
 def evaluer(V, F, P_dense_colmap, cnt, rec, frame, dims, cc, tex=None, temoins=(), pcams=None,
-            image_dir=None, load_lin=None, gains=None, out_dir=None, sims=None, src_dir=None):
+            image_dir=None, load_lin=None, gains=None, out_dir=None, sims=None, src_dir=None, lieu="salle"):
     """Contrôle complet. V en repère salle. tex = (idx, uv, tex_lin) du modèle texturé
-    (texture cuite sans les photos témoins). Écrit dans out_dir : confiance.glb, cartes,
+    (texture cuite sans les photos témoins). lieu : « salle » (boîte : parties et trous par
+    face) ou « complexe » (pourtour et rayons, sans boîte), cf. methode_lieu. Écrit dans out_dir : confiance.glb, cartes,
     planches des témoins. Renvoie le résumé (manifeste) et la liste des zones à reprendre."""
     t0 = time.time()
     os.makedirs(out_dir, exist_ok=True)
     res = {}
     area_v, _ = surfaces_sommets(V, F)
-    lab = parties(V, dims)
+    methode = cc.get("methode_lieu", "auto")
+    complexe = methode == "complexe" or (methode == "auto" and lieu == "complexe")
+    res["methode"] = "pourtour et rayons (lieu complexe)" if complexe else "boîte (salle)"
+    pourtour = None
+    if complexe:
+        pourtour = Pourtour(V, F, dims, cc.get("pourtour_cellule_m", 0.10), cc.get("pourtour_tranche_m", 0.5),
+                            cc.get("pourtour_fermeture_m", 0.5), cc.get("pourtour_marge_m", 0.20))
+        lab = parties_lieu(V, dims, pourtour)
+    else:
+        lab = parties(V, dims)
     if P_dense_colmap is not None and len(P_dense_colmap):
         Pd = frame.to_room(P_dense_colmap)
         cls, d1 = confiance_sommets(V, Pd, cnt, cc)
@@ -653,7 +839,7 @@ def evaluer(V, F, P_dense_colmap, cnt, rec, frame, dims, cc, tex=None, temoins=(
                  (Pc[:, 2] >= -mg) & (Pc[:, 2] <= H + mg)
         Pc = Pc[inside]
         dc = ecarts_controle(Pc, V, F, cc)
-        lc = parties(Pc, dims)
+        lc = parties(Pc, dims) if pourtour is None else parties_lieu(Pc, dims, pourtour)
         loin = dc > cc["controle_orphelin_cm"] / 100
         orphan = Pc[loin]
         for p in ["tout"] + PARTIES:
@@ -670,7 +856,14 @@ def evaluer(V, F, P_dense_colmap, cnt, rec, frame, dims, cc, tex=None, temoins=(
             _log(f"{ctrl['tout']['points']} points de contrôle : écart médian "
                  f"{ctrl['tout']['ecart_median_cm']} cm, {ctrl['tout']['sans_surface_pct']} % sans surface")
     res["points_controle"] = ctrl
-    tr, P_trous = trous(V, dims, cc)
+    lab_trous = None
+    if complexe:
+        tr, P_trous, lab_trous, infos = trous_rayons(V, F, dims, cc, pourtour)
+        res["trous_rayons"] = infos
+        if infos.get("plein_air"):
+            res["remarque_plafond"] = "lieu en plein air (pas de toit dans le modèle) : plafond non compté"
+    else:
+        tr, P_trous = trous(V, dims, cc)
     res["trous_pct"] = tr
     _log("trous : " + ", ".join(f"{k} {v} %" for k, v in tr.items()))
     # photos témoins
@@ -697,13 +890,15 @@ def evaluer(V, F, P_dense_colmap, cnt, rec, frame, dims, cc, tex=None, temoins=(
     v, raisons = verdict(st, ctrl, tem, cc, tr)
     res["verdict"] = v
     res["raisons"] = raisons
-    zones = zones_reprise(V, cls, area_v, orphan, dims, cc, P_trous)
+    zones = zones_reprise(V, cls, area_v, orphan, dims, cc, P_trous, pourtour)
     res["zones_a_reprendre"] = len(zones)
     # fichiers
     ecrire_glb(os.path.join(out_dir, "confiance.glb"), V, F, cls)
     ct = cc["trous_cellule_m"]
-    cv2.imwrite(os.path.join(out_dir, "carte_dessus.png"), carte(V, F, cls, dims, "dessus", P_trous=P_trous, cell_trous=ct))
-    cv2.imwrite(os.path.join(out_dir, "carte_plafond.png"), carte(V, F, cls, dims, "dessous", P_trous=P_trous, cell_trous=ct))
+    cv2.imwrite(os.path.join(out_dir, "carte_dessus.png"), carte(V, F, cls, dims, "dessus", P_trous=P_trous, cell_trous=ct,
+                                                                         lab_trous=lab_trous))
+    cv2.imwrite(os.path.join(out_dir, "carte_plafond.png"), carte(V, F, cls, dims, "dessous", P_trous=P_trous, cell_trous=ct,
+                                                                          lab_trous=lab_trous))
     res["fichiers"] = dict(modele="fidelite/confiance.glb", carte_dessus="fidelite/carte_dessus.png",
                            carte_plafond="fidelite/carte_plafond.png")
     res["duree_s"] = round(time.time() - t0, 1)

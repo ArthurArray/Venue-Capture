@@ -7,14 +7,35 @@ Les documents (fiche, mires) prennent une lettre de révision (rév. A, B, C…)
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
 | Add-on Blender `ledwall_extension` | 0.9.1 | format .vcap 1 (et ancien .ledcap), paquets « mur_led » et « lieu » (points d'accroche, plan coté et modèle détaillé lus) ; extension depuis le scan détaillé |
-| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.8.4 | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence) ; lit encore les anciens .ledcap et ledcap.toml |
+| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.10.0 (0.9.0 = plan coté, PR à part) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence) ; lit encore les anciens .ledcap et ledcap.toml |
 | Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M2 rév. A (8 mires : n° 1-6 A3 carré 50 mm, n° 7-8 A4 carré 35 mm) | moteur ≥ 0.8.2 ; n° 1-2 = mires A3 de M1 rév. A ; M1 A4 retirée |
 | Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.6.4 | embarque le moteur vcap 0.8.4 ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
-| Venue Capture, app iPhone (ex « Capture LED Wall ») | 0.7.1 (compilée, pas encore essayée sur iPhone) | écrit le format de capture 2 (champs LiDAR ajoutés), lu par le moteur ≥ 0.3.0 ; confiance et pose LiDAR utilisées par ≥ 0.5.0 ; couverture_lieu.json lue et reprise.json écrit par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0 |
+| Venue Capture, app iPhone (ex « Capture LED Wall ») | 0.8.0 build 13 (compilée, pas encore essayée sur iPhone) | écrit le format de capture 2 (champs LiDAR ajoutés), lu par le moteur ≥ 0.3.0 ; confiance et pose LiDAR utilisées par ≥ 0.5.0 ; couverture_lieu.json lue et reprise.json écrit par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0 |
 
 ## Historique
+
+### 2026-12-09 (lieux complexes : arène, Zénith)
+- Demande d'Arthur : un lieu n'est pas toujours une boîte (Zénith : plus de 4 murs, gradin,
+  partie en arc de cercle). App iPhone 0.8.0 build 13 : type de lieu « Salle » ou
+  « Lieu complexe / arène » à la création. En lieu complexe : passes Terrain (en crabe face aux
+  tribunes, 2 hauteurs), Escaliers (montée en visant le long des rangs), Coursives, Charpente ;
+  mires 6 A3 terrain + 2 A4 coursives ; bouton « Centre ici » ; couverture **par zone** (Terrain,
+  Bloc n · niveau, Charpente et plafond) au lieu des faces de la boîte ; normales locales par cube
+  (murs non plans, arcs) ; pourtour détecté par azimut ; cotes télémètre nommées par bloc.
+  capture.json : section `lieu`, couverture_lieu.json : `lieu_type`, `par_zone`.
+- Moteur vcap 0.10.0 : `[lieu] type = "auto"` (lu dans la capture). En lieu complexe, le contrôle
+  de fidélité ne suppose plus de boîte : pourtour par tranches de hauteur (`Pourtour`), trous par
+  rayons lancés depuis des points de station (plein air reconnu) ; dimensions de salle par
+  percentile du nuage ; modèle propre : faces de boîte gardées en plans seulement si appui ≥ 85 %,
+  accroches hors des parois du pourtour.
+- Essais de synthèse (`tests/synth_lieux_complexes.py`, `lieux_complexes_test.py`,
+  `simu_app_lieu_complexe.py`) : Zénith, méthode boîte 32 % des murs reconnus et faux trous ;
+  méthode pourtour 99,7 %, 0 faux trou, 5/5 trous trouvés. Arène type Espace 3000 : app simulée
+  90 % de couverture après « Compléter » guidé par zone.
+- Limites : gradin en éventail (Zénith) pas encore en marches paramétriques en arc (découpé en
+  petits blocs droits) ; une coursive au niveau du dernier rang peut compter comme un rang de plus.
 
 ### 2026-12-09 (avancement du traitement)
 - Moteur vcap 0.8.4 / application bureau 0.6.4 (demande d'Arthur) : **avancement** en 12 étapes

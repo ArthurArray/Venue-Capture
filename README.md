@@ -16,6 +16,22 @@ App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
 - `addon/` : add-on Blender LED Wall (workflow « Build add-on Blender », zip installable dans
   les artefacts du run).
 
+## Nouveautés de la 0.8 (lieux complexes : arène, Zénith)
+
+À la création d'une capture, choisir **Salle** (boîte, 4 murs) ou **Lieu complexe / arène**
+(Zénith, arène, plusieurs murs, partie en arc, gradins tout autour). En lieu complexe :
+
+- protocole en passes : Préparation (6 mires A3 sur le terrain, 2 A4 sur les coursives, bouton
+  « Centre ici » au centre du terrain), Échelle, **Terrain** (tour en crabe face aux tribunes, à
+  hauteur de poitrine puis bras levés, puis allers-retours sur le terrain), **Escaliers** (monter
+  chaque escalier de dégagement en visant le long des rangs), **Coursives** (les longer),
+  **Charpente** (depuis la coursive haute, en visant vers le haut), Compléter, Accroches ;
+- couverture **par zone** et non plus par face de boîte : Terrain, « Bloc n · niveau » (12
+  secteurs autour du centre × niveaux séparés par les coursives), Charpente et plafond. Compléter
+  propose des puces de zone et guide vers la zone en retard ;
+- normales locales par cube : les murs non plans et les arcs sont bien jugés (angle de vue) ;
+- cotes au télémètre nommées par bloc.
+
 ## 0.7.1 (build 11)
 Renommage seulement : capture.json porte `format = "vcap-capture"` et les textes de l'app
 parlent de Venue Capture et des paquets `.vcap`. Rien d'autre ne change.

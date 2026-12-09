@@ -386,6 +386,15 @@ def _surfaces_requises(planes, keys, ids_for):
                          "l'export de l'app (focale ARKit, poses AR).")
 
 
+def type_de_lieu(cap, cfg):
+    """« salle » (boîte à 4 murs) ou « complexe » (arène, Zénith…) : [lieu] type, ou en
+    « auto » le type choisi dans l'app (capture.json, lieu.type, app ≥ 0.8.0)."""
+    t = str(cfg.get("lieu", {}).get("type", "auto"))
+    if t == "auto":
+        t = str((cap.get("lieu") or {}).get("type", "salle"))
+    return "complexe" if t == "complexe" else "salle"
+
+
 def room_frame(rec, cams, cap, s, cfg):
     g = cfg["geometrie"]
     tol = math.radians(g["tolerance_angle_deg"])
@@ -431,8 +440,9 @@ def room_frame(rec, cams, cap, s, cfg):
                 vertical_method = "plan du sol"
 
     planes = {}
-    if not tagged:
-        return _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method)
+    if not tagged or type_de_lieu(cap, cfg) == "complexe":
+        return _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method,
+                                     complexe=type_de_lieu(cap, cfg) == "complexe")
 
     def fit(key, normal_ok):
         ids = ids_for(key)
@@ -495,11 +505,14 @@ def room_frame(rec, cams, cap, s, cfg):
                             plane_points={k: v["count"] for k, v in planes.items()})
 
 
-def _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method):
+def _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method, complexe=False):
     """Repère et dimensions sans surfaces étiquetées (capture sans mur LED, ou mur choisi après coup).
 
     Sol = plan horizontal le plus bas, plafond = le plus haut. Axe Y : visée de la photo
     maîtresse si elle existe (mur LED devant), sinon normale du plus grand mur.
+    Lieu complexe (arène, Zénith) : le mur le plus proche du centre est souvent le garde-corps
+    du terrain et le premier plan horizontal haut une coursive ; les dimensions sont alors
+    l'étendue entière du lieu (percentile_enveloppe du nuage, ou la paroi la plus éloignée).
     """
     g = cfg["geometrie"]
     P = np.array([p.xyz for p in rec.points3D.values()]) * s
@@ -545,12 +558,25 @@ def _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method):
         if cand:
             return (min if sign > 0 else max)(cand), "plan"
         return float(np.percentile(qa[:, coord], 99.5 if sign > 0 else 0.5)), "extrémité du nuage"
+    if complexe:
+        pe = g.get("percentile_enveloppe", 99.8)
+
+        def side(vals, c, sign, coord):  # noqa: F811  la paroi la plus éloignée, sinon l'étendue
+            ext = float(np.percentile(qa[:, coord], pe if sign > 0 else 100 - pe))
+            cand = [v for v in vals if (v - c) * sign > 0.3 and (v - ext) * sign > -0.5]
+            if cand:
+                return (max if sign > 0 else min)(cand), "paroi la plus éloignée"
+            return ext, "étendue du nuage (lieu complexe)"
     xl, ml = side(xs, centre[0], -1, 0)
     xr, mr = side(xs, centre[0], 1, 0)
     yb, mb = side(ys, centre[1], 1, 1)
     ye, me = side(ys, centre[1], -1, 1)
     z0 = float(np.median(floor[2] @ Z))
-    Hh = (min(h for h, _ in ceils) - z0) if ceils else float(np.percentile(qa[:, 2], 99.5)) - z0
+    if complexe:   # toit : le plus haut plan horizontal, ou l'étendue (plein air : haut des tribunes)
+        top = float(np.percentile(qa[:, 2], g.get("percentile_enveloppe", 99.8)))
+        Hh = max([top] + [h for h, _ in ceils]) - z0
+    else:
+        Hh = (min(h for h, _ in ceils) - z0) if ceils else float(np.percentile(qa[:, 2], 99.5)) - z0
     t = -np.array([(xl + xr) / 2, ye, z0])
     dims = dict(width=float(xr - xl), height=float(Hh), depth=float(yb - ye))
     return A, t, dims, dict(entry=me, back_wall=mb, vertical=vertical_method, axis=axis_method,
@@ -757,6 +783,9 @@ def build(cap_dir, out_path, cfg, work=None):
     work = work or tempfile.mkdtemp(prefix="vcap_")
     os.makedirs(work, exist_ok=True)
     image_dir, cap = load_capture(cap_dir, work, cfg, log)
+    cfg["lieu"]["type_effectif"] = type_de_lieu(cap, cfg)
+    if cfg["lieu"]["type_effectif"] == "complexe":
+        log("lieu complexe (arène, Zénith…) : étendue entière, contrôle sans boîte")
     chosen = cfg["lieu"].get("photo_maitresse") or ""
     if chosen:
         # mur LED choisi après la capture : une photo prise face au futur mur LED, de niveau
@@ -1049,7 +1078,8 @@ def build(cap_dir, out_path, cfg, work=None):
         av.etape("propre")
         from . import propre
         try:
-            pfiles, pres = propre.traiter(detail_VF[0], detail_VF[1], dims, pmc,
+            pfiles, pres = propre.traiter(detail_VF[0], detail_VF[1],
+                                          dict(dims, lieu=cfg["lieu"].get("type_effectif", "salle")), pmc,
                                           os.path.join(stage, "venue", "modele_propre"),
                                           cls=detail_cls, reperes=rigging, cotes=cotes)
             venue_json["propre"] = {k: f"venue/modele_propre/{v}" for k, v in pfiles.items()}
@@ -1094,7 +1124,8 @@ def build(cap_dir, out_path, cfg, work=None):
         settings={k: v for k, v in cfg.items() if not k.startswith("_")},
         settings_sources=cfg["_sources"], units="m",
         axes="X largeur centrée, Y profondeur (0 = mur d'entrée), Z haut",
-        room=dict(type="box", **{k: round(v, 4) for k, v in dims.items()}),
+        room=dict(type="box", lieu=cfg["lieu"].get("type_effectif", "salle"),
+                  **{k: round(v, 4) for k, v in dims.items()}),
         led_wall=cap.get("led_wall", cfg["lieu"]["mur_led"]) if led_mode else None,
         content="mur_led" if led_mode else "lieu",
         band_depth=band,

@@ -75,7 +75,8 @@ struct VenueLayout {
     func zone(of p: SIMD3<Float>, part: VenuePart) -> VenueZoneKey {
         if part == .sol { return VenueZoneKey(kind: .terrain, sector: -1, level: -1) }
         if part == .plafond { return VenueZoneKey(kind: .charpente, sector: -1, level: -1) }
-        if let cy = charpenteY, p.y >= cy { return VenueZoneKey(kind: .charpente, sector: -1, level: -1) }
+        // les murs du pourtour restent dans leur bloc, même au-dessus des tribunes
+        if part != .murs, let cy = charpenteY, p.y >= cy { return VenueZoneKey(kind: .charpente, sector: -1, level: -1) }
         return VenueZoneKey(kind: .bloc, sector: sector(p), level: level(p.y))
     }
 

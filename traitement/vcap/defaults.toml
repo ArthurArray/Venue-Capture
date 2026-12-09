@@ -13,6 +13,12 @@ mur_led = "mur_fond"
 # (elle devient la photo maîtresse). Vide = celle de la capture, s'il y en a une ;
 # sans photo maîtresse, le paquet ne contient que le lieu entier (Depence).
 photo_maitresse = ""
+# Type de lieu (vcap ≥ 0.10.0) : « auto » = celui choisi dans l'app (capture.json, « lieu.type »,
+# app ≥ 0.8.0 ; « salle » sinon), « salle » (boîte à 4 murs) ou « complexe » (arène, Zénith,
+# murs multiples ou courbes, gradins tout autour). En lieu complexe, les dimensions du lieu
+# sont son étendue entière (pas le mur le plus proche du centre ni la première coursive), et
+# le contrôle de fidélité ne suppose pas une boîte ([controle_fidelite] methode_lieu).
+type = "auto"
 
 [echelle]
 # Mires ChArUco imprimées : planche M2 rév. A (tools/mires_pdf.py, mires_charuco_M2.pdf).
@@ -100,6 +106,8 @@ points_min_mur_fond = 500
 points_min_plan = 150
 # Percentile de profondeur utilisé dans ce cas.
 percentile_extremite = 99.7
+# Lieu complexe ([lieu] type) : étendue du lieu = ce percentile du nuage, de chaque côté.
+percentile_enveloppe = 99.8
 
 [textures]
 # Profondeur des bandes à prolonger, devant le mur du fond (m).
@@ -293,6 +301,29 @@ trous_cellule_m = 0.10
 trous_profondeur_m = 1.0
 trous_marge_m = 0.10
 trous_max_pct = 3.0
+# Lieu complexe (vcap ≥ 0.10.0 : arène, Zénith, murs multiples ou en arc). methode_lieu :
+# « auto » (type de lieu choisi dans l'app, capture.json « lieu.type », sinon [lieu] type),
+# « salle » (boîte : parties et trous ci-dessus, par face) ou « complexe » :
+# - murs = pourtour du lieu : par tranches de pourtour_tranche_m de haut, surface rasterisée
+#   vue de dessus en cellules de pourtour_cellule_m, ouvertures de moins de pourtour_fermeture_m
+#   fermées, extérieur rempli depuis le bord ; un point à moins de pourtour_marge_m de
+#   l'extérieur est sur un mur ;
+# - trous = rayons : modèle en cubes de trous_rayons_cellule_m ; trous_rayons_origines points
+#   où l'on peut se tenir (trous_rayons_oeil_m au-dessus du terrain, des gradins, des coursives)
+#   lancent chacun trous_rayons_directions rayons ; part des rayons qui sortent du lieu sans
+#   rien toucher, vers le bas (sol), le haut (plafond) ou à l'horizontale (murs), comparée à
+#   trous_max_pct. Au-delà de plein_air_pct % de rayons montants sortis : plein air (arènes
+#   antiques), plafond non compté.
+methode_lieu = "auto"
+pourtour_cellule_m = 0.10
+pourtour_tranche_m = 0.5
+pourtour_fermeture_m = 0.5
+pourtour_marge_m = 0.20
+trous_rayons_cellule_m = 0.15
+trous_rayons_origines = 48
+trous_rayons_directions = 1200
+trous_rayons_oeil_m = 1.6
+plein_air_pct = 80.0
 # Zones à reprendre : surface non mesurée regroupée par cubes de reprise_cellule_m ; une zone
 # compte à partir de reprise_surface_min_m2 (un point de contrôle sans surface compte pour
 # reprise_poids_point_m2) ; au plus reprise_max zones.
@@ -327,6 +358,10 @@ trous_fermes_max_m2 = 3.0       # trous non vus au milieu d'un dessus, comblés 
 enveloppe_recherche_m = 0.30
 enveloppe_cellule_m = 0.25
 enveloppe_appui_min_pct = 25
+# Lieu complexe ([lieu] type) : une face de la boîte englobante ne devient une paroi plane que si
+# le scan la confirme sur au moins ce pourcentage (sinon murs en arc, obliques ou multiples :
+# gardés en maillage scanné) ; les accroches se cherchent hors du pourtour réel du lieu.
+enveloppe_appui_min_complexe_pct = 85
 enveloppe_contradiction_max_pct = 10
 enveloppe_au_dela_m = 0.15
 # gradins
