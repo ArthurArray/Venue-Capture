@@ -135,5 +135,33 @@
     "raccord_vertical_m": 0.3,
     "plafond_au_dessus_m": 0.3,
     "_aide": "Lieux sur plusieurs hauteurs (app 0.6.0). Saut du suivi : si la caméra se déplace de plus de saut_suivi_m entre deux images (impossible à pied, ARKit s'est recalé), le déclenchement est suspendu pendant pause_apres_saut_s et l'app prévient. Raccord : en passes Liaison, Marche et Compléter, une photo est prise à chaque changement de hauteur de raccord_vertical_m (escalier, gradins) pour relier les niveaux au traitement. Plafond : un plan horizontal est un plafond s'il était à plus de plafond_au_dessus_m au-dessus du téléphone quand il a été détecté (une marche, la scène ou un balcon ne le sont plus) ; le sol du lieu est le plus grand plan horizontal vu d'au-dessus."
+  },
+
+  "lieu_complexe": {
+    "secteurs": 12,
+    "noms_secteurs": [],
+    "zone_cubes_min": 15,
+    "coursive_hauteur_min_m": 2.0,
+    "coursive_surface_min_m2": 3.0,
+    "coursive_largeur_min_m": 1.2,
+    "niveaux_regroupement_m": 0.8,
+    "charpente_epaisseur_m": 2.5,
+    "charpente_au_dessus_coursive_m": 4.0,
+    "enveloppe_marge_m": 0.6,
+    "enveloppe_secteur_deg": 5.0,
+    "normales_points_min": 6,
+    "normales_planeite_max": 0.15,
+    "tours_ecart_max_m": 8.0,
+    "tours_tolerance_m": 1.0,
+    "tours_terrain_recul_m": 4.0,
+    "auto_gradins_hauteur_m": 2.5,
+    "auto_murs_tolerance_deg": 12.0,
+    "auto_portee_salle_max_m": 40.0,
+    "auto_hauteur_salle_max_m": 14.0,
+    "face_cos_min": 0.3,
+    "escalier_denivele_min_m": 2.0,
+    "long_des_rangs_cos_max": 0.5,
+    "charpente_visee_min_deg": 30.0,
+    "_aide": "Lieu complexe (app 0.8.0) : arène, Zénith, palais des sports. La couverture se lit par zone : « Terrain » (sol principal), « Charpente et plafond » (au-dessus de ceiling - charpente_epaisseur_m, ou sans plafond détecté, plus de charpente_au_dessus_coursive_m au-dessus de la coursive la plus haute) et des blocs : secteurs autour du centre (secteurs parts égales, bloc 1 droit devant au démarrage ou à « Centre ici », sens des aiguilles d'une montre ; noms_secteurs remplace les numéros) × niveaux (coursives = plans horizontaux d'au moins coursive_surface_min_m2 et coursive_largeur_min_m de large (une marche de gradin est plus étroite) à plus de coursive_hauteur_min_m au-dessus du sol, regroupés à niveaux_regroupement_m, et hauteurs des photos de la passe Tours). Une zone de moins de zone_cubes_min cubes n'est pas listée. Murs non plans ou multiples : un cube est un mur s'il est sur le pourtour (à moins de enveloppe_marge_m du cube le plus éloigné du centre, par tranche de enveloppe_secteur_deg et de 1 m de haut) et localement vertical ; sa normale vient de ses points AR (au moins normales_points_min, planéité = plus petite / moyenne valeur propre ≤ normales_planeite_max). Passes : Tours = tour 1 sur le terrain (à tours_terrain_recul_m ou plus du bord intérieur des tribunes du bloc), tour 2 au bas des gradins (les deux en visée vers les tribunes si cos ≥ face_cos_min), puis un par coursive, photo comptée pour un tour à tours_tolerance_m près de sa hauteur ; un tour conseillé est ajouté entre deux niveaux ou au-dessus du dernier tant que l'écart dépasse tours_ecart_max_m (haut des tribunes = 95e centile des cubes de gradins) ; Escaliers = bloc fait après escalier_denivele_min_m de dénivelé, visée le long des rangs si |cos(visée, rayon)| ≤ long_des_rangs_cos_max ; Charpente = visée à plus de charpente_visee_min_deg vers le haut. Choix automatique du type (par défaut) : lieu complexe sauf si la préparation montre un sol, au moins 3 murs plans de 4 m² selon 2 directions perpendiculaires (à auto_murs_tolerance_deg près) et aucun signe de lieu complexe : coursive, gradins montant à plus de auto_gradins_hauteur_m, plus de 2 directions de murs, sol de plus de auto_portee_salle_max_m, plafond à plus de auto_hauteur_salle_max_m. Un signe de lieu complexe fige le choix ; sinon il se fige en quittant la préparation."
   }
 }

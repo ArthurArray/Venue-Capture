@@ -76,6 +76,33 @@ struct VenueVoxel {
     var detail: Float = -1
     /// Points LiDAR tombés dedans (mode LiDAR : profondeur mesurée, enregistrée).
     var lidar: Int = 0
+    /// Moments des points (relatifs au centre du cube) : normale locale des murs courbes,
+    /// des murs multiples et des gradins (lieu complexe, app ≥ 0.8.0).
+    var mSum = SIMD3<Float>(0, 0, 0)
+    var mSq = SIMD3<Float>(0, 0, 0)     // xx, yy, zz
+    var mCross = SIMD3<Float>(0, 0, 0)  // xy, xz, yz
+    var mCount = 0
+    /// Normale locale (nil : trop peu de points ou cube non plan : marche, siège, angle).
+    var normal: SIMD3<Float>?
+
+    mutating func addMoment(_ d: SIMD3<Float>) {
+        mCount += 1
+        mSum += d
+        mSq += d * d
+        mCross += SIMD3(d.x * d.y, d.x * d.z, d.y * d.z)
+    }
+
+    /// Normale du plan moyen des points du cube, s'ils sont assez plans.
+    func fittedNormal(minPoints: Int, planarityMax: Float) -> SIMD3<Float>? {
+        guard mCount >= minPoints else { return nil }
+        let n = Float(mCount)
+        let m = mSum / n
+        let sq = mSq / n - m * m
+        let cr = mCross / n - SIMD3(m.x * m.y, m.x * m.z, m.y * m.z)
+        let c = simd_float3x3(SIMD3(sq.x, cr.x, cr.y), SIMD3(cr.x, sq.y, cr.z), SIMD3(cr.y, cr.z, sq.z))
+        guard let e = smallestEigen(c), e.mid > 1e-4 else { return nil }   // étalé sur ≥ 1 cm
+        return max(0, e.min) <= planarityMax * e.mid ? e.vector : nil
+    }
 
     var known: Bool { support > 0 }
 
@@ -139,8 +166,16 @@ final class VenueCoverage {
     /// Reprise (app ≥ 0.6.0) : voxels à refaire, avec le numéro de la première photo qui compte
     /// pour eux (les photos d'avant l'import sont ignorées pour ces voxels).
     private(set) var redo: [SIMD3<Int32>: Int] = [:]
+    /// Lieu complexe (app ≥ 0.8.0) : murs reconnus sur le pourtour (multiples, courbes), normales
+    /// locales pour l'angle de visée, zones par bloc et niveau. nil : salle « boîte », comme avant.
+    var layout: VenueLayout?
+    var complexRules: CaptureSettings.LieuComplexe?
+    /// Pourtour : rayon du cube le plus éloigné du centre, par tranche d'azimut et de hauteur.
+    private var envelope: [SIMD2<Int32>: Float] = [:]
 
     init(rules: VenueRules) { self.rules = rules }
+
+    var isComplex: Bool { layout != nil && complexRules != nil }
 
     func key(_ p: SIMD3<Float>) -> SIMD3<Int32> {
         SIMD3(Int32(floor(p.x / rules.voxel)), Int32(floor(p.y / rules.voxel)), Int32(floor(p.z / rules.voxel)))
@@ -182,7 +217,7 @@ final class VenueCoverage {
             } } }
             var v = voxels[kc] ?? VenueVoxel()
             v.support = max(v.support, rules.pointsMin)
-            v.part = classify(center(kc))
+            v.part = classify(center(kc), v)
             voxels[kc] = v
         }
         for k in Array(voxels.keys) where redo[k] != nil {
@@ -198,13 +233,20 @@ final class VenueCoverage {
     /// Ajoute des points de matière. Un voxel qui devient valide est confronté aux photos
     /// déjà prises : il hérite de leur couverture.
     func addPoints(_ pts: [SIMD3<Float>], lidar: Bool = false) {
+        let cr = complexRules
         for p in pts {
             let k = key(p)
             var v = voxels[k] ?? VenueVoxel()
             v.support += 1
             if lidar && lidarRecorded { v.lidar += 1 }
+            if let cr = cr {
+                v.addMoment(p - center(k))
+                if v.mCount >= cr.normales_points_min, v.mCount % 4 == 0 || v.mCount == cr.normales_points_min {
+                    v.normal = v.fittedNormal(minPoints: cr.normales_points_min, planarityMax: Float(cr.normales_planeite_max))
+                }
+            }
             if v.support == rules.pointsMin {
-                v.part = classify(center(k))
+                v.part = classify(center(k), v)
                 for d in depths where (redo[k] ?? 0) <= d.photo {
                     observe(&v, at: center(k), from: d, occlusion: true)
                 }
@@ -216,32 +258,134 @@ final class VenueCoverage {
 
     func isValid(_ v: VenueVoxel) -> Bool { v.support >= rules.pointsMin }
 
-    func classify(_ p: SIMD3<Float>) -> VenuePart {
+    func classify(_ p: SIMD3<Float>, _ v: VenueVoxel? = nil) -> VenuePart {
         if let f = floorY, p.y < f + 0.3 { return .sol }
         if let c = ceilingY, p.y > c - 0.4 { return .plafond }
         for (c, n) in walls where abs(simd_dot(p - c, n)) < 0.3 { return .murs }
+        if isComplex, onEnvelope(p, normal: v?.normal) { return .murs }
         return .volumes
     }
 
+    /// Tranche du pourtour (azimut, hauteur 1 m) d'un point.
+    private func envelopeKey(_ p: SIMD3<Float>, _ l: VenueLayout, _ cr: CaptureSettings.LieuComplexe) -> SIMD2<Int32> {
+        let w = Float(max(1, cr.enveloppe_secteur_deg)) * .pi / 180
+        return SIMD2(Int32(floor((l.azimuth(p) + .pi) / w)), Int32(floor(p.y)))
+    }
+
+    /// Mur du pourtour : le plus loin du centre dans sa tranche, et vertical (ou sans normale
+    /// fiable mais très près du bord). Reconnaît les murs multiples, en angle et en arc.
+    private func onEnvelope(_ p: SIMD3<Float>, normal: SIMD3<Float>?) -> Bool {
+        guard let l = layout, let cr = complexRules else { return false }
+        guard let rmax = envelope[envelopeKey(p, l, cr)] else { return false }
+        let r = simd_length(SIMD2(p.x - l.center.x, p.z - l.center.y))
+        guard r >= rmax - Float(cr.enveloppe_marge_m), r > 2 else { return false }
+        if let n = normal { return abs(n.y) < 0.35 }
+        return r >= rmax - rules.voxel
+    }
+
     /// Normale d'un sol, plafond ou mur (nil pour les volumes : gradins, objets).
-    func surfaceNormal(_ p: SIMD3<Float>, part: VenuePart) -> SIMD3<Float>? {
+    /// Lieu complexe : normale locale des points pour les murs hors plans ARKit (courbes,
+    /// en biais) et pour les volumes plans (dessus des coursives, contremarches larges).
+    func surfaceNormal(_ p: SIMD3<Float>, part: VenuePart, voxel: VenueVoxel? = nil) -> SIMD3<Float>? {
         switch part {
         case .sol: return SIMD3(0, 1, 0)
         case .plafond: return SIMD3(0, -1, 0)
         case .murs:
             for (c, n) in walls where abs(simd_dot(p - c, n)) < 0.3 { return n }
-            return nil
-        case .volumes: return nil
+            return isComplex ? voxel?.normal : nil
+        case .volumes: return isComplex ? voxel?.normal : nil
         }
     }
 
+    /// Recalcule le pourtour (lieu complexe) puis le rôle de chaque cube.
     func reclassify() {
+        if let l = layout, let cr = complexRules {
+            var env: [SIMD2<Int32>: Float] = [:]
+            for (k, v) in voxels where isValid(v) {
+                let p = center(k)
+                if let f = floorY, p.y < f + 0.3 { continue }
+                if let c = ceilingY, p.y > c - 0.4 { continue }
+                let r = simd_length(SIMD2(p.x - l.center.x, p.z - l.center.y))
+                let ek = envelopeKey(p, l, cr)
+                if r > (env[ek] ?? 0) { env[ek] = r }
+            }
+            envelope = env
+        } else {
+            envelope = [:]
+        }
         for k in Array(voxels.keys) {
             var v = voxels[k]!
             guard isValid(v) else { continue }
-            let part = classify(center(k))
+            let part = classify(center(k), v)
             if part != v.part { v.part = part; voxels[k] = v; dirty = true }
         }
+    }
+
+    /// Avancement par zone (lieu complexe) : terrain, blocs × niveaux, charpente.
+    func zoneStats() -> [VenueZoneStat] {
+        guard let l = layout else { return [] }
+        var by: [VenueZoneKey: VenueZoneStat] = [:]
+        for (k, v) in voxels where isValid(v) {
+            let p = center(k)
+            let z = l.zone(of: p, part: v.part)
+            var s = by[z] ?? VenueZoneStat(key: z, name: l.name(z))
+            s.total += 1
+            s.sum += p
+            if state(v) == .ok { s.ok += 1 }
+            by[z] = s
+        }
+        let minN = complexRules?.zone_cubes_min ?? 15
+        return by.values.filter { $0.total >= minN }.sorted {
+            ($0.key.kind.rawValue, $0.key.level, $0.key.sector) < ($1.key.kind.rawValue, $1.key.level, $1.key.sector)
+        }
+    }
+
+    /// Haut des tribunes (y) : 95e centile des cubes de gradins (blocs, hors murs et plafond).
+    func tribuneTopY(layout l: VenueLayout, minVoxels: Int = 30) -> Float? {
+        var ys: [Float] = []
+        for (k, v) in voxels where isValid(v) && v.part != .murs && v.part != .plafond {
+            let p = center(k)
+            if l.zone(of: p, part: v.part).kind == .bloc { ys.append(p.y) }
+        }
+        guard ys.count >= minVoxels else { return nil }
+        ys.sort()
+        return ys[min(ys.count - 1, Int(Float(ys.count) * 0.95))]
+    }
+
+    /// Bord intérieur des tribunes, par secteur : distance au centre des premiers cubes de gradins
+    /// (5e centile des cubes de blocs au-dessus du sol, hors murs et plafond) ; nil si inconnu.
+    func tribuneInnerRadius(layout l: VenueLayout, minVoxels: Int = 10) -> [Float?] {
+        var r = Array(repeating: [Float](), count: l.sectors)
+        let fy = floorY ?? -.infinity
+        for (k, v) in voxels where isValid(v) && v.part != .murs && v.part != .plafond {
+            let p = center(k)
+            guard p.y > fy + 0.3, l.zone(of: p, part: v.part).kind == .bloc else { continue }
+            r[l.sector(p)].append(l.radialDistance(p))
+        }
+        return r.map { a in
+            guard a.count >= minVoxels else { return nil }
+            let s = a.sorted()
+            return s[Int(Float(s.count) * 0.05)]
+        }
+    }
+
+    /// Milieu (x, z) du sol principal vu par l'AR (centre du terrain), s'il est assez grand.
+    func floorCenter(minVoxels: Int) -> SIMD2<Float>? {
+        var lo = SIMD2<Float>(.infinity, .infinity), hi = -lo
+        var n = 0
+        for (k, v) in voxels where isValid(v) && v.part == .sol {
+            let p = center(k)
+            lo = simd_min(lo, SIMD2(p.x, p.z))
+            hi = simd_max(hi, SIMD2(p.x, p.z))
+            n += 1
+        }
+        return n >= minVoxels ? (lo + hi) / 2 : nil
+    }
+
+    /// Le cube appartient-il à la zone ?
+    func inZone(_ k: SIMD3<Int32>, _ v: VenueVoxel, _ z: VenueZoneKey) -> Bool {
+        guard let l = layout else { return true }
+        return l.zone(of: center(k), part: v.part) == z
     }
 
     /// Profondeur grossière d'une photo, à partir des voxels connus (z-buffer à petite résolution).
@@ -311,7 +455,7 @@ final class VenueCoverage {
         // sol, plafond, mur vus trop en biais : la stéréo ne les mesure pas (mesuré sur la salle
         // de synthèse : plafond vert reconstruit à 87 % sans ce critère, 94 % avec)
         var frontal = true
-        if let n = surfaceNormal(p, part: v.part) {
+        if let n = surfaceNormal(p, part: v.part, voxel: v) {
             frontal = abs(simd_dot(simd_normalize(cam.position - p), n)) >= rules.cosIncidenceMin
         }
         if gsd <= rules.gsdMax && frontal {
@@ -355,7 +499,7 @@ final class VenueCoverage {
                   proj.2 / cam.fx * 1000 <= rules.gsdMax else { continue }
             // surface unie : une vue de plus n'aide que de bien plus près (le motif apparaît)
             if state(v) == .lisse, proj.2 / cam.fx * 1000 > 0.6 * v.bestGsdMm { continue }
-            if let n = surfaceNormal(p, part: v.part),
+            if let n = surfaceNormal(p, part: v.part, voxel: v),
                abs(simd_dot(simd_normalize(cam.position - p), n)) < rules.cosIncidenceMin { continue }
             if let zb = d.depth(proj.0, proj.1) {
                 let along = -(cam.transform.inverse * SIMD4<Float>(p, 1)).z
@@ -446,9 +590,10 @@ final class VenueCoverage {
 
     /// Zone à compléter la plus intéressante : beaucoup de voxels à compléter, pas trop loin.
     /// Renvoie son centre et le nombre de voxels concernés.
-    func nextTarget(from c: SIMD3<Float>, cell: Float) -> (SIMD3<Float>, Int)? {
+    func nextTarget(from c: SIMD3<Float>, cell: Float, zone: VenueZoneKey? = nil) -> (SIMD3<Float>, Int)? {
         var bins: [SIMD3<Int32>: (SIMD3<Float>, Int)] = [:]
         for (k, v) in voxels where isValid(v) && state(v) != .ok {
+            if let z = zone, !inZone(k, v, z) { continue }
             let p = center(k)
             let b = SIMD3<Int32>(Int32(floor(p.x / cell)), Int32(floor(p.y / cell)), Int32(floor(p.z / cell)))
             let e = bins[b] ?? (SIMD3<Float>(0, 0, 0), 0)

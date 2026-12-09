@@ -1255,6 +1255,18 @@ def construire(V, F, dims, pc, cls=None, rng=None, reperes=None, cotes=None, pla
         P, N, fid = P[keep], N[keep], fid[keep]
     _log(f"{len(P)} points de surface ({aire_ech * 1e4:.1f} cm² par point)")
     lo, hi, env = enveloppe(P, N, lo, hi, pc, aire_ech)
+    # lieu complexe (vcap ≥ 0.10.0 : arène, Zénith) : la boîte n'est que l'étendue du lieu ; une
+    # de ses faces n'est une paroi que si le scan la confirme presque partout (sinon : murs en
+    # arc, obliques ou multiples, gardés en maillage scanné), et le pourtour réel du lieu
+    # remplace la marge aux faces de la boîte pour chercher les accroches
+    pourtour = None
+    if dims.get("lieu") == "complexe":
+        for r in env:
+            if r["plan"] and r["appui_pct"] < pc.get("enveloppe_appui_min_complexe_pct", 85.0):
+                r["plan"] = False
+                r["remarque"] = "lieu complexe : face de la boîte englobante, pas une paroi"
+        from .confiance import Pourtour
+        pourtour = Pourtour(V, F, dims, rng=rng)
     z_sol, z_plaf = lo[2], hi[2]
     # plan coté : calage affiné sur les surfaces verticales du scan dense, puis murs aimantés
     S_plan, plan_res = None, None
@@ -1289,6 +1301,8 @@ def construire(V, F, dims, pc, cls=None, rng=None, reperes=None, cotes=None, pla
         (P[:, 2] < z_plaf - pc["accroches_sous_plafond_min_m"]) & \
         (P[:, 0] > lo[0] + pc["accroches_marge_murs_m"]) & (P[:, 0] < hi[0] - pc["accroches_marge_murs_m"]) & \
         (P[:, 1] > lo[1] + pc["accroches_marge_murs_m"]) & (P[:, 1] < hi[1] - pc["accroches_marge_murs_m"])
+    if pourtour is not None:
+        zone &= ~pourtour.est_mur(P)
     acc = accroches(P[zone], grille, z_plaf, pc, lo[:2], hi[:2])
     for r in acc:   # le dessus d'un pont n'est pas une plateforme
         a_ = np.array(r["direction"])
@@ -1818,6 +1832,9 @@ def avertissements(res):
     if res.get("echelle_ecart_pct") is not None and abs(res["echelle_ecart_pct"]) > 0.15:
         out.append(f"Échelle : les distances du modèle diffèrent de {res['echelle_ecart_pct']:+.2f} % des cotes "
                    "du télémètre : contrôler l'échelle (mires, cote de la salle) avant d'utiliser le modèle.")
+    if any(p.get("remarque") for p in res["enveloppe"]["parois"]):
+        out.append("Modèle propre (lieu complexe) : parois multiples ou courbes gardées en maillage scanné ; "
+                   "seules les faces confirmées partout par le scan deviennent des plans.")
     pl = res.get("plan")
     if pl:
         if pl.get("etat") != "calé":
@@ -1826,7 +1843,7 @@ def avertissements(res):
             if x["etat"] == "désaccord plan / scan":
                 out.append(f"Plan coté : {x['nom']} à {x['ecart_cm']:+.0f} cm du scan (plan ancien, travaux, "
                            "ou trait mal choisi) : mur gardé à la position du scan, à vérifier au télémètre.")
-    murs = [p["nom"] for p in res["enveloppe"]["parois"] if not p["plan"]]
+    murs = [p["nom"] for p in res["enveloppe"]["parois"] if not p["plan"] and not p.get("remarque")]
     if murs:
         out.append("Modèle propre : " + ", ".join(murs) + " non plan(s) d'après le scan : gardé(s) en maillage scanné.")
     return out
@@ -1887,6 +1904,7 @@ def depuis_paquet(paquet, sortie, cfg, dans_paquet=False):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     dims = {k: m["room"][k] for k in ("width", "height", "depth")}
+    dims["lieu"] = m["room"].get("lieu", "salle")
     _log(f"{paquet} : {len(F)} faces, salle {dims['width']:.2f} x {dims['depth']:.2f} x {dims['height']:.2f} m")
     pc = cfg["modele_propre"]
     if pcp.get("fichier"):   # plan donné maintenant : lu et calé sur le maillage (rotation, échelle, position)

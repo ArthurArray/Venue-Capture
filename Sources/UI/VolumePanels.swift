@@ -117,6 +117,9 @@ struct CompletePanel: View {
                     Text("objectif \(Int(goal * 100)) %").font(.caption2)
                         .foregroundStyle(s.progress >= goal ? .green : .orange)
                 }
+                if store.venueKind == .complexe {
+                    ZoneChips(controller: controller, goal: goal)
+                } else {
                 HStack(spacing: 6) {
                     ForEach(VenuePart.allCases, id: \.self) { p in
                         let v = s.part(p)
@@ -129,6 +132,7 @@ struct CompletePanel: View {
                                     : (v == nil ? Color.black.opacity(0.4) : Color.orange.opacity(0.7)),
                                     in: RoundedRectangle(cornerRadius: 4))
                     }
+                }
                 }
                 ConfidenceLine(summary: s, settings: store.settings.modele, reprise: controller.repriseZones)
                 if let n = controller.photosLeftEstimate, s.progress < goal {
@@ -176,6 +180,29 @@ struct VenueMap: View {
                 default: color = .red.opacity(0.85)
                 }
                 ctx.fill(Path(r), with: .color(color))
+            }
+            // lieu complexe : centre du terrain, limites et numéros des blocs
+            if let l = controller.layout {
+                let c = (l.center / cell - lo) * k
+                let cp = CGPoint(x: CGFloat(c.x), y: CGFloat(c.y))
+                let rad = CGFloat(span * k)
+                let w = 2 * Float.pi / Float(l.sectors)
+                for i in 0..<l.sectors {
+                    // azimut a : direction (sin a, -cos a) en (x, z) ; z vers le bas de la carte
+                    let a = l.originAz + (Float(i) - 0.5) * w
+                    var line = Path()
+                    line.move(to: cp)
+                    line.addLine(to: CGPoint(x: cp.x + CGFloat(sin(a)) * rad, y: cp.y - CGFloat(cos(a)) * rad))
+                    ctx.stroke(line, with: .color(.white.opacity(0.25)), lineWidth: 0.5)
+                    let am = l.originAz + Float(i) * w
+                    let rl = CGFloat(min(size.width, size.height)) * 0.4
+                    let lx = min(max(cp.x + CGFloat(sin(am)) * rl, 6), size.width - 6)
+                    let ly = min(max(cp.y - CGFloat(cos(am)) * rl, 6), size.height - 6)
+                    ctx.draw(Text("\(i + 1)").font(.system(size: 8, weight: .bold)).foregroundColor(.white),
+                             at: CGPoint(x: lx, y: ly))
+                }
+                ctx.stroke(Path(ellipseIn: CGRect(x: cp.x - 3, y: cp.y - 3, width: 6, height: 6)),
+                           with: .color(.cyan), lineWidth: 1.5)
             }
             if let t = controller.targetXZ {
                 let q = (t / cell - lo) * k
@@ -233,5 +260,82 @@ struct ConfidenceLine: View {
             }
         }
         .font(.caption2)
+    }
+}
+
+/// Lieu complexe : avancement par zone (terrain, blocs × niveaux, charpente). Toucher une
+/// zone la fait viser par la flèche ; la toucher à nouveau rend la main au choix automatique.
+struct ZoneChips: View {
+    @ObservedObject var controller: ARCaptureController
+    let goal: Double
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                if controller.zoneStats.isEmpty {
+                    Text("Zones : balayez le terrain et les tribunes").font(.caption2)
+                }
+                ForEach(controller.zoneStats) { z in
+                    Button {
+                        controller.focusZone = controller.focusZone == z.key ? nil : z.key
+                    } label: {
+                        VStack(spacing: 0) {
+                            Text(z.name).font(.caption2)
+                            Text("\(Int(z.progress * 100)) %").font(.caption2.weight(.bold))
+                        }
+                        .padding(.horizontal, 4).padding(.vertical, 2)
+                        .background(z.progress >= goal ? Color.green.opacity(0.7) : Color.orange.opacity(0.7),
+                                    in: RoundedRectangle(cornerRadius: 4))
+                        .overlay(RoundedRectangle(cornerRadius: 4)
+                            .stroke(Color.yellow, lineWidth: controller.focusZone == z.key ? 2 : 0))
+                    }
+                    .foregroundStyle(.white)
+                }
+            }
+        }
+    }
+}
+
+/// Passes Tours, Escaliers, Charpente : une case par bloc, carte et zones.
+struct ComplexPassPanel: View {
+    @ObservedObject var controller: ARCaptureController
+    @ObservedObject var store: CaptureStore
+
+    var body: some View {
+        let goal = store.settings.modele.objectif_pct / 100
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 8) {
+                VenueMap(controller: controller, cell: Float(max(0.25, store.settings.modele.carte_cellule_m)))
+                    .frame(width: 110, height: 110)
+                VStack(alignment: .leading, spacing: 3) {
+                    if controller.layout == nil {
+                        Text("Balayez le terrain pour situer le centre, ou touchez « Centre ici » en préparation.")
+                            .font(.caption2)
+                    }
+                    ForEach(controller.ringRows) { r in
+                        VStack(alignment: .leading, spacing: 1) {
+                            if let h = r.hint { Text(h).font(.caption2.bold()) }
+                            Text("\(r.label) : \(r.doneCount) / \(r.activeCount) blocs").font(.caption2)
+                            HStack(spacing: 2) {
+                                ForEach(0..<r.done.count, id: \.self) { i in
+                                    Text("\(i + 1)")
+                                        .font(.system(size: 8, weight: .bold))
+                                        .frame(width: 15, height: 13)
+                                        .background(!r.active[i] ? Color.gray.opacity(0.3)
+                                                    : (r.done[i] ? Color.green.opacity(0.8) : Color.orange.opacity(0.8)),
+                                                    in: RoundedRectangle(cornerRadius: 2))
+                                }
+                            }
+                        }
+                    }
+                    Text(controller.venueAdvice).font(.caption2).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            ZoneChips(controller: controller, goal: goal)
+        }
+        .foregroundStyle(.white)
+        .padding(6)
+        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
     }
 }

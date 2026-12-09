@@ -9,6 +9,28 @@ s'appelle `vcap` et le paquet produit a l'extension `.vcap`, lue par l'add-on Bl
 « ledcap » : les anciens paquets `.ledcap`, l'ancien `ledcap.toml` d'un lieu et la variable
 `LEDCAP_GARDER_CONTROLE` restent lus.
 
+## Lieux complexes : arène, Zénith (0.10.0)
+
+`[lieu] type = "auto"` lit le type choisi dans l'app (section `lieu` de capture.json ; « salle »
+sinon). Forcer avec `type = "complexe"` ou `"salle"`. En lieu complexe :
+
+- **contrôle de fidélité sans boîte** : le pourtour (les parois) est trouvé par tranches de 50 cm
+  de hauteur (vue de dessus, fermeture, remplissage depuis l'extérieur) ; les trous sont cherchés
+  par rayons lancés depuis des points de station du lieu ; plein air reconnu (`plein_air_pct`) ;
+- dimensions de salle par percentile du nuage (`[geometrie] percentile_enveloppe`) ;
+- **modèle propre** : une face de la boîte n'est gardée en plan que si le scan l'appuie à ≥ 85 %
+  (`enveloppe_appui_min_complexe_pct`), sinon le scan est gardé ; les accroches sont cherchées hors
+  des parois.
+
+Essais (`tests/lieux_complexes_test.py`, synthèse `tests/synth_lieux_complexes.py`) : Zénith
+(7 murs dont un arc, gradin en éventail), méthode boîte 32 % des murs reconnus et faux trous ;
+pourtour 99,7 %, aucun faux trou, 5/5 trous trouvés. Salle et arène : résultats identiques aux
+deux méthodes. Simulation de l'app (`tests/simu_app_lieu_complexe.py`) : arène type Espace 3000,
+90 % du lieu couvert après « Compléter » guidé par zone.
+
+Limites : gradin en éventail pas encore en marches paramétriques en arc ; une coursive au niveau
+du dernier rang peut être prise pour un rang de plus (signalé « écart »).
+
 ## Avancement (0.8.4)
 Le traitement se découpe en 12 étapes (préparation, points, appariement, alignement, repère,
 surfaces, profondeurs, fusion et maillage, texture, contrôle, modèle propre, paquet). Le

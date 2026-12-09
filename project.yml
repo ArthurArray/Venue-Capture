@@ -28,8 +28,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: fr.venuecapture.app
-        MARKETING_VERSION: "0.7.2"
-        CURRENT_PROJECT_VERSION: "12"
+        MARKETING_VERSION: "0.8.0"
+        CURRENT_PROJECT_VERSION: "14"
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
         CODE_SIGN_STYLE: Automatic

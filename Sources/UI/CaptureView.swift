@@ -65,7 +65,7 @@ struct CaptureView: View {
         VStack(alignment: .leading, spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach(CapturePass.allCases) { p in
+                    ForEach(CapturePass.passes(for: store.venueKind)) { p in
                         Button {
                             controller.pass = p
                             showInstructions = true
@@ -107,7 +107,7 @@ struct CaptureView: View {
             if showInstructions {
                 Text(controller.pass == .bandes && !controller.room.isDefined
                      ? "Pas de mur LED désigné : photographiez de près et de face tout ce qui pourra servir (murs candidats au LED, sol, plafond). Toutes les surfaces sont jugées avec les critères de détail."
-                     : controller.pass.instruction)
+                     : controller.pass.instruction(for: store.venueKind))
                     .font(.callout).foregroundStyle(.white)
             }
             if controller.relocalizing {
@@ -133,6 +133,31 @@ struct CaptureView: View {
                 .font(.caption2)
             }
             if controller.pass == .preparation {
+                HStack {
+                    Text("Lieu : \(store.venueKind == .complexe ? "lieu complexe" : "salle")"
+                         + (store.kindAuto ? (store.kindLocked || store.kindReason != nil ? " (reconnu)" : " (par défaut, en cours de reconnaissance)") : " (choisi)")
+                         + (store.kindReason.map { " : \($0)" } ?? ""))
+                        .font(.caption).foregroundStyle(.white)
+                    Spacer()
+                    Menu("Changer") {
+                        Button(VenueKind.salle.label) { controller.setVenueKind(.salle, manual: true) }
+                        Button(VenueKind.complexe.label) { controller.setVenueKind(.complexe, manual: true) }
+                    }
+                    .font(.caption)
+                }
+            }
+            if controller.pass == .preparation && store.venueKind == .complexe {
+                HStack {
+                    Text(controller.layout?.manualCenter == true
+                         ? "Centre posé : bloc 1 droit devant au moment du toucher."
+                         : "\(controller.surfacesFound) surfaces détectées. Au centre du terrain, touchez « Centre ici ».")
+                        .font(.caption)
+                        .foregroundStyle(controller.layout?.manualCenter == true ? .green : .white)
+                    Spacer()
+                    Button("Centre ici") { controller.setCenterHere() }
+                        .font(.caption).buttonStyle(.borderedProminent)
+                }
+            } else if controller.pass == .preparation {
                 Text(controller.room.isDefined
                      ? "Mur LED choisi. Passez à « Échelle » quand les mires sont posées."
                      : "\(controller.surfacesFound) surfaces détectées. Si le mur LED est connu, touchez-le (facultatif) ; sinon, passez directement à « Échelle ».")
@@ -183,6 +208,9 @@ struct CaptureView: View {
         } else if controller.pass == .marche {
             VenueBadge(controller: controller)
             WalkPanel(controller: controller, store: store)
+        } else if controller.pass.isComplexWalk {
+            VenueBadge(controller: controller)
+            ComplexPassPanel(controller: controller, store: store)
         } else if controller.pass == .liaison || controller.pass == .entree {
             HStack {
                 Text("Lieu modélisé : \(Int(controller.venueSummary.progress * 100)) %")

@@ -1393,7 +1393,7 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
                 V, F, P_dense, cnt_dense, rec, frame, dims, cc, tex=tex_ctrl, temoins=temoins, pcams=pcams,
                 image_dir=os.path.join(dense_dir, "images"), load_lin=_undist_loader(load_lin, mask_dir),
                 gains=gains, out_dir=os.path.join(os.path.dirname(out_dir), "fidelite"), sims=sims,
-                src_dir=os.path.dirname(src_dir))
+                src_dir=os.path.dirname(src_dir), lieu=cfg.get("lieu", {}).get("type_effectif", "salle"))
             fid["photos_temoins"] = temoins
             stats["fidelite"] = fid
             stats["_reprise"] = reprise
