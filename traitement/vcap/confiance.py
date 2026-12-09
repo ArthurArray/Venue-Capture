@@ -726,6 +726,7 @@ def bilan_sur_place(manifest, paquet):
     q = manifest["quality"]
     L = ["", "=" * 64, "CONTRÔLE SUR PLACE"]
     ok = True
+    echec_logiciel = False
     n_al, n_tot = q["images_aligned"], q["images_total"]
     if n_al < 0.95 * n_tot:
         ok = False
@@ -743,6 +744,9 @@ def bilan_sur_place(manifest, paquet):
         ok = False
         L.append(f"✗ Repères AR non recalés : {nr} (après un redémarrage du suivi) : relier par des photos communes.")
     f = (q.get("detailed_model") or {}).get("fidelite") or {}
+    if (q.get("detailed_model") or {}).get("maillage") == "secours":
+        L.append("⚠ Maillage de secours (Poisson a échoué) : surfaces unies un peu moins bien mesurées "
+                 "qu'avec Poisson ; un « à reprendre » limite sur le plafond ou le sol peut venir de là.")
     if f.get("verdict"):
         if f["verdict"] == "à reprendre":
             ok = False
@@ -750,8 +754,9 @@ def bilan_sur_place(manifest, paquet):
         for r in f.get("raisons", [])[:8]:
             L.append(f"    - {r}")
     elif (q.get("detailed_model") or {}).get("erreur"):
-        ok = False
-        L.append("✗ Modèle détaillé non produit : " + q["detailed_model"]["erreur"])
+        echec_logiciel = True  # problème du traitement, pas de la capture : ne pas faire rescanner
+        L.append("⚠ Modèle détaillé non produit (échec du logiciel, pas de la capture) : "
+                 + q["detailed_model"]["erreur"])
     base = os.path.splitext(paquet)[0]
     if os.path.isfile(base + "_reprise.json"):
         try:
@@ -768,7 +773,13 @@ def bilan_sur_place(manifest, paquet):
         except (OSError, ValueError):
             pass
     L.append("")
-    L.append("→ Vous pouvez quitter le lieu." if ok else
-             "→ À compléter avant de partir (le traitement complet ne fera pas mieux sur ces zones).")
+    if not ok:
+        L.append("→ À compléter avant de partir (le traitement complet ne fera pas mieux sur ces zones).")
+    elif echec_logiciel:
+        L.append("→ Photos alignées : la capture est bonne de ce côté. Le contrôle du modèle n'a pas pu se "
+                 "faire à cause du logiciel ; rescanner n'y changera rien. Garder la capture, la retraiter "
+                 "et signaler le journal.")
+    else:
+        L.append("→ Vous pouvez quitter le lieu.")
     L.append("=" * 64)
     return "\n".join(L)

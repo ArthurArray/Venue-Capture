@@ -1,4 +1,4 @@
-VENUE CAPTURE — application bureau 0.6.0 (moteur vcap 0.8.0, paquets .vcap format 1)
+VENUE CAPTURE — application bureau 0.6.2 (moteur vcap 0.8.2, paquets .vcap format 1)
 ==========================================================================================
 
 Transforme une capture (export de l'app iPhone, ou mode dossiers) en paquet .vcap pour
@@ -34,5 +34,5 @@ UTILISATION
     Un vcap.toml (ou un ancien ledcap.toml) placé dans le dossier de capture est toujours lu.
   - Les anciens paquets .ledcap (avant la 0.6.0) restent lus.
   - « Vérifier l'installation » : contrôle les bibliothèques et fait un mini-alignement de test.
-  - « Mires à imprimer » : PDF des mires ChArUco M1 rév. A (A3 et A4).
+  - « Mires à imprimer » : PDF des mires ChArUco M2 rév. A (8 mires différentes : 6 en A3, 2 en A4).
   - « Voir le rapport » : rapport de qualité du dernier paquet.

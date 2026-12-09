@@ -604,7 +604,9 @@ def poisson(P, N, C, work, md, s):
     pas = float(md.get("poisson_pas_nettoyage_m", 0.004))
     essais = [(depth, 0.0)]  # (profondeur, pas de nettoyage) ; le 1er essai = comportement d'origine
     essais += [(depth, pas), (depth - 1, pas * 2), (depth - 2, pas * 4)]
-    essais = essais[:max(1, int(md.get("poisson_essais", 4)))]
+    essais = essais[:max(1, int(md.get("poisson_essais", 3)))]
+    if md.get("maillage", "auto") == "secours":  # Poisson jamais tenté
+        essais = []
     if getattr(sys, "frozen", False):  # exécutable venuecapture-cli
         base = [sys.executable]
     else:
@@ -625,14 +627,144 @@ def poisson(P, N, C, work, md, s):
                 _log(f"Poisson réussi à l'essai {k + 1} (profondeur {d}, {len(Pk)} points)")
             import trimesh
             m = trimesh.load(pout, process=False)
+            poisson.dernier = "poisson"
             return np.asarray(m.vertices, float), np.asarray(m.faces, np.int64)
-        suite = "nouvel essai" if k + 1 < len(essais) else "abandon"
         cles = ("exception", "failed", "error", "erreur")
         fin = [l for l in r.stdout.splitlines() if any(c in l.lower() for c in cles)][:3]
+        suite = "nouvel essai" if k + 1 < len(essais) else "maillage de secours"
         _log(f"Poisson s'est arrêté (essai {k + 1}, profondeur {d}, code {r.returncode}) : {suite}")
         for l in fin:
             _log("   ", l[:200])
-    raise RuntimeError("le maillage de Poisson a échoué à chaque essai")
+    vox = float(md.get("secours_voxel_m", 0.02))
+    t0 = time.time()
+    V, F = maillage_secours(P, N, vox / s, float(md.get("secours_soutien_min", 0.25)))  # m -> unités du modèle
+    _log(f"maillage de secours (sans Poisson, voxel {vox * 100:.0f} cm) : {len(F)} faces ({time.time() - t0:.0f} s)")
+    poisson.dernier = "secours"
+    return V, F
+
+
+# ---------------------------------------------------------------------------
+# Maillage de secours (sans PoissonRecon) : distance signée aux points orientés,
+# puis surface de niveau 0 par tétraèdres (numpy seul).
+# ---------------------------------------------------------------------------
+
+# 6 tétraèdres d'un cube (coins 0..7, bit 0 = x, bit 1 = y, bit 2 = z), autour de la diagonale 0-7
+_TETS = np.array([[0, 1, 3, 7], [0, 3, 2, 7], [0, 2, 6, 7], [0, 6, 4, 7], [0, 4, 5, 7], [0, 5, 1, 7]])
+_COINS = np.array([[i & 1, (i >> 1) & 1, (i >> 2) & 1] for i in range(8)], np.int64)
+
+
+def maillage_secours(P, N, vox, poids_rel=0.25, bloc=4_000_000):
+    """Surface passant par les points orientés P, N (normales vers les caméras) :
+    1. un point moyen par voxel (taille vox), normale moyenne ;
+    2. distance signée f(x) = n·(x - p) répandue sur les coins voisins (±1 voxel), moyennée ;
+    3. surface f = 0 par tétraèdres (6 par cube), sommets soudés par arête, faces orientées
+       selon le gradient de f (donc vers les caméras, comme Poisson)."""
+    P = np.asarray(P, np.float64)
+    N = np.asarray(N, np.float64)
+    N = N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
+    o = P.min(0) - 2 * vox
+    dims = np.ceil((P.max(0) + 2 * vox - o) / vox).astype(np.int64) + 2
+    def cle(ijk):
+        return (ijk[:, 0] * dims[1] + ijk[:, 1]) * dims[2] + ijk[:, 2]
+    # 1. un point par voxel
+    k, inv, cnt = np.unique(cle(np.floor((P - o) / vox).astype(np.int64)), return_inverse=True,
+                            return_counts=True)
+    Pm = np.stack([np.bincount(inv, P[:, i]) for i in range(3)], 1) / cnt[:, None]
+    Nm = np.stack([np.bincount(inv, N[:, i]) for i in range(3)], 1)
+    Nm /= np.maximum(np.linalg.norm(Nm, axis=1, keepdims=True), 1e-12)
+    W = np.minimum(cnt, 8).astype(np.float64)
+    del P, N, inv
+    # 2. distance signée aux coins voisins (coins = sommets de la grille, indices entiers)
+    base = np.floor((Pm - o) / vox).astype(np.int64)
+    voisins = np.array([[a, b, c] for a in (-1, 0, 1, 2) for b in (-1, 0, 1, 2) for c in (-1, 0, 1, 2)])
+    cles, sf, sw = [], [], []
+    pas = max(1, bloc // len(voisins))
+    for i0 in range(0, len(Pm), pas):
+        b, p, n, w = base[i0:i0 + pas], Pm[i0:i0 + pas], Nm[i0:i0 + pas], W[i0:i0 + pas]
+        ijk = (b[:, None, :] + voisins[None]).reshape(-1, 3)
+        x = o + ijk * vox
+        d = x - np.repeat(p, len(voisins), 0)
+        f = np.einsum("ij,ij->i", d, np.repeat(n, len(voisins), 0))
+        r2 = np.einsum("ij,ij->i", d, d)
+        ww = np.repeat(w, len(voisins)) * np.exp(-r2 / (2 * (1.2 * vox) ** 2))
+        kk, iv = np.unique(cle(ijk), return_inverse=True)
+        cles.append(kk)
+        sf.append(np.bincount(iv, ww * f))
+        sw.append(np.bincount(iv, ww))
+    cles = np.concatenate(cles)
+    kk, iv = np.unique(cles, return_inverse=True)
+    sf = np.bincount(iv, np.concatenate(sf))
+    sw = np.bincount(iv, np.concatenate(sw))
+    del cles, iv
+    # coins peu soutenus (points épars, bords) écartés : seuil relatif au soutien médian
+    ok = sw >= poids_rel * np.median(sw)
+    kk, F_ = kk[ok], sf[ok] / sw[ok]
+    # 3. cubes dont les 8 coins sont connus et qui changent de signe
+    ijk0 = np.stack([kk // (dims[1] * dims[2]), (kk // dims[2]) % dims[1], kk % dims[2]], 1)
+    idx = np.empty((len(kk), 8), np.int64)
+    present = np.ones(len(kk), bool)
+    for c in range(8):
+        kc = cle(ijk0 + _COINS[c])
+        j = np.clip(np.searchsorted(kk, kc), 0, len(kk) - 1)
+        hit = kk[j] == kc
+        present &= hit
+        idx[:, c] = j
+    idx = idx[present]
+    v = F_[idx]
+    idx = idx[(v.min(1) < 0) & (v.max(1) > 0)]
+    tets = idx[:, _TETS].reshape(-1, 4)  # indices de coins (dans kk)
+    v = F_[tets]
+    neg = v < 0
+    nneg = neg.sum(1)
+    tets, v, neg, nneg = tets[(nneg > 0) & (nneg < 4)], v[(nneg > 0) & (nneg < 4)], neg[(nneg > 0) & (nneg < 4)], nneg[(nneg > 0) & (nneg < 4)]
+    pos_coin = o + np.stack([kk // (dims[1] * dims[2]), (kk // dims[2]) % dims[1], kk % dims[2]], 1) * vox
+    aretes = np.array([[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]])
+    # arêtes coupées de chaque tétraèdre (3 ou 4), dans un ordre qui fait un polygone
+    tris_a, tris_b = [], []  # paires de coins (indices kk) pour chaque sommet de triangle
+    # cas 1 ou 3 négatifs : un triangle autour du coin isolé
+    for lone in range(4):
+        m = ((nneg == 1) & neg[:, lone]) | ((nneg == 3) & ~neg[:, lone])
+        if not m.any():
+            continue
+        autres = [c for c in range(4) if c != lone]
+        t = tets[m]
+        tris_a.append(np.stack([t[:, lone]] * 3, 1))
+        tris_b.append(t[:, autres])
+    # cas 2 négatifs : un quadrilatère (deux triangles)
+    for a, b in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)]:
+        m = (nneg == 2) & neg[:, a] & neg[:, b]
+        if not m.any():
+            continue
+        c, d = [x for x in range(4) if x not in (a, b)]
+        t = tets[m]
+        quad_a = np.stack([t[:, a], t[:, a], t[:, b], t[:, b]], 1)  # a-c, a-d, b-d, b-c
+        quad_b = np.stack([t[:, c], t[:, d], t[:, d], t[:, c]], 1)
+        tris_a += [quad_a[:, [0, 1, 2]], quad_a[:, [0, 2, 3]]]
+        tris_b += [quad_b[:, [0, 1, 2]], quad_b[:, [0, 2, 3]]]
+    if not tris_a:
+        raise RuntimeError("maillage de secours vide")
+    A = np.concatenate(tris_a)
+    B = np.concatenate(tris_b)
+    lo, hi = np.minimum(A, B), np.maximum(A, B)
+    ek = lo * len(kk) + hi  # clé d'arête (deux coins)
+    ue, tri = np.unique(ek.ravel(), return_inverse=True)
+    tri = tri.reshape(-1, 3)
+    e0, e1 = ue // len(kk), ue % len(kk)
+    f0, f1 = F_[e0], F_[e1]
+    t = f0 / np.where(f0 - f1 == 0, 1e-12, f0 - f1)
+    V = pos_coin[e0] + t[:, None] * (pos_coin[e1] - pos_coin[e0])
+    # orientation : normale du triangle dans le sens du gradient (du négatif vers le positif)
+    g = np.zeros((len(A), 3))
+    for j in range(3):
+        sa = F_[A[:, j]] < 0
+        neg_pt = np.where(sa[:, None], pos_coin[A[:, j]], pos_coin[B[:, j]])
+        pos_pt = np.where(sa[:, None], pos_coin[B[:, j]], pos_coin[A[:, j]])
+        g += pos_pt - neg_pt
+    nrm = np.cross(V[tri[:, 1]] - V[tri[:, 0]], V[tri[:, 2]] - V[tri[:, 0]])
+    flip = np.einsum("ij,ij->i", nrm, g) < 0
+    tri[flip] = tri[flip][:, [0, 2, 1]]
+    bon = (tri[:, 0] != tri[:, 1]) & (tri[:, 1] != tri[:, 2]) & (tri[:, 0] != tri[:, 2])
+    return V, tri[bon].astype(np.int64)
 
 
 # ---------------------------------------------------------------------------
@@ -1168,6 +1300,7 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
         stats["points_denses"] = int(len(P))
         _log(f"{len(P)} points denses fusionnés ({time.time() - t0:.0f} s)")
         V, F = poisson(P, N, C, work, md, s)
+        stats["maillage"] = getattr(poisson, "dernier", "poisson")
         P_dense = P  # gardés pour le contrôle de fidélité
         del N, C
     # repère salle

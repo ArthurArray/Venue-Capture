@@ -15,14 +15,19 @@ mur_led = "mur_fond"
 photo_maitresse = ""
 
 [echelle]
-# Mires ChArUco imprimées (voir mires_charuco_A3.pdf).
-# Après impression, MESUREZ un carré à la règle et reportez la valeur réelle ici.
-dictionnaire = "DICT_5X5_100"
+# Mires ChArUco imprimées : planche M2 rév. A (tools/mires_pdf.py, mires_charuco_M2.pdf).
+# 8 mires toutes différentes : n° 1 à 6 en A3 (carré 50 mm), n° 7 et 8 en A4 (carré 35 mm).
+# Les mires 1 et 2 sont les mêmes que les deux mires A3 de la planche M1 (déjà imprimées).
+# Poser celles qu'on veut : une mire absente des photos est simplement ignorée.
+# Après impression, MESUREZ un carré de chaque mire à la règle et reportez la valeur ici.
+dictionnaire = "DICT_5X5_250"   # contient DICT_5X5_100 (mires M1) au début
 carres = [5, 7]
-carre_m = 0.050
-marqueur_m = 0.0375
-# Premier identifiant de chaque mire (mire 1 : 0 à 16, mire 2 : 17 à 33).
-mires = [0, 17]
+carre_m = 0.050                 # côté par défaut, si carres_m_par_mire ne dit rien
+marqueur_m = 0.0375             # marqueur = 75 % du carré, pour toutes les mires
+# Premier identifiant de chaque mire (17 marqueurs par mire : mire 1 = 0 à 16, mire 2 = 17 à 33…).
+mires = [0, 17, 34, 51, 68, 85, 102, 119]
+# Côté de carré de chaque mire, dans l'ordre de `mires` (m).
+carres_m_par_mire = [0.050, 0.050, 0.050, 0.050, 0.050, 0.050, 0.035, 0.035]
 # Source de l'échelle : "auto" (mires, sinon poses AR de l'app), "mires" ou "ar".
 source = "auto"
 # Écart toléré entre l'échelle des mires et celle des poses AR (%), au-delà : « à vérifier ».
@@ -163,9 +168,15 @@ lidar_sans_confirmation = true
 poisson_profondeur = 11
 poisson_rognage = 7.0
 # Si PoissonRecon s'arrête net (« Failed to close loop », vu sur Mac), on réessaie : points
-# nettoyés (un par cube de ce pas, normales unitaires), puis profondeur -1, puis -2.
-poisson_essais = 4
+# nettoyés (un par cube de ce pas, normales unitaires), puis profondeur -1 (et -2 si 4 essais).
+# Si tous échouent : maillage de secours (distance signée aux points + tétraèdres, sans
+# PoissonRecon), voxel secours_voxel_m. maillage = "auto" (Poisson puis secours) | "secours".
+poisson_essais = 3
 poisson_pas_nettoyage_m = 0.004
+maillage = "auto"
+secours_voxel_m = 0.02
+# Soutien minimal d'un coin de la grille, en part du soutien médian (écarte les points épars).
+secours_soutien_min = 0.25
 # Nettoyage : marge autour de la salle (m), morceaux isolés plus petits que (m²) supprimés.
 marge_salle_m = 0.3
 morceau_min_m2 = 0.05

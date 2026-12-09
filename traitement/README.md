@@ -1,4 +1,4 @@
-# Venue Capture — traitement (moteur vcap 0.8.0)
+# Venue Capture — traitement (moteur vcap 0.8.2)
 
 Transforme les photos d'un lieu en paquet `.vcap` pour l'add-on Blender LED Wall,
 et en maillage du lieu entier (OBJ, glTF ; FBX via Blender) pour le stage design.
@@ -8,6 +8,22 @@ s'appelle `vcap` et le paquet produit a l'extension `.vcap`, lue par l'add-on Bl
 `python -m venuecapture` est un alias de `python -m vcap`. Jusqu'à la 0.7.0, le moteur s'appelait
 « ledcap » : les anciens paquets `.ledcap`, l'ancien `ledcap.toml` d'un lieu et la variable
 `LEDCAP_GARDER_CONTROLE` restent lus.
+
+## Mires ChArUco M2 (0.8.2)
+Planche M2 rév. A : 8 mires toutes différentes (`impression/mires_charuco_M2_A3.pdf`,
+n° 1 à 6, carré 50 mm ; `impression/mires_charuco_M2_A4.pdf`, n° 7 et 8, carré 35 mm).
+Les mires 1 et 2 sont les deux A3 de l'ancienne planche M1 ; l'ancienne M1 A4 (mêmes
+identifiants que les A3, carré 35 mm) n'est plus à utiliser. On pose celles qu'on veut :
+une mire absente est ignorée. Le traitement cherche les 8 dans chaque photo (une seule
+détection des marqueurs), et chaque mire a son côté de carré (`[echelle] carres_m_par_mire`,
+à corriger après mesure à la règle). Essai : `python tests/mires_m2_test.py` (8 mires
+retrouvées, échelle à 0,002 % près, chaque carré à 0,01 mm près sur vues de synthèse).
+
+## Maillage sans Poisson (0.8.2)
+Si PoissonRecon s'arrête (vu sur Mac : « Failed to close loop »), après `poisson_essais`
+essais le traitement maille autrement : distance signée aux points orientés sur une grille
+de `secours_voxel_m` (2 cm), surface par tétraèdres, en numpy seul. `maillage = "secours"`
+saute Poisson. Le bilan sur place distingue un échec du logiciel d'un défaut de capture.
 
 ## Application bureau (Mac Apple Silicon, Windows)
 Exécutables autonomes, sans Python : zips produits par le workflow « Build bureau » (onglet
@@ -28,7 +44,7 @@ ou `[alignement] colmap_exe = "…"`.
 ## Utilisation
     python -m vcap <dossier_du_lieu> -o lieu.vcap [--config atelier.toml] [--work travail/]
     python -m vcap <dossier_du_lieu> -o x --afficher-reglages     # réglages retenus
-    python tools/mires_pdf.py sortie/ --format A3                   # mires à imprimer
+    python tools/mires_pdf.py sortie/                               # mires M2 à imprimer (A3 + A4)
 
 `--work` garde l'alignement : relancer avec d'autres réglages de textures ne refait pas COLMAP.
 

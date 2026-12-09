@@ -222,18 +222,56 @@ class Cam:
 # 2. Échelle par mires ChArUco
 # ---------------------------------------------------------------------------
 
+def spec_mires(ec, app=None):
+    """Mires à chercher : celles des réglages du traitement ([echelle], toutes les mires
+    imprimables M2), plus celles que déclare l'app. Un côté de carré mesuré et saisi dans
+    l'app (différent de la valeur d'usine 50 mm) s'applique à ses mires."""
+    firsts = [int(b) for b in ec["mires"]]
+    par = ec.get("carres_m_par_mire") or []
+    sq = [float(par[k]) if k < len(par) and par[k] else float(ec["carre_m"]) for k in range(len(firsts))]
+    dic = ec["dictionnaire"]
+    if app:
+        for k, b in enumerate(app.get("boards", [])):
+            b = int(b)
+            if b not in firsts:
+                firsts.append(b)
+                sq.append(float(app.get("square_m", ec["carre_m"])))
+            elif (abs(float(app.get("square_m", 0.05)) - 0.05) > 1e-6
+                  and abs(float(app["square_m"]) - float(ec["carre_m"])) > 1e-6):
+                sq[firsts.index(b)] = float(app["square_m"])
+        tailles = {"DICT_5X5_50": 50, "DICT_5X5_100": 100, "DICT_5X5_250": 250, "DICT_5X5_1000": 1000}
+        if tailles.get(app.get("dictionary"), 0) > tailles.get(dic, 0):
+            dic = app["dictionary"]  # même famille : les petits dictionnaires sont le début des grands
+    return dict(squares=ec["carres"], square_m=float(ec["carre_m"]), squares_m=sq,
+                marker_m=float(ec["marqueur_m"]), dictionary=dic, boards=firsts)
+
+
 def charuco_scale(image_dir, cams, spec, min_views=3):
+    """Échelle par les mires ChArUco. Chaque mire peut avoir son propre côté de carré
+    (spec["squares_m"], aligné sur spec["boards"]) : mires A3 et A4 mêlées dans un même lieu."""
     d = cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, spec["dictionary"]))
     sx, sy = spec["squares"]
     per_board = (sx * sy) // 2
-    boards = [cv2.aruco.CharucoBoard((sx, sy), spec["square_m"], spec["marker_m"], d,
-                                     np.arange(first, first + per_board)) for first in spec["boards"]]
+    firsts = list(spec["boards"])
+    sq = list(spec.get("squares_m") or [spec["square_m"]] * len(firsts))
+    ratio = spec["marker_m"] / spec["square_m"]
+    boards = [cv2.aruco.CharucoBoard((sx, sy), sq[k], sq[k] * ratio, d,
+                                     np.arange(first, first + per_board)) for k, first in enumerate(firsts)]
     dets = [cv2.aruco.CharucoDetector(b) for b in boards]
+    marq = cv2.aruco.ArucoDetector(d)
     obs = {}
     for cam in cams.values():
         gray = cv2.imread(os.path.join(image_dir, cam.name), cv2.IMREAD_GRAYSCALE)
+        mc, mi, _ = marq.detectMarkers(gray)  # une seule détection des marqueurs pour toutes les mires
+        if mi is None or len(mi) < 2:
+            continue
+        mi = mi.ravel()
         for bi, det in enumerate(dets):
-            cc, ci, _, _ = det.detectBoard(gray)
+            sel = np.where((mi >= firsts[bi]) & (mi < firsts[bi] + per_board))[0]
+            if len(sel) < 2:
+                continue
+            cc, ci, _, _ = det.detectBoard(gray, markerCorners=tuple(mc[i] for i in sel),
+                                           markerIds=mi[sel].reshape(-1, 1).astype(np.int32))
             if ci is None or len(ci) < 4:
                 continue
             pts = cv2.undistortPoints(cc.reshape(-1, 1, 2).astype(np.float64), cam.K_cv(),
@@ -253,17 +291,19 @@ def charuco_scale(image_dir, cams, spec, min_views=3):
         h = vt[-1]
         X[key] = h[:3] / h[3]
     nx = sx - 1
-    dists = []
+    rap = []  # côté réel / côté reconstruit, pour chaque paire de coins voisins
     for (bi, i), p in X.items():
         r, c = divmod(i, nx)
         for j in ((i + 1) if c + 1 < nx else None, i + nx if r + 1 < sy - 1 else None):
             if j is not None and (bi, j) in X:
-                dists.append(np.linalg.norm(X[(bi, j)] - p))
-    if len(dists) < 6:
+                rap.append(sq[bi] / max(np.linalg.norm(X[(bi, j)] - p), 1e-12))
+    if len(rap) < 6:
         return None, None, 0, {}
-    dists = np.array(dists)
-    s = spec["square_m"] / np.median(dists)
-    resid = float(np.median(np.abs(dists * s - spec["square_m"])) / spec["square_m"] * 100)
+    rap = np.array(rap)
+    s = float(np.median(rap))
+    resid = float(np.median(np.abs(s / rap - 1)) * 100)
+    vues = sorted({bi for bi, _ in X})
+    log(f"mires vues : {', '.join(str(b + 1) for b in vues)} sur {len(firsts)} déclarées")
     return s, resid, len(X), X
 
 
@@ -727,9 +767,7 @@ def build(cap_dir, out_path, cfg, work=None):
     log(f"{len(cams)}/{len(cap['images'])} photos alignées")
     meta = {e["file"]: e for e in cap["images"]}
 
-    spec = cap.get("scale", {}).get("charuco") or dict(
-        squares=ec["carres"], square_m=ec["carre_m"], marker_m=ec["marqueur_m"],
-        dictionary=ec["dictionnaire"], boards=ec["mires"])
+    spec = spec_mires(ec, cap.get("scale", {}).get("charuco"))
     # poses AR de l'app : un recalage par repère AR
     poses = arm.ar_poses(cap)
     sims = arm.align_frames(cams, poses, cfg["ar"]["photos_min"], cfg["ar"]["ecart_max_m"]) if poses else {}

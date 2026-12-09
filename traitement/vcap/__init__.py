@@ -8,5 +8,5 @@ Versions (voir VERSIONS.md) :
   format .vcap    FORMAT_VERSION   paquet lu par l'add-on Blender (>= 0.9.1 pour .vcap)
 """
 
-__version__ = "0.8.1"
+__version__ = "0.8.2"
 FORMAT_VERSION = 1
