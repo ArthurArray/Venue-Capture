@@ -11,7 +11,8 @@ on:
 
 jobs:
   build:
-    runs-on: macos-26
+    # macos-26 n'obtient plus de machine (annulé après 15 min sans Mac, 8-9 déc.) : image la plus récente
+    runs-on: macos-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
