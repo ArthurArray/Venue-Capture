@@ -1186,7 +1186,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     /// Nuage de points coloré : l'état de chaque voxel, dans l'image.
     private func refreshCloud() {
         let m = settings.modele
-        let shown: [CapturePass] = [.liaison, .entree, .marche, .tour, .completer, .terrain, .escaliers, .coursives, .charpente]
+        let shown: [CapturePass] = [.liaison, .entree, .marche, .tour, .completer, .tours, .escaliers, .charpente]
         let show = m.afficher_nuage && shown.contains(pass)
         guard show else {
             cloudRoot.childNodes.forEach { $0.removeFromParentNode() }
@@ -1408,6 +1408,8 @@ struct RingRow: Identifiable {
     let done: [Bool]
     /// Secteur où il y a des tribunes (les autres sont grisés).
     let active: [Bool]
+    /// Remarque affichée au-dessus de la ligne (nombre de tours conseillés).
+    var hint: String? = nil
     var doneCount: Int { zip(done, active).filter { $0.0 && $0.1 }.count }
     var activeCount: Int { active.filter { $0 }.count }
 }
@@ -1459,7 +1461,7 @@ extension ARCaptureController {
                 ys.append(c.centerWorld.y)
             }
             let eye = Float(settings.passes.hauteur_oeil_m)
-            for sh in complexShots where sh.pass == .coursives && sh.position.y - eye > hMin {
+            for sh in complexShots where sh.pass == .tours && sh.position.y - eye > hMin {
                 ys.append(sh.position.y - eye)
             }
             l.walkwaysY = VenueLayout.clusterHeights(ys, tolerance: Float(lc.niveaux_regroupement_m))
@@ -1511,14 +1513,51 @@ extension ARCaptureController {
         }
         let faceCos = Float(lc.face_cos_min)
         switch pass {
-        case .terrain:
+        case .tours:
+            // un tour par niveau : bas des gradins, chaque coursive, et des tours conseillés en plus
+            // quand les tribunes montent plus haut que tours_ecart_max_m au-dessus du dernier tour
+            let eye = Float(settings.passes.hauteur_oeil_m)
+            let tol = Float(lc.tours_tolerance_m)
+            let fy = l.floorY ?? (shots.map { $0.position.y }.min() ?? eye) - eye
+            let hMin = Float(lc.coursive_hauteur_min_m)
+            let found = VenueLayout.clusterHeights(
+                shots.map { $0.position.y - eye - fy } + l.walkwaysY.map { $0 - fy },
+                tolerance: Float(lc.niveaux_regroupement_m)).filter { $0 > hMin }.sorted()
+            let ecart = max(2, Float(lc.tours_ecart_max_m))
+            var levels: [(h: Float, conseil: Bool)] = [(0, false)]
+            for h in found {
+                let last = levels.last!.h
+                let k = Int((h - last) / ecart)  // tours intermédiaires si l'écart est trop grand
+                if k >= 1 && (h - last) > ecart {
+                    for j in 1...k { levels.append((last + (h - last) * Float(j) / Float(k + 1), true)) }
+                }
+                levels.append((h, false))
+            }
+            let top = venue.tribuneTopY(layout: l).map { $0 - fy }
+            if let top = top {
+                while top - levels.last!.h > ecart { levels.append((levels.last!.h + ecart, true)) }
+            }
             let outward: (ComplexShot) -> Bool = { s in
                 guard let r = l.radial(s.position), let f = horiz(s.forward) else { return false }
                 return simd_dot(r, f) >= faceCos
             }
-            let high = Float(lc.terrain_visee_haute_deg)
-            return [row("bas", "Visée basse (1ers rangs)") { outward($0) && $0.pitchDeg < high },
-                    row("haut", "Visée haute (haut des tribunes)") { outward($0) && $0.pitchDeg >= high }]
+            var rows = levels.enumerated().map { (i, lv) -> RingRow in
+                let label: String
+                if i == 0 { label = "Tour 1, bas des gradins" }
+                else if lv.conseil { label = String(format: "Tour %d conseillé, vers +%.0f m (rang ou palier)", i + 1, lv.h) }
+                else { label = String(format: "Tour %d, coursive à +%.1f m", i + 1, lv.h) }
+                return row("t\(i)", label) { s in
+                    abs(s.position.y - eye - fy - lv.h) <= tol && (i > 0 || outward(s))
+                }
+            }
+            if found.isEmpty {
+                rows.append(RingRow(id: "monter", label: "Puis montez sur une coursive (tour suivant)",
+                                    done: Array(repeating: false, count: n), active: active))
+            }
+            if let top = top, !rows.isEmpty {
+                rows[0].hint = String(format: "%d tours conseillés (tribunes jusqu'à ≈ %.0f m)", levels.count, top)
+            }
+            return rows
         case .escaliers:
             var lo = Array(repeating: Float.infinity, count: n), hi = Array(repeating: -Float.infinity, count: n)
             for s in shots {
@@ -1533,21 +1572,6 @@ extension ARCaptureController {
             }
             return [RingRow(id: "montee", label: "Escalier monté (≥ \(String(format: "%.0f", lc.escalier_denivele_min_m)) m)",
                             done: climb, active: active), along]
-        case .coursives:
-            let eye = Float(settings.passes.hauteur_oeil_m)
-            let fy = l.floorY ?? (shots.map { $0.position.y }.min() ?? 0) - eye
-            let levels = VenueLayout.clusterHeights(shots.map { $0.position.y - eye }
-                                                        .filter { $0 > fy + Float(lc.coursive_hauteur_min_m) },
-                                                    tolerance: Float(lc.niveaux_regroupement_m))
-            if levels.isEmpty {
-                return [RingRow(id: "c0", label: "Montez sur une coursive", done: Array(repeating: false, count: n),
-                                active: active)]
-            }
-            return levels.enumerated().map { (i, y) -> RingRow in
-                row("c\(i)", String(format: "Coursive à +%.1f m", y - fy)) {
-                    abs($0.position.y - eye - y) <= Float(lc.niveaux_regroupement_m)
-                }
-            }
         case .charpente:
             return [row("charpente", "Charpente vue d'en dessous") { $0.pitchDeg >= Float(lc.charpente_visee_min_deg) }]
         default:
@@ -1563,14 +1587,14 @@ extension ARCaptureController {
         let pct = "\(z.name) : \(Int(z.progress * 100)) %."
         switch z.key.kind {
         case .terrain:
-            return "\(pct) Longez les lignes en crabe en visant le sol, puis le pied des tribunes (passe Terrain)."
+            return "\(pct) Faites le tour du bas des gradins en visant aussi le sol, ou des allers-retours sur le terrain téléphone à 45° vers le sol (passe Tours)."
         case .charpente:
             return "\(pct) Depuis la coursive la plus haute, visez vers le haut en faisant un pas de côté entre deux photos (passe Charpente)."
         case .bloc:
             if z.key.level == 0 {
-                return "\(pct) Faites face à ce bloc depuis le terrain (visée basse puis haute), puis montez son escalier en visant le long des rangs. Touchez une zone pour que la flèche la vise."
+                return "\(pct) Faites face à ce bloc depuis le bas des gradins (tour 1), puis montez son escalier en visant le long des rangs. Touchez une zone pour que la flèche la vise."
             }
-            return "\(pct) Longez la coursive de ce niveau face au bloc, puis montez son escalier en visant le long des rangs. Touchez une zone pour que la flèche la vise."
+            return "\(pct) Refaites le tour de ce niveau (coursive) face au bloc, puis montez son escalier en visant le long des rangs. Touchez une zone pour que la flèche la vise."
         }
     }
 }

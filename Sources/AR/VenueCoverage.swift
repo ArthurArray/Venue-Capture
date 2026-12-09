@@ -340,6 +340,18 @@ final class VenueCoverage {
         }
     }
 
+    /// Haut des tribunes (y) : 95e centile des cubes de gradins (blocs, hors murs et plafond).
+    func tribuneTopY(layout l: VenueLayout, minVoxels: Int = 30) -> Float? {
+        var ys: [Float] = []
+        for (k, v) in voxels where isValid(v) && v.part != .murs && v.part != .plafond {
+            let p = center(k)
+            if l.zone(of: p, part: v.part).kind == .bloc { ys.append(p.y) }
+        }
+        guard ys.count >= minVoxels else { return nil }
+        ys.sort()
+        return ys[min(ys.count - 1, Int(Float(ys.count) * 0.95))]
+    }
+
     /// Milieu (x, z) du sol principal vu par l'AR (centre du terrain), s'il est assez grand.
     func floorCenter(minVoxels: Int) -> SIMD2<Float>? {
         var lo = SIMD2<Float>(.infinity, .infinity), hi = -lo

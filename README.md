@@ -22,10 +22,12 @@ App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
 (Zénith, arène, plusieurs murs, partie en arc, gradins tout autour). En lieu complexe :
 
 - protocole en passes : Préparation (6 mires A3 sur le terrain, 2 A4 sur les coursives, bouton
-  « Centre ici » au centre du terrain), Échelle, **Terrain** (tour en crabe face aux tribunes, à
-  hauteur de poitrine puis bras levés, puis allers-retours sur le terrain), **Escaliers** (monter
-  chaque escalier de dégagement en visant le long des rangs), **Coursives** (les longer),
-  **Charpente** (depuis la coursive haute, en visant vers le haut), Compléter, Accroches ;
+  « Centre ici » au centre du terrain), Échelle, **Tours par niveau** (un tour complet en crabe
+  face aux tribunes depuis le bas des gradins, puis un depuis chaque coursive ; l'app conseille
+  des tours de plus quand les tribunes montent de plus de 8 m au-dessus du dernier tour, par
+  exemple 3 tours pour un Zénith), **Escaliers** (monter chaque escalier de dégagement en visant
+  le long des rangs), **Charpente** (depuis la coursive haute, en visant vers le haut),
+  Compléter, Accroches ;
 - couverture **par zone** et non plus par face de boîte : Terrain, « Bloc n · niveau » (12
   secteurs autour du centre × niveaux séparés par les coursives), Charpente et plafond. Compléter
   propose des puces de zone et guide vers la zone en retard ;

@@ -296,7 +296,7 @@ struct ZoneChips: View {
     }
 }
 
-/// Passes Terrain, Escaliers, Coursives, Charpente : une case par bloc, carte et zones.
+/// Passes Tours, Escaliers, Charpente : une case par bloc, carte et zones.
 struct ComplexPassPanel: View {
     @ObservedObject var controller: ARCaptureController
     @ObservedObject var store: CaptureStore
@@ -314,6 +314,7 @@ struct ComplexPassPanel: View {
                     }
                     ForEach(controller.ringRows) { r in
                         VStack(alignment: .leading, spacing: 1) {
+                            if let h = r.hint { Text(h).font(.caption2.bold()) }
                             Text("\(r.label) : \(r.doneCount) / \(r.activeCount) blocs").font(.caption2)
                             HStack(spacing: 2) {
                                 ForEach(0..<r.done.count, id: \.self) { i in

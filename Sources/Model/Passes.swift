@@ -24,7 +24,7 @@ enum SurfaceKey: String, Codable, CaseIterable {
 enum CapturePass: String, Codable, CaseIterable, Identifiable {
     case preparation, echelle, maitresse, bandes, liaison, entree, marche, tour, completer, accroches
     // lieu complexe (arène, Zénith…), app ≥ 0.8.0
-    case terrain, escaliers, coursives, charpente
+    case tours, escaliers, charpente
 
     var id: String { rawValue }
 
@@ -40,9 +40,8 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
         case .tour: return "Tour d'objet"
         case .completer: return "Compléter le lieu"
         case .accroches: return "Accroches, IPN et cotes"
-        case .terrain: return "Tour du terrain"
+        case .tours: return "Tours par niveau"
         case .escaliers: return "Escaliers de dégagement"
-        case .coursives: return "Coursives"
         case .charpente: return "Charpente et accroches"
         }
     }
@@ -59,9 +58,8 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
         case .tour: return "Tour"
         case .completer: return "Compléter"
         case .accroches: return "Accroches"
-        case .terrain: return "Terrain"
+        case .tours: return "Tours"
         case .escaliers: return "Escaliers"
-        case .coursives: return "Coursives"
         case .charpente: return "Charpente"
         }
     }
@@ -88,14 +86,12 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
             return "À faire en dernier, et à refaire autant de fois qu'il le faut. Les points colorés montrent ce qui est déjà modélisé : vert = modélisé, orange = à compléter (vu sous un seul angle ou de trop loin), violet = caché derrière un objet, sombre = jamais photographié. Suivez la flèche vers la zone à compléter, déplacez-vous de côté face à elle : l'app déclenche seule, seulement quand la photo apporte quelque chose. Continuez jusqu'à ce que « Lieu modélisé » atteigne l'objectif."
         case .accroches:
             return "Visez un point d'accroche (ou une extrémité d'IPN) avec la croix et déclenchez. Déplacez-vous d'au moins 1 m sur le côté, visez le même point et déclenchez encore. Validez quand l'écart est vert. Cotes au télémètre : choisissez Distance, Hauteur, Giron ou Contremarche, visez de la même façon ce que vous avez mesuré, et tapez la valeur lue ; le traitement la compare au modèle et l'impose aux gradins."
-        case .terrain:
-            return "Faites le tour complet du terrain (ou de la fosse) au bord, en crabe, face aux tribunes : pas de côté, le téléphone tourné vers les gradins. Premier tour en visant le bas (premiers rangs, garde-corps, pied des tribunes), second tour en visant le haut (derniers rangs, coursive, fond). L'app déclenche seule ; chaque bloc se remplit en vert pour chaque visée. Puis le terrain lui-même : des allers-retours tous les 4 m, en crabe, téléphone à 45° vers le sol (la zone « Terrain » doit passer au vert)."
+        case .tours:
+            return "Un tour complet du lieu par niveau, en crabe (pas de côté), téléphone tourné vers les tribunes. Premier tour depuis le bas des gradins (bord du terrain ou de la fosse) : premiers rangs, garde-corps, pied des tribunes, et le terrain. Puis un tour depuis chaque coursive plus haute : on voit les gradins d'en dessous, d'au-dessus et ceux d'en face. La liste indique combien de tours faire selon la hauteur des tribunes : s'il en propose un de plus, faites-le depuis un rang ou un palier à la hauteur indiquée. L'app déclenche seule ; chaque bloc se remplit en vert, tour par tour."
         case .escaliers:
             return "Montez chaque escalier de dégagement (entre deux blocs, vomitoire) lentement, en vous arrêtant tous les 2 ou 3 rangs : tournez-vous et visez le long des rangs, à gauche puis à droite. L'app photographie à chaque changement de hauteur de 30 cm. Redescendez par l'escalier suivant. Un bloc est fait quand on y est monté d'au moins 2 m."
-        case .coursives:
-            return "Longez chaque coursive sur tout son tour, en crabe, face à la salle : on voit les gradins d'en haut, le terrain et la coursive d'en face. Repassez une fois face au mur du fond (loges, portes, garde-corps). Une coursive par niveau : la liste montre les niveaux trouvés et les blocs faits."
         case .charpente:
-            return "Depuis la coursive la plus haute, visez la charpente, les poutres, les ponts et les accroches au-dessus de chaque bloc et du terrain. Un pas de côté d'1 m entre deux photos. Faites tout le tour. Visez aussi les points d'accroche dans la passe Accroches pour les avoir nommés."
+            return "Depuis la coursive la plus haute (pendant ou après son tour), visez la charpente, les poutres, les ponts et les accroches au-dessus de chaque bloc et du terrain. Un pas de côté d'1 m entre deux photos. Faites tout le tour. Visez aussi les points d'accroche dans la passe Accroches pour les avoir nommés."
         }
     }
 
@@ -124,11 +120,11 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
     }
 
     var allowsAuto: Bool {
-        [.bandes, .liaison, .entree, .marche, .tour, .completer, .terrain, .escaliers, .coursives, .charpente].contains(self)
+        [.bandes, .liaison, .entree, .marche, .tour, .completer, .tours, .escaliers, .charpente].contains(self)
     }
     var takesPhotos: Bool { self != .preparation }
     /// Passes du protocole « lieu complexe » qui se déclenchent comme la marche (pas de côté).
-    var isComplexWalk: Bool { [.terrain, .escaliers, .coursives, .charpente].contains(self) }
+    var isComplexWalk: Bool { [.tours, .escaliers, .charpente].contains(self) }
 
     /// Passes proposées, dans l'ordre, selon le type de lieu.
     static func passes(for kind: VenueKind) -> [CapturePass] {
@@ -137,7 +133,7 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
             return [.preparation, .echelle, .maitresse, .bandes, .liaison, .entree, .marche, .tour, .completer, .accroches]
         case .complexe:
             // mur LED facultatif : photo maîtresse et bandes restent disponibles, en fin de liste
-            return [.preparation, .echelle, .terrain, .escaliers, .coursives, .charpente, .tour, .completer,
+            return [.preparation, .echelle, .tours, .escaliers, .charpente, .tour, .completer,
                     .accroches, .maitresse, .bandes]
         }
     }

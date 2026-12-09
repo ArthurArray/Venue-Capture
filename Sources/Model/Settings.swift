@@ -159,7 +159,8 @@ struct CaptureSettings: Codable {
         var enveloppe_secteur_deg: Double
         var normales_points_min: Int
         var normales_planeite_max: Double
-        var terrain_visee_haute_deg: Double
+        var tours_ecart_max_m: Double
+        var tours_tolerance_m: Double
         var face_cos_min: Double
         var escalier_denivele_min_m: Double
         var long_des_rangs_cos_max: Double

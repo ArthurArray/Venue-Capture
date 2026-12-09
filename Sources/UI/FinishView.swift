@@ -55,7 +55,7 @@ struct FinishView: View {
                                 : lateZones.isEmpty ? "Toutes les zones (\(controller.zoneStats.count)) atteignent l'objectif"
                                 : "Zones à compléter : " + lateZones.map { "\($0.name) \(Int($0.progress * 100)) %" }
                                     .joined(separator: ", ")))
-            for p in [CapturePass.terrain, .escaliers, .coursives, .charpente] where store.count(p) == 0 {
+            for p in [CapturePass.tours, .escaliers, .charpente] where store.count(p) == 0 {
                 out.append(Check(ok: false, text: "Passe « \(p.title) » : aucune photo"))
             }
         }

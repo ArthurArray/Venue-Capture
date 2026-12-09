@@ -388,6 +388,25 @@ def cases(L, passe, shots):
     return f"{len(fait & set(actifs))}/{len(actifs)} blocs ({n} secteurs)"
 
 
+def tours_conseilles(L):
+    """Niveaux des tours (passe Tours), comme computeRingRows() : bas des gradins, coursives,
+    et tours conseillés tant que l'écart dépasse tours_ecart_max_m."""
+    ecart = max(2.0, LC["tours_ecart_max_m"])
+    niveaux = [(0.0, False)]
+    for h in sorted(y - L.z_sol for y in L.coursives if y - L.z_sol > LC["coursive_hauteur_min_m"]):
+        last = niveaux[-1][0]
+        k = int((h - last) / ecart)
+        if k >= 1 and h - last > ecart:
+            niveaux += [(last + (h - last) * j / (k + 1), True) for j in range(1, k + 1)]
+        niveaux.append((h, False))
+    gradins = np.array([z.startswith("Bloc") for z in L.zone]) & ~np.isin(L.part, ["murs", "plafond"])
+    haut = float(np.percentile(L.C[gradins, 2], 95)) - L.z_sol if gradins.sum() >= 30 else None
+    if haut is not None:
+        while haut - niveaux[-1][0] > ecart:
+            niveaux.append((niveaux[-1][0] + ecart, True))
+    return niveaux, haut
+
+
 def main(nom, out=None):
     V, F, ver = SL.construire(nom, 0.005, 0)
     L = Lieu(V, F)
@@ -397,6 +416,11 @@ def main(nom, out=None):
     res = dict(lieu=nom, cubes=int(L.n), murs_cubes=int(murs.sum()),
                murs_avec_normale_pct=round(100 * float((~np.isnan(L.N[murs, 0])).mean()), 1), passes={})
     print(f"{nom} : {L.n} cubes, {murs.sum()} cubes de murs (pourtour)")
+    niv, haut = tours_conseilles(L)
+    res["tours"] = dict(haut_tribunes_m=round(haut, 2) if haut else None,
+                        niveaux=[dict(h_m=round(h, 2), conseille=c) for h, c in niv])
+    print(f"tours : {len(niv)} conseillés (tribunes ≈ {haut:.1f} m) : "
+          + ", ".join(f"+{h:.1f} m" + (" (conseillé)" if c else "") for h, c in niv))
     total = 0
     for passe in ("terrain", "escaliers", "coursives", "charpente"):
         for c, f in prot[passe]:
