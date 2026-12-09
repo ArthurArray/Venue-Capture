@@ -17,6 +17,11 @@ def _sorties_utf8():
 
 def main(argv=None):
     _sorties_utf8()
+    args = sys.argv[1:] if argv is None else list(argv)
+    if args[:1] == ["--poisson-enfant"]:  # usage interne : un essai de Poisson isolé (dense.poisson)
+        from .dense import _poisson_enfant
+        _poisson_enfant(*args[1:])
+        return
     ap = argparse.ArgumentParser(prog="python -m vcap",
                                  description="Capture guidée -> paquet .vcap pour l'add-on LED Wall")
     ap.add_argument("capture", nargs="?",

@@ -162,6 +162,10 @@ lidar_sans_confirmation = true
 # et rognage des surfaces inventées loin des points (0 = aucun ; 5 à 8 conseillé).
 poisson_profondeur = 11
 poisson_rognage = 7.0
+# Si PoissonRecon s'arrête net (« Failed to close loop », vu sur Mac), on réessaie : points
+# nettoyés (un par cube de ce pas, normales unitaires), puis profondeur -1, puis -2.
+poisson_essais = 4
+poisson_pas_nettoyage_m = 0.004
 # Nettoyage : marge autour de la salle (m), morceaux isolés plus petits que (m²) supprimés.
 marge_salle_m = 0.3
 morceau_min_m2 = 0.05

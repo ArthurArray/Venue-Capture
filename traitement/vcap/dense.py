@@ -23,6 +23,7 @@ import glob
 import os
 import shutil
 import subprocess
+import sys
 import time
 
 import cv2
@@ -565,18 +566,73 @@ def write_ply(path, P, N=None, C=None, F=None):
             f.write(fa.tobytes())
 
 
+def _poisson_enfant(pin, pout, depth, trim, point_weight, essai):
+    """Poisson dans un processus à part : PoissonRecon peut s'arrêter net (abort C++,
+    « Failed to close loop »), ce qui tuerait tout le traitement s'il tournait ici."""
+    essai = int(essai)
+    if os.environ.get("VCAP_TEST_POISSON_ECHEC", "") and essai < int(os.environ["VCAP_TEST_POISSON_ECHEC"]):
+        os.abort()  # essai du repli (mise au point)
+    po = pycolmap.PoissonMeshingOptions()
+    po.depth = int(depth)
+    po.trim = float(trim)
+    po.point_weight = float(point_weight)
+    pycolmap.poisson_meshing(pin, pout, po)
+
+
+def _nettoyer_points(P, N, C, pas):
+    """Points finis, normales unitaires, un seul point par cube de `pas` m (les doublons et
+    normales nulles font échouer PoissonRecon)."""
+    n = np.linalg.norm(N, axis=1)
+    ok = np.isfinite(P).all(1) & np.isfinite(N).all(1) & (n > 1e-6)
+    P, N, C, n = P[ok], N[ok], C[ok], n[ok]
+    N = N / n[:, None]
+    if pas > 0:
+        q = np.floor(P / pas).astype(np.int64)
+        _, idx = np.unique(q, axis=0, return_index=True)
+        idx.sort()
+        P, N, C = P[idx], N[idx], C[idx]
+    return P, N, C
+
+
 def poisson(P, N, C, work, md, s):
+    """Maillage de Poisson (pycolmap), protégé : chaque essai tourne dans un processus à part ;
+    en cas d'arrêt, on réessaie avec des points nettoyés puis une profondeur plus faible
+    (réglages poisson_essais, poisson_pas_nettoyage_m)."""
     pin = os.path.join(work, "points_fusion.ply")
     pout = os.path.join(work, "maillage_poisson.ply")
-    write_ply(pin, P, N, C)
-    po = pycolmap.PoissonMeshingOptions()
-    po.depth = int(md["poisson_profondeur"])
-    po.trim = float(md["poisson_rognage"])
-    po.point_weight = 1.0
-    pycolmap.poisson_meshing(pin, pout, po)
-    import trimesh
-    m = trimesh.load(pout, process=False)
-    return np.asarray(m.vertices, float), np.asarray(m.faces, np.int64)
+    depth = int(md["poisson_profondeur"])
+    pas = float(md.get("poisson_pas_nettoyage_m", 0.004))
+    essais = [(depth, 0.0)]  # (profondeur, pas de nettoyage) ; le 1er essai = comportement d'origine
+    essais += [(depth, pas), (depth - 1, pas * 2), (depth - 2, pas * 4)]
+    essais = essais[:max(1, int(md.get("poisson_essais", 4)))]
+    if getattr(sys, "frozen", False):  # exécutable venuecapture-cli
+        base = [sys.executable]
+    else:
+        base = [sys.executable, "-m", "vcap"]
+    env = dict(os.environ)
+    racine = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env["PYTHONPATH"] = racine + os.pathsep + env.get("PYTHONPATH", "")
+    for k, (d, ps) in enumerate(essais):
+        Pk, Nk, Ck = (P, N, C) if ps <= 0 else _nettoyer_points(P, N, C, ps / s)  # m -> unités du modèle
+        write_ply(pin, Pk, Nk, Ck)
+        if os.path.exists(pout):
+            os.remove(pout)
+        cmd = base + ["--poisson-enfant", pin, pout, str(d), str(md["poisson_rognage"]), "1.0", str(k)]
+        r = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                           encoding="utf-8", errors="replace")
+        if r.returncode == 0 and os.path.isfile(pout) and os.path.getsize(pout) > 0:
+            if k:
+                _log(f"Poisson réussi à l'essai {k + 1} (profondeur {d}, {len(Pk)} points)")
+            import trimesh
+            m = trimesh.load(pout, process=False)
+            return np.asarray(m.vertices, float), np.asarray(m.faces, np.int64)
+        suite = "nouvel essai" if k + 1 < len(essais) else "abandon"
+        cles = ("exception", "failed", "error", "erreur")
+        fin = [l for l in r.stdout.splitlines() if any(c in l.lower() for c in cles)][:3]
+        _log(f"Poisson s'est arrêté (essai {k + 1}, profondeur {d}, code {r.returncode}) : {suite}")
+        for l in fin:
+            _log("   ", l[:200])
+    raise RuntimeError("le maillage de Poisson a échoué à chaque essai")
 
 
 # ---------------------------------------------------------------------------

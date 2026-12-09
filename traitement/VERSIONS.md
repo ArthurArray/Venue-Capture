@@ -7,14 +7,23 @@ Les documents (fiche, mires) prennent une lettre de révision (rév. A, B, C…)
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
 | Add-on Blender `ledwall_extension` | 0.9.1 | format .vcap 1 (et ancien .ledcap), paquets « mur_led » et « lieu » (points d'accroche, plan coté et modèle détaillé lus) ; extension depuis le scan détaillé |
-| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.8.0 | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence) ; lit encore les anciens .ledcap et ledcap.toml |
+| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.8.1 | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence) ; lit encore les anciens .ledcap et ledcap.toml |
 | Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M1 rév. A | réglages par défaut : carré 50 mm (A3) |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.6.0 | embarque le moteur vcap 0.8.0 ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.6.1 | embarque le moteur vcap 0.8.1 ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
 | Venue Capture, app iPhone (ex « Capture LED Wall ») | 0.7.1 (compilée, pas encore essayée sur iPhone) | écrit le format de capture 2 (champs LiDAR ajoutés), lu par le moteur ≥ 0.3.0 ; confiance et pose LiDAR utilisées par ≥ 0.5.0 ; couverture_lieu.json lue et reprise.json écrit par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0 |
 
 ## Historique
+
+### 2026-12-09 (Poisson protégé)
+- Moteur vcap 0.8.1 / application bureau 0.6.1 : sur le Mac d'Arthur, le contrôle rapide de la
+  capture de test s'arrêtait net dans le maillage de Poisson (PoissonRecon de pycolmap,
+  « Failed to close loop », SIGABRT). Poisson tourne désormais dans un processus à part
+  (`--poisson-enfant`, usage interne) ; s'il s'arrête, nouvel essai avec les points nettoyés
+  (un par cube de 4 mm, normales unitaires), puis profondeur -1 et -2 (réglages
+  `poisson_essais`, `poisson_pas_nettoyage_m`). Essai de mise au point : `VCAP_TEST_POISSON_ECHEC=n`
+  fait échouer les n premiers essais.
 
 ### 2026-12-09 (nom « Venue Capture » partout, paquets .vcap)
 - Décision d'Arthur : abandon du nom « ledcap ». Moteur de traitement 0.8.0 (sur la 0.7.0, même
