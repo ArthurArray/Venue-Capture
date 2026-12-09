@@ -1,0 +1,234 @@
+# Venue Capture — traitement (moteur vcap 0.8.4)
+
+Transforme les photos d'un lieu en paquet `.vcap` pour l'add-on Blender LED Wall,
+et en maillage du lieu entier (OBJ, glTF ; FBX via Blender) pour le stage design.
+
+Venue Capture = l'app iPhone (dépôt GitHub de l'app) + ce traitement. Le module Python
+s'appelle `vcap` et le paquet produit a l'extension `.vcap`, lue par l'add-on Blender (≥ 0.9.1) ;
+`python -m venuecapture` est un alias de `python -m vcap`. Jusqu'à la 0.7.0, le moteur s'appelait
+« ledcap » : les anciens paquets `.ledcap`, l'ancien `ledcap.toml` d'un lieu et la variable
+`LEDCAP_GARDER_CONTROLE` restent lus.
+
+## Avancement (0.8.4)
+Le traitement se découpe en 12 étapes (préparation, points, appariement, alignement, repère,
+surfaces, profondeurs, fusion et maillage, texture, contrôle, modèle propre, paquet). Le
+journal en marque le début (« ── Étape 4/12 : Alignement des photos (global 19 %, reste ~12 min) »).
+L'application bureau montre l'étape, sa barre et son %, la barre globale, le temps écoulé et
+restant. Le global pèse chaque étape par `[avancement] poids` (defaults.toml) : à ajuster si
+l'estimation se trompe régulièrement.
+
+## Mires ChArUco M2 (0.8.2)
+Planche M2 rév. A : 8 mires toutes différentes (`impression/mires_charuco_M2_A3.pdf`,
+n° 1 à 6, carré 50 mm ; `impression/mires_charuco_M2_A4.pdf`, n° 7 et 8, carré 35 mm).
+Les mires 1 et 2 sont les deux A3 de l'ancienne planche M1 ; l'ancienne M1 A4 (mêmes
+identifiants que les A3, carré 35 mm) n'est plus à utiliser. On pose celles qu'on veut :
+une mire absente est ignorée. Le traitement cherche les 8 dans chaque photo (une seule
+détection des marqueurs), et chaque mire a son côté de carré (`[echelle] carres_m_par_mire`,
+à corriger après mesure à la règle). Essai : `python tests/mires_m2_test.py` (8 mires
+retrouvées, échelle à 0,002 % près, chaque carré à 0,01 mm près sur vues de synthèse).
+
+## Poisson sur Mac Apple Silicon (0.8.3) et maillage sans Poisson (0.8.2)
+PoissonRecon a une course de données dans son calcul parallèle que révèlent les processeurs
+ARM (« Failed to close loop ») : sur ARM, Poisson tourne sur un seul fil (`poisson_fils`).
+Si PoissonRecon s'arrête quand même, après `poisson_essais`
+essais le traitement maille autrement : distance signée aux points orientés sur une grille
+de `secours_voxel_m` (2 cm), surface par tétraèdres, en numpy seul. `maillage = "secours"`
+saute Poisson. Le bilan sur place distingue un échec du logiciel d'un défaut de capture.
+
+## Application bureau (Mac Apple Silicon, Windows)
+Exécutables autonomes, sans Python : zips produits par le workflow « Build bureau » (onglet
+Actions du dépôt, ou release `desktop-v*`). Notice : `packaging/LISEZMOI.txt`.
+Fenêtre : `Venue Capture.app` / `VenueCapture.exe` ; ligne de commande : `venuecapture-cli`.
+Compiler soi-même : `pip install -r requirements-build.txt` puis `pyinstaller packaging/venuecapture.spec`.
+`--verifier` contrôle l'installation (bibliothèques + mini-alignement de test).
+
+GPU sous Windows : pycolmap n'a pas CUDA sous Windows ; la version Windows embarque donc COLMAP
+CUDA officiel (`colmap/bin/colmap.exe`, même version que pycolmap) pour l'extraction et
+l'appariement sur la carte NVIDIA (`vcap/colmap_exe.py`). Sans carte NVIDIA, ou si colmap.exe
+échoue, tout repasse sur le processeur. Depuis les sources : `VENUECAPTURE_COLMAP=chemin\colmap.exe`
+ou `[alignement] colmap_exe = "…"`.
+
+## Installation (depuis les sources)
+    python -m venv .venv && .venv/bin/pip install -r requirements.txt
+
+## Utilisation
+    python -m vcap <dossier_du_lieu> -o lieu.vcap [--config atelier.toml] [--work travail/]
+    python -m vcap <dossier_du_lieu> -o x --afficher-reglages     # réglages retenus
+    python tools/mires_pdf.py sortie/                               # mires M2 à imprimer (A3 + A4)
+
+`--work` garde l'alignement : relancer avec d'autres réglages de textures ne refait pas COLMAP.
+
+## Captures de l'app 0.2 (format de capture 2)
+- **Poses AR** : chaque repère AR de l'app est recalé sur l'alignement photo. Ces poses servent
+  à choisir les paires de photos à comparer (`appariement = "ar"`, automatique au-delà de
+  300 photos), à contrôler l'échelle des mires, et à donner l'échelle si aucune mire n'est vue.
+- **Zones** : toutes les zones sont alignées ensemble ; le rapport indique les photos alignées
+  par zone et signale une zone mal reliée.
+- **Points d'accroche et IPN** : les visées de l'app sont ramenées dans le repère de la salle et
+  triangulées ensemble (manifeste : `rigging`) ; l'add-on 0.3 les importe.
+
+## Mur LED facultatif (lieu seul, ou mur choisi plus tard)
+
+On peut scanner un lieu sans désigner de mur LED : pour Depence seulement, ou avant que le
+mur soit installé. Sans photo maîtresse ni surfaces étiquetées, le repère de la salle est
+trouvé par les plans dominants du nuage (sol, plafond, murs) et le paquet contient le lieu
+entier (`content: "lieu"`, `led_wall: null`, pas de textures de bandes).
+
+Pour choisir le mur plus tard, sans refaire de capture : `--photo-maitresse img_042.jpg`
+(ou `[lieu] photo_maitresse` dans `vcap.toml`). La photo choisie, prise de niveau et face
+au futur mur, devient la photo maîtresse ; les textures des murs sont calculées avec toutes
+les photos alignées. On peut aussi reprendre la capture dans l'app et faire la photo
+maîtresse une fois le mur connu.
+
+## Modèle détaillé (0.5)
+En plus de la boîte du lieu entier (6 faces), le paquet contient un **vrai maillage** du lieu
+(gradins, piliers, scène, régie, balcons…), texturé par les photos, en mètres dans le repère de
+la salle : `venue/lieu_detaille/` (version pleine, Blender) et `venue/lieu_leger/` (version
+allégée, Depence), chacun en OBJ + MTL + PNG et en glTF (.glb). Add-on Blender ≥ 0.8.0 pour l'import.
+
+Étapes : photos redressées, cartes de profondeur, fusion des profondeurs cohérentes entre photos,
+maillage de Poisson, nettoyage, **plans redressés** (murs, sol, marches, faces de scène rendus
+parfaitement plans, les axes de la salle exacts), dépliage UV, texture cuite depuis les photos
+les plus nettes et frontales (personnes masquées, bandes ramenées à l'exposition de la photo
+maîtresse), version allégée.
+
+Moteurs (`[modele_detaille] moteur`, « auto » choisit le meilleur disponible) :
+
+| Moteur | Qualité | Où | Installation |
+| --- | --- | --- | --- |
+| `openmvs` | la meilleure (PatchMatch multi-vues + affinage du maillage) | Windows (CUDA : RTX 3090), Linux, Mac (CPU) | binaires OpenMVS (release GitHub cdcseacave/openMVS) ; dossier dans `openmvs_dossier` ou variable `OPENMVS_BIN` |
+| `colmap` | très bonne | Linux ou WSL2 avec CUDA | `pip install pycolmap-cuda12` à la place de pycolmap |
+| `integre` | correcte sur les surfaces texturées | partout, CPU | rien (OpenCV) |
+
+La profondeur **LiDAR** de l'app (mode LiDAR, portée ~5 m) est ajoutée aux cartes des moteurs
+`colmap` et `integre` : elle complète les murs unis où les photos ne trouvent pas de points.
+Le rapport donne le moteur, le nombre de faces, la résolution de texture et la part de surface
+sans photo nette. `--verifier` indique le moteur qui sera utilisé.
+
+## Contrôle de fidélité (0.6)
+Sur un vrai lieu, il n'y a pas de vérité terrain. Le traitement dit donc lui-même, partie par
+partie (sol, murs, plafond, volumes), ce qui a été **mesuré** et ce qui a été **deviné**, avec
+trois contrôles indépendants, et donne un verdict dans le rapport : « fiable », « réserves » ou
+« à reprendre ».
+
+1. **Carte de confiance** : le maillage de Poisson bouche les trous, une surface peut donc
+   paraître complète sans qu'aucune photo ne l'ait mesurée. Chaque sommet est « mesuré » (points
+   denses confirmés par plusieurs photos à moins de 1,5 cm, au moins 4 à moins de 3 cm), « peu sûr » (à moins de 5 cm) ou
+   « deviné ». Modèle coloré `fidelite/confiance.glb` (vert, orange, rouge ; Blender : affichage
+   Solide > Attribut), cartes `fidelite/carte_dessus.png` (sans le plafond) et
+   `fidelite/carte_plafond.png` (vu d'en dessous).
+   **Trous** : sur chaque face de la boîte de la salle, part de la surface où le modèle n'a
+   rien du tout (ni la face, ni un objet posé devant), en gris foncé sur les cartes.
+2. **Points de contrôle** : les points 3D de l'alignement (une autre méthode que la stéréo
+   dense) sont comparés au modèle : écart médian et à 90 %, et points sans surface autour
+   (trou dans le modèle).
+3. **Photos témoins** : 4 % des photos (12 au plus) ne servent pas à la texture ; le modèle est
+   rendu depuis leur point de vue et comparé à la vraie photo bloc par bloc. Une géométrie
+   fausse décale les textures venues des autres photos. Planches `fidelite/temoin_*.jpg`
+   (photo | modèle vu du même endroit | blocs concordants en vert, en écart en rouge).
+
+Les zones non mesurées sont regroupées dans `reprise.json` (dans le paquet, et à côté :
+`<paquet>_reprise.json`), en repère salle et dans les repères AR de l'app. Sur place, dans
+l'app iPhone ≥ 0.6.0 : bouton ↩︎ de la capture, choisir ce fichier, reprendre la capture (▶︎) :
+les zones apparaissent en rouge et la passe « Compléter le lieu » y conduit.
+
+Si la capture vient de l'app ≥ 0.6.0, `couverture_lieu.json` (cubes de 25 cm, état, précision
+attendue) est comparé au modèle : part de la surface des cubes verts réellement mesurée.
+Réglages : `[controle_fidelite]` de `defaults.toml`.
+
+## Contrôle rapide sur place (0.6)
+Avant de quitter le lieu, sur le MacBook : `python -m vcap <dossier> -o controle.vcap --rapide`
+(appli bureau : bouton « Contrôle rapide sur place »). Même chaîne que le traitement complet,
+allégée (`vcap/rapide.toml` : appariement guidé par les poses AR dès 60 photos, modèle détaillé
+grossier, pas de boîte texturée ni de photos témoins), dans `<travail>/rapide`. Le journal se
+termine par un bilan : photos alignées, zones ou repères AR non reliés, verdict, les plus grandes
+zones à reprendre (position en mètres depuis le mur d'entrée) et `controle_reprise.json` à
+importer dans l'app. Salle de synthèse (145 photos) : mêmes trous et même verdict que le
+traitement complet (sol 32 % / 35 %, plafond 23 % / 29 %, murs 10 % / 9 %), en 17 min sur
+4 cœurs sans carte graphique contre 26 min ; l'alignement en prend la moitié.
+
+## Modèle propre pour Depence (0.7)
+Le modèle détaillé est un scan : fidèle mais bruité, lourd, sans objets. Le modèle propre en
+tire une maquette à objets nommés, dans `venue/modele_propre/` du paquet (OBJ et glb, un
+matériau par catégorie, `modele_propre.json` avec toutes les cotes, vue de dessus) :
+
+| Objet | Ce qui est ajusté |
+| --- | --- |
+| Sol, plafond, murs | plans exacts recalés sur le scan, seulement si le scan les confirme |
+| Gradin A, B… | escalier paramétrique : giron, contremarche, hauteur du 1er rang, largeur de chaque rang, direction ; allées à demi-marches à part ; sièges gardés en scan sous le bloc |
+| Plateforme 1, 2… | scène, régie, coursive : hauteur du dessus, emprise (bords recalés sur les faces vues), épaisseur si le dessous est vu |
+| Accroche 1, 2… | poutres, IPN, ponts : position, longueur, hauteur sous poutre ; rapprochées des repères visés avec l'app |
+| Volumes (scan) | tout le reste, en maillage scanné (piliers, sièges, mobilier) |
+
+Chaque objet porte son écart au scan : part de sa surface que le scan voit, écart à 90 % (par
+plaques de 50 cm : le bruit du scan se moyenne), et un état : conforme (±2 cm enveloppe et
+accroches, ±5 cm volumes), à vérifier (peu vu : forme déduite), écart (hors tolérance). Le
+rapport en a une section, les objets à reprendre sont dans les avertissements.
+
+**Cotes au télémètre** (app ≥ 0.7.0, passe « Accroches, IPN et cotes ») : chaque cote est visée
+puis tapée dans l'app ; le manifeste les garde à part (`cotes`). Le modèle propre les compare :
+distance entre les deux points visés (posés sur la surface scannée) et hauteur d'un point à
+±2 cm (hauteur sous poutre si le point est sur une poutre trouvée), giron et contremarche du
+gradin visé à ±1 cm, d'après l'ajustement libre, puis imposés à ce gradin. Si plusieurs
+distances de plus de 5 m concordent, l'écart d'échelle du modèle est annoncé. Section
+« Cotes au télémètre » de `modele_propre.json`, avertissements pour les cotes hors tolérance.
+
+Refaire le modèle propre d'un paquet existant, par exemple avec des cotes prises au télémètre :
+
+```
+python -m vcap --modele-propre lieu.vcap --config cotes.toml [--dans-paquet] [-o dossier]
+```
+
+avec, dans `cotes.toml` :
+
+```
+[modele_propre]
+gradins_giron_impose_m = 0.80
+gradins_contremarche_impose_m = 0.40
+```
+
+(appli bureau : bouton « Modèle propre (Depence) »). Quelques secondes, sans refaire le scan.
+Essai : `python tests/propre_test.py` (arène d'essai construite sans rendu, vérité comparée).
+
+## Plan coté (facultatif)
+Un plan vu de dessus (PDF, PNG ou JPG ; un DWG s'exporte d'abord en PDF) recale l'échelle sur
+ses cotes et se retrouve posé au sol dans Blender. Dans le `vcap.toml` du lieu :
+
+    [plan]
+    fichier = "plan.pdf"
+    reference = [[412, 980], [2310, 980], 24.0]   # deux points du plan (pixels) et leur distance (m)
+    fond_gauche = [420, 300]                       # coins de la salle en pixels, face au mur LED
+    fond_droit = [2300, 300]
+    entree_gauche = [420, 1900]
+    entree_droit = [2300, 1900]
+
+Les pixels se lisent sur `plan_rendu.png` (dossier de travail) pour un PDF. Deux coins suffisent.
+Au-delà de 5 % d'écart, le plan est jugé faux et l'échelle n'est pas recalée (rapport).
+
+## Personnes
+Les masques de personnes de l'app (0.2) sont appliqués : zones ignorées par l'alignement et
+par les textures (`[personnes]`). Le rapport prévient si la photo maîtresse en contient.
+
+## Réglages
+Tous les seuils sont dans `vcap/defaults.toml`, commentés. Ne pas modifier ce fichier :
+mettre les valeurs à changer dans `vcap.toml` à la racine du dossier du lieu, ou dans un
+fichier passé par `--config`. Les réglages utilisés sont recopiés dans le manifeste du paquet.
+
+## Organisation du code
+| Fichier | Rôle |
+| --- | --- |
+| `vcap/__init__.py` | numéros de version (logiciel, format) |
+| `vcap/defaults.toml` | tous les réglages par défaut |
+| `vcap/config.py` | fusion des réglages |
+| `vcap/dossier.py` | lecture de la capture (mode app ou mode dossiers), préparation des photos |
+| `vcap/plan.py` | plan coté : échelle, pose au sol |
+| `vcap/ar.py` | poses AR de l'app : recalage, paires guidées, points d'accroche |
+| `vcap/colmap_exe.py` | calcul GPU par COLMAP CUDA (colmap.exe) quand pycolmap n'a pas CUDA |
+| `vcap/pipeline.py` | alignement, échelle, repère, géométrie, textures, export, rapport |
+| `vcap/confiance.py` | contrôle de fidélité (0.6) : confiance des sommets, trous, points de contrôle, photos témoins, verdict, reprise |
+| `vcap/dense.py` | modèle détaillé : profondeurs, fusion, maillage, plans, texture, versions |
+| `vcap/propre.py` | modèle propre (0.7) : enveloppe, gradins paramétriques, plateformes, accroches, écarts au scan, export Depence |
+| `tools/mires_pdf.py` | mires ChArUco à imprimer |
+| `tests/` | salle de synthèse (volumes et LiDAR simulé : `SYNTH_VOLUMES=1 SYNTH_LIDAR=1`), poses AR simulées (`ajout_ar.py`), fidélité géométrique (`fidelite.py`), confiance annoncée contre erreur réelle (`confiance_verite.py`), règles de couverture de l'app rejouées (`simu_app_confiance.py`), arène d'essai du modèle propre (`synth_propre.py`, `propre_test.py`), tests de bout en bout |
+
+Voir `VERSIONS.md` pour la numérotation et l'historique.

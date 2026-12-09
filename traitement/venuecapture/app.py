@@ -1,0 +1,493 @@
+"""Fenêtre de Venue Capture (traitement) : choisir la capture, lancer, suivre, ouvrir le résultat.
+
+Le traitement tourne dans un processus séparé (la ligne de commande `venuecapture-cli`,
+ou `python -m vcap` hors exécutable) : la fenêtre reste réactive, « Arrêter » coupe net,
+et tout le journal (y compris celui de COLMAP) est recopié dans journal.txt du dossier de travail.
+"""
+import json
+import os
+import queue
+import re
+import subprocess
+import sys
+import threading
+import time
+import tkinter as tk
+import zipfile
+from tkinter import filedialog, messagebox, ttk
+
+from vcap import FORMAT_VERSION, __version__
+
+from .packaging_info import APP_VERSION
+
+FROZEN = getattr(sys, "frozen", False)
+PREFS = os.path.join(os.path.expanduser("~"), ".venuecapture", "app.json")
+# Lignes de journal détaillé de COLMAP (glog) : « I20261205 09:21:13.123 … ».
+GLOG = re.compile(r"^[IWE]\d{8} ")
+
+
+def ressource(*p):
+    base = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, *p)
+
+
+COLMAP_AV = re.compile(r"(?:Processed file|Processing block) \[(\d+)/(\d+)\]")
+
+
+def _duree(s):
+    s = int(s)
+    if s < 60:
+        return f"{s} s"
+    m, sec = divmod(s, 60)
+    return f"{m} min {sec:02d} s" if m < 60 else f"{m // 60} h {m % 60:02d} min"
+
+
+def commande_cli():
+    if FROZEN:
+        d = os.path.dirname(sys.executable)
+        exe = "venuecapture-cli.exe" if os.name == "nt" else "venuecapture-cli"
+        return [os.path.join(d, exe)]
+    return [sys.executable, "-u", "-m", "vcap"]
+
+
+def ouvrir(path):
+    if sys.platform == "darwin":
+        subprocess.Popen(["open", path])
+    elif os.name == "nt":
+        os.startfile(path)  # noqa: S606
+    else:
+        subprocess.Popen(["xdg-open", path])
+
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        self.proc = None
+        self.q = queue.Queue()
+        self.t0 = None
+        self.journal = None
+        root.title(f"Venue Capture {APP_VERSION} — traitement")
+        root.minsize(760, 520)
+        self.v = {k: tk.StringVar() for k in ("capture", "sortie", "travail", "config", "bande", "maitresse")}
+        self.detail = tk.BooleanVar(value=False)
+        self.etat = tk.StringVar(value="Prêt.")
+        self._prefs_lire()
+
+        f = ttk.Frame(root, padding=10)
+        f.pack(fill="both", expand=True)
+        f.columnconfigure(1, weight=1)
+        lignes = [
+            ("Dossier de capture", "capture", self.choisir_capture, "Parcourir…"),
+            ("Paquet .vcap à écrire", "sortie", self.choisir_sortie, "Enregistrer sous…"),
+            ("Dossier de travail", "travail", self.choisir_travail, "Parcourir…"),
+            ("Réglages .toml (facultatif)", "config", self.choisir_config, "Parcourir…"),
+            ("Photo maîtresse (facultatif)", "maitresse", self.choisir_maitresse, "Choisir…"),
+        ]
+        for i, (lab, key, cmd, txt) in enumerate(lignes):
+            ttk.Label(f, text=lab).grid(row=i, column=0, sticky="w", pady=2)
+            ttk.Entry(f, textvariable=self.v[key]).grid(row=i, column=1, sticky="ew", padx=6)
+            ttk.Button(f, text=txt, command=cmd).grid(row=i, column=2, sticky="ew")
+        r = len(lignes)
+        ttk.Label(f, text="Bande à prolonger (m, facultatif)").grid(row=r, column=0, sticky="w", pady=2)
+        ttk.Entry(f, textvariable=self.v["bande"], width=8).grid(row=r, column=1, sticky="w", padx=6)
+        ttk.Label(f, text="Le dossier de travail garde l'alignement : relancer avec d'autres réglages "
+                          "ne refait pas COLMAP.", foreground="#666").grid(row=r + 1, column=0, columnspan=3,
+                                                                          sticky="w", pady=(2, 8))
+
+        b = ttk.Frame(f)
+        b.grid(row=r + 2, column=0, columnspan=3, sticky="ew")
+        self.b_lancer = ttk.Button(b, text="Lancer le traitement", command=self.lancer)
+        self.b_lancer.pack(side="left")
+        self.b_rapide = ttk.Button(b, text="Contrôle rapide sur place", command=self.rapide)
+        self.b_rapide.pack(side="left", padx=(6, 0))
+        self.b_stop = ttk.Button(b, text="Arrêter", command=self.arreter, state="disabled")
+        self.b_stop.pack(side="left", padx=6)
+        # deuxième rangée : résultats et outils (une seule rangée était coupée sur un petit écran)
+        b2 = ttk.Frame(f)
+        b2.grid(row=r + 3, column=0, columnspan=3, sticky="ew", pady=(4, 0))
+        self.b_rapport = ttk.Button(b2, text="Voir le rapport", command=self.rapport)
+        self.b_rapport.pack(side="left")
+        ttk.Button(b2, text="Modèle propre (Depence)", command=self.modele_propre).pack(side="left", padx=6)
+        ttk.Button(b2, text="Ouvrir le dossier du paquet", command=self.ouvrir_sortie).pack(side="left")
+        ttk.Button(b2, text="Mires à imprimer", command=lambda: ouvrir(ressource("impression"))).pack(side="right")
+        ttk.Button(b2, text="Vérifier l'installation", command=self.verifier).pack(side="right", padx=6)
+        ttk.Button(b2, text="Afficher les réglages", command=self.reglages).pack(side="right")
+
+        j = ttk.Frame(f)
+        j.grid(row=r + 4, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
+        f.rowconfigure(r + 4, weight=1)
+        self.txt = tk.Text(j, height=18, wrap="word", font="TkFixedFont", state="disabled")
+        sb = ttk.Scrollbar(j, command=self.txt.yview)
+        self.txt.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.txt.pack(side="left", fill="both", expand=True)
+        self.txt.tag_configure("err", foreground="#b00020")
+        self.txt.tag_configure("ok", foreground="#1b7f2a")
+
+        # avancement : étape x/total, % de l'étape, % global, temps écoulé et restant
+        av = ttk.Frame(f)
+        av.grid(row=r + 5, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        av.columnconfigure(1, weight=1)
+        self.av_etape = tk.StringVar(value="")
+        self.av_etape_pct = tk.StringVar(value="")
+        self.av_global = tk.StringVar(value="")
+        ttk.Label(av, textvariable=self.av_etape, width=46).grid(row=0, column=0, sticky="w")
+        self.pb_etape = ttk.Progressbar(av, mode="determinate", maximum=100)
+        self.pb_etape.grid(row=0, column=1, sticky="ew", padx=6)
+        ttk.Label(av, textvariable=self.av_etape_pct, width=7).grid(row=0, column=2, sticky="e")
+        ttk.Label(av, textvariable=self.av_global, width=46).grid(row=1, column=0, sticky="w")
+        self.pb_global = ttk.Progressbar(av, mode="determinate", maximum=100)
+        self.pb_global.grid(row=1, column=1, sticky="ew", padx=6, pady=(2, 0))
+        self.av_anime = False
+        self.av_dernier = None
+
+        bas = ttk.Frame(f)
+        bas.grid(row=r + 6, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        ttk.Checkbutton(bas, text="Journal détaillé de COLMAP", variable=self.detail).pack(side="right")
+        ttk.Label(bas, textvariable=self.etat).pack(side="left")
+        self.ecrire(f"Venue Capture {APP_VERSION} — vcap {__version__}, format .vcap {FORMAT_VERSION}\n")
+        root.protocol("WM_DELETE_WINDOW", self.fermer)
+        root.after(100, self.pomper)
+
+    # --- préférences -------------------------------------------------------
+    def _prefs_lire(self):
+        try:
+            with open(PREFS, encoding="utf-8") as fh:
+                for k, val in json.load(fh).items():
+                    if k in self.v:
+                        self.v[k].set(val)
+        except (OSError, ValueError):
+            pass
+
+    def _prefs_ecrire(self):
+        try:
+            os.makedirs(os.path.dirname(PREFS), exist_ok=True)
+            with open(PREFS, "w", encoding="utf-8") as fh:
+                json.dump({k: v.get() for k, v in self.v.items()}, fh, ensure_ascii=False, indent=1)
+        except OSError:
+            pass
+
+    # --- choix des fichiers ------------------------------------------------
+    def choisir_capture(self):
+        d = filedialog.askdirectory(title="Dossier de capture (export de l'app ou mode dossiers)",
+                                    initialdir=self.v["capture"].get() or None)
+        if not d:
+            return
+        d = os.path.normpath(d)
+        self.v["capture"].set(d)
+        self.v["maitresse"].set("")
+        nom = os.path.basename(d)
+        self.v["sortie"].set(os.path.join(os.path.dirname(d), nom + ".vcap"))
+        self.v["travail"].set(os.path.join(os.path.dirname(d), nom + "_travail"))
+
+    def choisir_sortie(self):
+        p = filedialog.asksaveasfilename(title="Paquet .vcap", defaultextension=".vcap",
+                                         filetypes=[("Paquet Venue Capture", "*.vcap"), ("Ancien paquet", "*.ledcap")])
+        if p:
+            self.v["sortie"].set(os.path.normpath(p))
+
+    def choisir_travail(self):
+        d = filedialog.askdirectory(title="Dossier de travail")
+        if d:
+            self.v["travail"].set(os.path.normpath(d))
+
+    def choisir_maitresse(self):
+        # photo face au futur mur LED, quand le mur est choisi après la capture ; vide = celle de la capture
+        cap = self.v["capture"].get().strip()
+        d = os.path.join(cap, "images") if os.path.isdir(os.path.join(cap, "images")) else (cap or None)
+        p = filedialog.askopenfilename(title="Photo maîtresse (face au futur mur LED)", initialdir=d,
+                                       filetypes=[("Photos", "*.jpg *.jpeg *.heic *.png"), ("Tous", "*")])
+        if p:
+            self.v["maitresse"].set(os.path.basename(p))
+
+    def choisir_config(self):
+        p = filedialog.askopenfilename(title="Réglages", filetypes=[("Réglages", "*.toml"), ("Tous", "*")])
+        if p:
+            self.v["config"].set(os.path.normpath(p))
+
+    # --- journal -----------------------------------------------------------
+    def ecrire(self, s, tag=None):
+        self.txt.configure(state="normal")
+        self.txt.insert("end", s, tag)
+        self.txt.see("end")
+        self.txt.configure(state="disabled")
+
+    def pomper(self):
+        try:
+            while True:
+                kind, s = self.q.get_nowait()
+                if kind == "ligne" and s.startswith("@@VCAP "):
+                    self.avancement(s[7:])
+                    continue
+                if kind == "ligne" and self.av_dernier:
+                    m = COLMAP_AV.search(s)
+                    if m and self.av_dernier.get("cle") in ("points", "appariement"):
+                        self.avancement_colmap(int(m.group(1)), int(m.group(2)))
+                if kind == "ligne":
+                    if self.journal:
+                        self.journal.write(s)
+                    if GLOG.match(s) and not self.detail.get():
+                        continue
+                    tag = "err" if ("ÉCHEC" in s or "Error" in s or "Traceback" in s) else (
+                        "ok" if ("TOUT EST OK" in s or "paquet écrit" in s) else None)
+                    self.ecrire(s, tag)
+                    if s.startswith("[vcap]"):
+                        self.etat.set(s[9:].strip()[:110])
+                elif kind == "fin":
+                    self.fin(s)
+        except queue.Empty:
+            pass
+        if self.proc and self.t0:
+            m, sec = divmod(int(time.time() - self.t0), 60)
+            self.root.title(f"Venue Capture {APP_VERSION} — en cours ({m} min {sec:02d} s)")
+        self.root.after(150, self.pomper)
+
+    # --- avancement ---------------------------------------------------------
+    def avancement_colmap(self, i, n):
+        """Avancement d'un calcul COLMAP d'un seul tenant (ligne « Processed file [i/n] »)."""
+        d = dict(self.av_dernier)
+        f = max(0.0, min(1.0, i / max(n, 1)))
+        d["etape_pct"] = round(100 * f, 1)
+        d["global_pct"] = d.get("global_debut_pct", d["global_pct"]) + d.get("part_pct", 0) * f
+        ec = time.time() - self.t0 if self.t0 else d.get("ecoule_s", 0)
+        d["ecoule_s"] = ec
+        g = d["global_pct"]
+        d["reste_s"] = ec * (100 - g) / g if g >= 3 and ec >= 20 else None
+        self.avancement(d)
+
+    def avancement(self, texte):
+        if isinstance(texte, dict):
+            d = texte
+        else:
+            try:
+                d = json.loads(texte)
+            except ValueError:
+                return
+            self.av_dernier = d
+        self.av_etape.set(f"Étape {d['etape']}/{d['total']} : {d['nom']}")
+        p = d.get("etape_pct")
+        if p is None:  # étape sans mesure (calcul COLMAP d'un seul tenant) : barre animée
+            if not self.av_anime:
+                self.pb_etape.configure(mode="indeterminate")
+                self.pb_etape.start(15)
+                self.av_anime = True
+            self.av_etape_pct.set("…")
+        else:
+            if self.av_anime:
+                self.pb_etape.stop()
+                self.pb_etape.configure(mode="determinate")
+                self.av_anime = False
+            self.pb_etape["value"] = p
+            self.av_etape_pct.set(f"{p:.0f} %")
+        g = d.get("global_pct") or 0
+        self.pb_global["value"] = g
+        txt = f"Global {g:.0f} % · écoulé {_duree(d.get('ecoule_s') or 0)}"
+        if d.get("reste_s") is not None:
+            txt += f" · reste ~{_duree(d['reste_s'])}"
+        self.av_global.set(txt)
+
+    def avancement_raz(self, fini=None):
+        if self.av_anime:
+            self.pb_etape.stop()
+            self.pb_etape.configure(mode="determinate")
+            self.av_anime = False
+        if fini:
+            self.pb_etape["value"] = self.pb_global["value"] = 100
+            self.av_etape_pct.set("100 %")
+            self.av_global.set(fini)
+        else:
+            self.av_dernier = None
+            self.pb_etape["value"] = self.pb_global["value"] = 0
+            for v in (self.av_etape, self.av_etape_pct, self.av_global):
+                v.set("")
+
+    # --- traitement --------------------------------------------------------
+    def _demarrer(self, args, journal=None):
+        if self.proc:
+            return
+        cmd = commande_cli() + args
+        self.ecrire("\n$ " + " ".join(f'"{a}"' if " " in a else a for a in cmd) + "\n")
+        kw = {}
+        if os.name == "nt":
+            kw["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
+        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", VCAP_AVANCEMENT="json")
+        self.avancement_raz()
+        cwd = None if FROZEN else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        try:
+            self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                         env=env, cwd=cwd, **kw)
+        except OSError as e:
+            self.ecrire(f"Impossible de lancer le traitement : {e}\n", "err")
+            self.proc = None
+            return
+        self.journal = journal
+        self.t0 = time.time()
+        self.b_lancer.configure(state="disabled")
+        self.b_rapide.configure(state="disabled")
+        self.b_stop.configure(state="normal")
+
+        def lire(p):
+            for raw in iter(p.stdout.readline, b""):
+                self.q.put(("ligne", raw.decode("utf-8", errors="replace").replace("\r\n", "\n")))
+            self.q.put(("fin", p.wait()))
+
+        threading.Thread(target=lire, args=(self.proc,), daemon=True).start()
+
+    def fin(self, code):
+        dt = time.time() - (self.t0 or time.time())
+        self.proc = None
+        self.t0 = None
+        if self.journal:
+            self.journal.close()
+            self.journal = None
+        self.b_lancer.configure(state="normal")
+        self.b_rapide.configure(state="normal")
+        self.b_stop.configure(state="disabled")
+        self.root.title(f"Venue Capture {APP_VERSION} — traitement")
+        if code == 0:
+            self.etat.set(f"Terminé en {int(dt // 60)} min {int(dt % 60):02d} s.")
+            if self.pb_global["value"] > 0:
+                self.avancement_raz(f"Terminé en {_duree(dt)}")
+        else:
+            self.avancement_raz()
+            self.etat.set(f"Arrêté ou en erreur (code {code}) après {int(dt // 60)} min. Voir le journal.")
+            self.ecrire(f"\n— fin avec le code {code}\n", "err")
+
+    def _args_capture(self):
+        cap = self.v["capture"].get().strip()
+        if not cap or not os.path.isdir(cap):
+            messagebox.showerror("Venue Capture", "Choisissez d'abord le dossier de capture.")
+            return None
+        a = [cap]
+        if self.v["config"].get().strip():
+            a += ["--config", self.v["config"].get().strip()]
+        bande = self.v["bande"].get().strip().replace(",", ".")
+        if bande:
+            try:
+                float(bande)
+            except ValueError:
+                messagebox.showerror("Venue Capture", "Bande à prolonger : un nombre en mètres, par ex. 0.5")
+                return None
+            a += ["--bande", bande]
+        if self.v["maitresse"].get().strip():
+            a += ["--photo-maitresse", self.v["maitresse"].get().strip()]
+        return a
+
+    def lancer(self):
+        a = self._args_capture()
+        if a is None:
+            return
+        out = self.v["sortie"].get().strip()
+        if not out:
+            messagebox.showerror("Venue Capture", "Indiquez le paquet .vcap à écrire.")
+            return
+        work = self.v["travail"].get().strip()
+        journal = None
+        if work:
+            os.makedirs(work, exist_ok=True)
+            a += ["--work", work]
+            journal = open(os.path.join(work, "journal.txt"), "a", encoding="utf-8")
+            journal.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} — Venue Capture {APP_VERSION} =====\n")
+        self._prefs_ecrire()
+        self._demarrer(a + ["-o", out], journal)
+
+    def rapide(self):
+        """Traitement allégé, sur le lieu : la capture suffit-elle ? (verdict, zones à reprendre)"""
+        a = self._args_capture()
+        if a is None:
+            return
+        out = self.v["sortie"].get().strip()
+        if out:
+            out = os.path.splitext(out)[0] + "_controle.vcap"
+        else:
+            out = os.path.join(self.v["capture"].get().strip(), "controle_sur_place.vcap")
+        work = self.v["travail"].get().strip()
+        if work:
+            os.makedirs(work, exist_ok=True)
+            a += ["--work", work]
+        self.ecrire("\nContrôle rapide sur place : traitement allégé, quelques minutes. "
+                    f"Paquet de contrôle : {out}\n")
+        self._demarrer(a + ["--rapide", "-o", out])
+
+    def reglages(self):
+        a = self._args_capture()
+        if a is not None:
+            self._demarrer(a + ["--afficher-reglages"])
+
+    def verifier(self):
+        self._demarrer(["--verifier"])
+
+    def arreter(self):
+        if self.proc and messagebox.askyesno("Venue Capture", "Arrêter le traitement en cours ?"):
+            self.proc.kill()
+
+    def ouvrir_sortie(self):
+        out = self.v["sortie"].get().strip()
+        d = os.path.dirname(out) if out else ""
+        if d and os.path.isdir(d):
+            ouvrir(d)
+
+    def rapport(self):
+        out = self.v["sortie"].get().strip()
+        if not os.path.isfile(out):
+            messagebox.showinfo("Venue Capture", "Pas encore de paquet : lancez d'abord le traitement.")
+            return
+        dest = self.v["travail"].get().strip() or os.path.dirname(out)
+        os.makedirs(dest, exist_ok=True)
+        with zipfile.ZipFile(out) as z:
+            z.extract("rapport.html", dest)
+            # images du contrôle de fidélité (cartes, photos témoins), lues par le rapport
+            for n in z.namelist():
+                if (n.startswith("fidelite/") and not n.endswith(".glb")) or n.endswith("modele_propre_dessus.png"):
+                    z.extract(n, dest)
+        ouvrir(os.path.join(dest, "rapport.html"))
+
+    def modele_propre(self):
+        """Sort le modèle propre (OBJ à objets nommés pour Depence) à côté du paquet ; le refait
+        s'il manque (paquet d'une version antérieure) ou avec les réglages du moment (cotes)."""
+        out = self.v["sortie"].get().strip()
+        if not os.path.isfile(out):
+            messagebox.showinfo("Venue Capture", "Pas encore de paquet : lancez d'abord le traitement.")
+            return
+        dest = os.path.splitext(out)[0] + "_modele_propre"
+        with zipfile.ZipFile(out) as z:
+            noms = [n for n in z.namelist() if n.startswith("venue/modele_propre/")]
+            if noms and not messagebox.askyesno(
+                    "Venue Capture", "Le paquet contient déjà un modèle propre.\n\nOui : l'ouvrir.\n"
+                    "Non : le refaire avec les réglages actuels (par ex. cotes prises au télémètre)."):
+                noms = []
+            if noms:
+                os.makedirs(dest, exist_ok=True)
+                for n in noms:
+                    with z.open(n) as src, open(os.path.join(dest, os.path.basename(n)), "wb") as dst:
+                        dst.write(src.read())
+                ouvrir(dest)
+                return
+        a = ["--modele-propre", out, "--dans-paquet", "-o", dest]
+        cfg = self.v["config"].get().strip() if "config" in self.v else ""
+        if cfg:
+            a += ["--config", cfg]
+        self.ecrire(f"\nModèle propre : calcul depuis le paquet, sortie dans {dest}\n")
+        self._demarrer(a)
+
+    def fermer(self):
+        if self.proc:
+            if not messagebox.askyesno("Venue Capture", "Un traitement est en cours. L'arrêter et quitter ?"):
+                return
+            self.proc.kill()
+        self._prefs_ecrire()
+        self.root.destroy()
+
+
+def main():
+    root = tk.Tk()
+    try:
+        ttk.Style().theme_use("aqua" if sys.platform == "darwin" else ("vista" if os.name == "nt" else "clam"))
+    except tk.TclError:
+        pass
+    App(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

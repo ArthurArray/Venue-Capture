@@ -1,0 +1,24 @@
+# Diagnostic : Poisson (pycolmap) sur Mac Apple Silicon, tous les fils contre 1 seul fil.
+name: Diagnostic Poisson (Mac ARM)
+
+on:
+  push:
+    paths:
+      - "traitement/tests/poisson_arm64.py"
+      - ".github/workflows/diagnostic-poisson.yml"
+  workflow_dispatch:
+
+jobs:
+  poisson:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Dépendances
+        run: pip install -r traitement/requirements.txt
+      - name: Poisson, 3 essais par réglage
+        working-directory: traitement
+        run: python tests/poisson_arm64.py 3 3000000

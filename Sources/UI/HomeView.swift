@@ -1,5 +1,6 @@
 import ARKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct HomeView: View {
     @EnvironmentObject var library: CaptureLibrary
@@ -38,7 +39,9 @@ struct HomeView: View {
                         Text("Aucune capture").foregroundStyle(.secondary)
                     }
                     ForEach(library.captures, id: \.self) { url in
-                        SavedCaptureRow(url: url)
+                        SavedCaptureRow(url: url) {
+                            active = library.resume(url)
+                        }
                     }
                 }
 
@@ -46,11 +49,11 @@ struct HomeView: View {
                     LabeledContent("App", value: "\(AppVersion.name) \(AppVersion.app)")
                     LabeledContent("Format de capture", value: "\(AppVersion.captureFormat)")
                     LabeledContent("Réglages", value: library.settingsSources.joined(separator: " + "))
-                    Text("Pour changer un réglage : app Fichiers > Sur mon iPhone > Capture LED Wall, renommer capture_settings_exemple.json en capture_settings.json et modifier les valeurs.")
+                    Text("Pour changer un réglage : app Fichiers > Sur mon iPhone > Venue Capture, renommer capture_settings_exemple.json en capture_settings.json et modifier les valeurs.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("Capture LED Wall")
+            .navigationTitle("Venue Capture")
             .fullScreenCover(item: $active, onDismiss: { library.refresh() }) { store in
                 CaptureView(store: store)
             }
@@ -65,7 +68,10 @@ extension CaptureStore: Identifiable {
 
 struct SavedCaptureRow: View {
     let url: URL
+    var onResume: () -> Void
     @State private var zip: URL?
+    @State private var importing = false
+    @State private var importMessage: String?
 
     private var photoCount: Int {
         let images = url.appendingPathComponent("images")
@@ -80,12 +86,27 @@ struct SavedCaptureRow: View {
                 Text("\(photoCount) photos").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
+            Button(action: onResume) { Image(systemName: "play.circle") }
+                .buttonStyle(.borderless)
+            // zones à reprendre, écrites par le traitement (…_reprise.json)
+            Button { importing = true } label: { Image(systemName: "arrow.uturn.backward.circle") }
+                .buttonStyle(.borderless)
             if let zip = zip {
                 ShareLink(item: zip) { Image(systemName: "square.and.arrow.up") }
             } else {
                 Button { zip = Self.makeZip(url) } label: { Image(systemName: "archivebox") }
                     .buttonStyle(.borderless)
             }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+            if case .success(let src) = result {
+                importMessage = CaptureLibrary.importReprise(from: src, into: url)
+            }
+        }
+        .alert("Reprise", isPresented: Binding(get: { importMessage != nil }, set: { if !$0 { importMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(importMessage ?? "")
         }
     }
 

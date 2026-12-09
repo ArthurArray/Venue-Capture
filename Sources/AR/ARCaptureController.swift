@@ -30,9 +30,43 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     @Published var aimGsdMm: Float?
     @Published var aimInBand = false
     @Published var bandProgress: [SurfaceKey: Double] = [:]
+    /// Sans mur LED : part du lieu couverte avec les critères de détail (passe « Détail »).
+    @Published var detailProgress: Double = 0
     @Published var venueProgress: Double = 0
+    /// Surface masquée (m²) : vue nulle part, cachée par un objet. Il faut en faire le tour.
+    @Published var maskedArea: Double = 0
+    /// Part de l'image occupée par des personnes (%), nil si la segmentation est indisponible.
+    @Published var peoplePct: Double?
+    private(set) var peopleSegmentation = false
     @Published var surfacesFound = 0
     @Published var stable = false
+    /// Reprise : ARKit cherche à se recaler sur la carte enregistrée.
+    @Published var relocalizing = false
+    /// Point d'accroche en cours de visée.
+    @Published var rigDraft: RigPoint?
+    @Published var rigEnd = 0
+    @Published var rigKind: RigPoint.Kind = .point
+    /// Passe « Tour d'objet » : objet en cours, secteurs remplis, secteur où se trouve le téléphone.
+    @Published var tourObject: TourObject?
+    @Published var tourSector: Int?
+    @Published var tourAimOK = false
+    /// Passe « Marche » : carrés parcourus (repère AR courant), position, vues plafond / sol.
+    @Published var walkCells: Set<SIMD2<Int32>> = []
+    @Published var walkPosition: SIMD2<Float>?
+    @Published var walkHeading: Float = 0
+    @Published var ceilingShots = 0
+    // Lieu entier (couverture 3D) et passe « Compléter »
+    @Published var venueSummary = VenueCoverage.Summary()
+    @Published var venueMap: [SIMD2<Int32>: CellState] = [:]
+    @Published var cameraXZ: SIMD2<Float>?
+    @Published var targetXZ: SIMD2<Float>?
+    /// Cap de la zone à compléter par rapport à la visée (degrés, positif à droite), distance, hauteur.
+    @Published var targetBearingDeg: Float?
+    @Published var targetDistance: Float?
+    @Published var targetHeightDelta: Float?
+    @Published var aimGain = 0
+    @Published var photosLeftEstimate: Int?
+    @Published var floorShots = 0
 
     private var coverages: [UUID: SurfaceCoverage] = [:]
     private var overlays: [UUID: SCNNode] = [:]
@@ -43,6 +77,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     private var linSpeed: Float = 0
     private var angSpeedDeg: Float = 0
     private var lastAimTime: TimeInterval = 0
+    private var lastCrabHint: TimeInterval = 0
     private var lastRenderTime: TimeInterval = 0
     private var sharpnessByPass: [CapturePass: [Double]] = [:]
     private var lastDepthFrame: ARFrame?
@@ -52,41 +87,192 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     private var anchorsByID: [UUID: ARAnchor] = [:]
     /// Rapport entre la photo pleine résolution et le flux vidéo (mesuré à chaque photo).
     private var hiResScale: Float = 0
+    /// Photos du repère AR courant, pour recalculer la couverture des surfaces détectées après coup.
+    private var frameCameras: [PhotoCamera] = []
+    private var photosSinceMap = 0
+    private let rigRoot = SCNNode()
+    private let tourRoot = SCNNode()
+    private let cloudRoot = SCNNode()
+    let venue: VenueCoverage
+    private var lastPointsTime: TimeInterval = 0
+    private var lastGainTime: TimeInterval = 0
+    private var lastVenueTime: TimeInterval = 0
+    private var venueWallsDirty = true
+    /// Sauts du suivi AR détectés dans ce repère, et dernier saut.
+    @Published var trackingJumps = 0
+    private var lastJumpTime: TimeInterval = -100
+    private var vertSpeed: Float = 0
+    private var lastStairsHint: TimeInterval = -100
+    /// Zones de la reprise importée (0 = pas de reprise).
+    @Published var repriseZones = 0
+    /// Détail des photos du repère courant (par fichier), pour recalculer la couverture.
+    private var detailByFile: [String: DetailGrid] = [:]
+    /// Apport des dernières photos (points de couverture gagnés), pour estimer ce qu'il reste.
+    private var recentGains: [Double] = []
 
     init(store: CaptureStore) {
         self.store = store
         self.settings = store.settings
         self.rules = CoverageRules(store.settings)
         self.autoCapture = store.settings.declenchement.auto_par_defaut
+        self.venue = VenueCoverage(rules: VenueRules(store.settings))
         super.init()
         store.room = room
         sceneView.session.delegate = self
         sceneView.automaticallyUpdatesLighting = false
         sceneView.rendersCameraGrain = false
+        sceneView.scene.rootNode.addChildNode(rigRoot)
+        sceneView.scene.rootNode.addChildNode(tourRoot)
+        sceneView.scene.rootNode.addChildNode(cloudRoot)
+        if let r = store.savedRoom, store.roomFrame == store.arFrame {
+            room.restore(point: r.point, normal: r.normal, floorY: r.floorY, anchor: r.anchor)
+        }
+        if store.resumed { pass = room.isDefined ? .liaison : .preparation }
+        venue.lidarRecorded = store.lidar && lidarSupported
+        applyReprise()
+    }
+
+    /// Zones à reprendre importées (reprise.json du traitement), dans le repère AR courant.
+    private func applyReprise() {
+        guard let r = store.loadReprise() else { return }
+        repriseZones = r.total
+        if r.points.isEmpty {
+            if r.total > 0 {
+                message = "Reprise : les zones à reprendre sont dans un autre repère AR que celui-ci. Reprenez la capture qui les contient."
+            }
+            return
+        }
+        venue.setRedo(r.points, radius: Float(max(0.25, settings.modele.reprise_rayon_m)), fromPhoto: r.fromPhoto)
+        message = "Reprise : \(r.points.count) zones à reprendre (en rouge). Une fois recalé, passe « Compléter le lieu » : la flèche y conduit."
     }
 
     // MARK: Session
 
     func start() {
+        let config = makeConfig()
+        if store.resumed, frameCameras.isEmpty, !store.photos.isEmpty {
+            if let map = store.loadWorldMap(store.arFrame) {
+                config.initialWorldMap = map
+                relocalizing = true
+                message = "Reprise : retournez là où vous étiez et filmez lentement le même endroit pour que l'app se recale."
+            } else {
+                // sans carte, les anciennes poses ne sont plus reliées au suivi : nouveau repère
+                store.newARFrame()
+                room.reset()
+                message = "Pas de carte AR enregistrée : la couverture repart de zéro. Les photos déjà prises restent utilisées."
+            }
+            frameCameras = []
+        }
+        sceneView.session.run(config)
+        UIApplication.shared.isIdleTimerDisabled = true
+        refreshRigNodes()
+    }
+
+    private func makeConfig() -> ARWorldTrackingConfiguration {
         let config = ARWorldTrackingConfiguration()
         config.planeDetection = [.horizontal, .vertical]
         config.worldAlignment = .gravity
         if let fmt = ARWorldTrackingConfiguration.recommendedVideoFormatForHighResolutionFrameCapturing {
             config.videoFormat = fmt
         }
-        if store.lidar && lidarSupported {
+        if lidarSupported && (store.lidar || settings.couverture.occultation_profondeur) {
+            // profondeur en direct : zones masquées ; enregistrée seulement en mode LiDAR
             config.frameSemantics.insert(.sceneDepth)
+        }
+        // personnes : masque enregistré avec chaque photo, ignoré par le traitement
+        if settings.personnes.masquer,
+           ARWorldTrackingConfiguration.supportsFrameSemantics(.personSegmentation) {
+            var want = config.frameSemantics
+            want.insert(.personSegmentation)
+            if !ARWorldTrackingConfiguration.supportsFrameSemantics(want) && !store.lidar {
+                // combinaison refusée : les personnes passent avant la profondeur en direct
+                want.remove(.sceneDepth)
+            }
+            if ARWorldTrackingConfiguration.supportsFrameSemantics(want) { config.frameSemantics = want }
+        }
+        peopleSegmentation = config.frameSemantics.contains(.personSegmentation)
+        if store.lidar && lidarSupported {
             if ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) {
                 config.sceneReconstruction = .mesh
             }
         }
-        sceneView.session.run(config)
-        UIApplication.shared.isIdleTimerDisabled = true
+        return config
     }
 
     func pause() {
+        saveWorldMap()
+        store.writeJSON()
         sceneView.session.pause()
         UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    /// Enregistre la carte AR du repère courant (reprise d'une capture interrompue).
+    func saveWorldMap() {
+        guard !relocalizing, !store.photos.isEmpty else { return }
+        let frame = store.arFrame
+        sceneView.session.getCurrentWorldMap { [weak self] map, _ in
+            guard let self = self, let map = map else { return }
+            self.store.saveWorldMap(map, frame: frame)
+        }
+        photosSinceMap = 0
+        writeVenueVoxels()
+    }
+
+    /// Couverture 3D du repère courant, pour le contrôle du traitement (couverture_lieu.json).
+    func writeVenueVoxels() {
+        guard settings.modele.exporter_voxels, !store.photos.isEmpty else { return }
+        store.writeVenueVoxels(venue.exportRows(), voxel: venue.rules.voxel, frame: store.arFrame)
+    }
+
+    /// Redémarre le suivi dans un nouveau repère (ascenseur, relocalisation impossible).
+    func restartTracking() {
+        saveWorldMap()
+        store.newARFrame()
+        room.reset()
+        relocalizing = false
+        frameCameras = []
+        for n in overlays.values { n.removeFromParentNode() }
+        overlays = [:]
+        coverages = [:]
+        anchorsByID = [:]
+        lastShotTransform = nil
+        surfacesFound = 0
+        tourObject = nil
+        venue.reset()
+        trackingJumps = 0
+        detailByFile = [:]
+        repriseZones = 0
+        recentGains = []
+        rebuildVolumeState()
+        sceneView.session.run(makeConfig(), options: [.resetTracking, .removeExistingAnchors])
+        refreshRigNodes()
+        message = room.isDefined ? nil
+            : "Nouveau repère. Les photos de cette zone seront reliées aux autres par les mires et les photos de liaison."
+    }
+
+    /// Change de zone (fosse, gradins, grill…). restart : le suivi est redémarré.
+    func setZone(_ id: Int, restart: Bool) {
+        store.zone = id
+        if restart { restartTracking() }
+        store.writeJSON()
+    }
+
+    /// Recalcule la carte de couverture à partir des photos du repère courant.
+    private func rebuildCoverage() {
+        frameCameras = store.photos(inFrame: store.arFrame).compactMap { PhotoCamera(record: $0) }
+        let occ = Array(coverages.values)
+        for c in coverages.values {
+            c.resetCells()
+            for cam in frameCameras { c.integrate(cam, rules: rules, occluders: occ) }
+        }
+        venue.resetViews()
+        for (i, rec) in store.photos.enumerated() where (rec.ar_frame ?? 0) == store.arFrame {
+            guard let cam = PhotoCamera(record: rec) else { continue }
+            let detail = detailByFile[rec.file] ?? store.loadDetail(file: rec.file)
+            if let d = detail { detailByFile[rec.file] = d }
+            venue.integrate(cam, photo: i, detail: detail)
+        }
+        rebuildVolumeState()
     }
 
     /// Verrouille exposition et balance des blancs : toutes les photos auront le même rendu.
@@ -126,11 +312,14 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             overlays[a.identifier] = nil
         }
         surfacesFound = coverages.count
+        venueWallsDirty = true
     }
 
     private func updateAnchors(_ anchors: [ARAnchor]) {
+        guard !relocalizing else { return }
         for case let plane as ARPlaneAnchor in anchors {
             anchorsByID[plane.identifier] = plane
+            let isNew = coverages[plane.identifier] == nil
             let cov = coverages[plane.identifier] ?? SurfaceCoverage(
                 anchorID: plane.identifier, transform: plane.transform,
                 isVertical: plane.alignment == .vertical, cellSize: Float(settings.couverture.taille_cellule_m))
@@ -146,9 +335,19 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
                 default: cov.classification = nil
                 }
             }
+            if plane.alignment == .horizontal, cov.facingDown == nil {
+                cov.facingDown = cov.classification == .plafond
+                    || cov.centerWorld.y > cameraY + Float(settings.niveaux.plafond_au_dessus_m)
+                venueWallsDirty = true
+            }
             cov.dirty = true
             coverages[plane.identifier] = cov
-            if plane.alignment == .horizontal {
+            // surface apparue après des photos : elle hérite de leur couverture
+            if isNew {
+                let occ = Array(coverages.values)
+                for cam in frameCameras { cov.integrate(cam, rules: rules, occluders: occ) }
+            }
+            if plane.alignment == .horizontal, cov.facingDown != true {
                 let y = cov.centerWorld.y
                 if y < cameraY - 0.8, room.floorY.map({ y < $0 }) ?? true { room.floorY = y }
             }
@@ -158,6 +357,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
 
     /// Touche sur l'écran : en préparation, désigne le mur LED.
     func handleTap(at point: CGPoint) {
+        if pass == .tour { selectTourObject(at: point); return }
         guard pass == .preparation else { return }
         guard let q = sceneView.raycastQuery(from: point, allowing: .existingPlaneGeometry, alignment: .vertical),
               let hit = sceneView.session.raycast(q).first,
@@ -166,6 +366,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             return
         }
         room.setLED(cov, cameraPosition: cameraPosition)
+        store.roomFrame = store.arFrame
         for c in coverages.values { c.dirty = true }
         store.writeJSON()
         message = "Mur LED choisi. Posez les mires à plus de \(String(format: "%.0f", settings.mires.distance_min_mur_led_m)) m de ce mur."
@@ -179,12 +380,14 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         let t = cam.transform
         cameraPosition = SIMD3(t.columns.3.x, t.columns.3.y, t.columns.3.z)
         cameraY = cameraPosition.y
-        if store.lidar, frame.sceneDepth != nil { lastDepthFrame = frame }
+        if frame.sceneDepth != nil { lastDepthFrame = frame }
 
         // vitesses (lissées)
         if let p = prevTransform, frame.timestamp > prevTime {
             let dt = Float(frame.timestamp - prevTime)
             let pp = SIMD3(p.columns.3.x, p.columns.3.y, p.columns.3.z)
+            checkTrackingJump(from: pp, dt: dt, now: frame.timestamp)
+            vertSpeed = 0.9 * vertSpeed + 0.1 * abs(cameraPosition.y - pp.y) / dt
             linSpeed = 0.8 * linSpeed + 0.2 * simd_length(cameraPosition - pp) / dt
             angSpeedDeg = 0.8 * angSpeedDeg + 0.2 * Self.angleDeg(p, t) / dt
         }
@@ -197,19 +400,60 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             updateTracking(cam.trackingState)
             updateLevel(t)
             updateAim(frame)
+            updateVolumeAim(t)
+            peoplePct = peopleSegmentation ? frame.segmentationBuffer.map { CaptureStore.peoplePercent($0) } : nil
             let d = settings.declenchement
             stable = linSpeed < Float(d.vitesse_max_m_s) && angSpeedDeg < Float(d.rotation_max_deg_s)
+            stairsAdvice(now: now)
             if shouldAutoCapture(now: now, camera: cam) { capture(auto: true) }
         }
         if now - lastRenderTime > 0.3 {
             lastRenderTime = now
             refreshOverlays()
         }
+        if !relocalizing, trackingOK, now - lastPointsTime > settings.modele.points_toutes_les_s {
+            lastPointsTime = now
+            collectVenuePoints(frame)
+        }
+        if pass == .completer, !relocalizing, now - lastGainTime > 0.5 {
+            lastGainTime = now
+            aimGain = venue.gain(Self.videoCamera(cam))
+        }
+        if now - lastVenueTime > 1.0 {
+            lastVenueTime = now
+            refreshVenue()
+        }
+    }
+
+    /// Saut du suivi AR (app ≥ 0.6.0) : déplacement impossible à pied entre deux images.
+    /// Arrive après une perte de suivi (escalier, mur uni, geste brusque) quand ARKit se
+    /// recale. Les photos d'avant et d'après ne sont plus dans le même repère exact : la
+    /// carte de couverture peut être décalée. On suspend le déclenchement et on prévient.
+    private func checkTrackingJump(from pp: SIMD3<Float>, dt: Float, now: TimeInterval) {
+        guard dt > 0, dt < 0.25, !relocalizing else { return }
+        let jump = simd_length(cameraPosition - pp)
+        guard jump >= Float(settings.niveaux.saut_suivi_m) else { return }
+        trackingJumps += 1
+        lastJumpTime = now
+        message = String(format: "Le suivi a sauté de %.0f cm : restez immobile, filmez une zone déjà photographiée bien éclairée, puis reprenez. Si les zones vertes ne sont plus en face des vraies surfaces, choisissez « Redémarrer le suivi ».", jump * 100)
+    }
+
+    /// Conseils dans les escaliers et les gradins.
+    private func stairsAdvice(now: TimeInterval) {
+        guard pass.takesPhotos, vertSpeed > 0.12, now - lastStairsHint > 30 else { return }
+        lastStairsHint = now
+        message = "Escalier ou gradins : arrêtez-vous à chaque palier ou rangée, l'app photographie tous les \(Int(settings.niveaux.raccord_vertical_m * 100)) cm de hauteur pour relier les niveaux. Ne regardez pas l'écran en marchant."
     }
 
     private func updateTracking(_ s: ARCamera.TrackingState) {
         if case .normal = s { trackingOK = true } else { trackingOK = false }
         trackingText = CaptureStore.trackingName(s)
+        if relocalizing, trackingOK {
+            relocalizing = false
+            rebuildCoverage()
+            refreshRigNodes()
+            message = "Recalé : la couverture de la capture précédente est restaurée."
+        }
     }
 
     private func updateLevel(_ t: simd_float4x4) {
@@ -243,11 +487,19 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     // MARK: Déclenchement
 
     private func shouldAutoCapture(now: TimeInterval, camera: ARCamera) -> Bool {
-        guard autoCapture, pass.allowsAuto, trackingOK, stable, !capturing, room.isDefined else { return false }
+        guard autoCapture, pass.allowsAuto, trackingOK, stable, !capturing else { return false }
         let d = settings.declenchement
         guard now - lastShotTime > d.intervalle_min_s else { return false }
+        if let pp = peoplePct, pp > settings.personnes.bloquer_auto_pct { return false }
+        // après un saut du suivi, attendre qu'il se stabilise
+        guard now - lastJumpTime > settings.niveaux.pause_apres_saut_s else { return false }
+        // raccord entre niveaux : une photo à chaque changement de hauteur (escalier, gradins)
+        if [.liaison, .marche, .completer].contains(pass), let last = lastShotTransform,
+           abs(camera.transform.columns.3.y - last.columns.3.y) >= Float(settings.niveaux.raccord_vertical_m) {
+            return true
+        }
         if pass == .bandes {
-            guard let s = aimSurface, SurfaceKey.bandSurfaces.contains(s), aimInBand,
+            guard let s = aimSurface, SurfaceKey.bandSurfaces.contains(s) || !room.isDefined, aimInBand,
                   let ang = aimAngleDeg, ang <= Float(settings.couverture.bande_angle_max_deg),
                   let g = aimGsdMm, g <= Float(settings.couverture.bande_mm_par_px_max),
                   let dist = aimDistance else { return false }
@@ -260,7 +512,39 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             return Self.distance(last, camera.transform) >= step
                 || Self.angleDeg(last, camera.transform) >= Float(d.angle_liaison_deg)
         }
+        if pass == .tour {
+            guard tourAimOK, let o = tourObject, let k = tourSector, !o.filled.contains(k) else { return false }
+            return true
+        }
+        if pass == .completer {
+            let m = settings.modele
+            guard aimGain >= m.gain_min_voxels else { return false }
+            guard let last = lastShotTransform else { return true }
+            return Self.distance(last, camera.transform) >= Float(m.pas_min_m)
+                || Self.angleDeg(last, camera.transform) >= Float(m.angle_min_deg)
+        }
         guard let last = lastShotTransform else { return true }
+        if pass == .marche {
+            let v = settings.volumes
+            let t = camera.transform
+            if Self.angleDeg(last, t) >= Float(v.marche_angle_deg) { return true }
+            guard v.marche_deplacement_lateral else {
+                return Self.distance(last, t) >= Float(v.marche_pas_m)
+            }
+            // la stéréo a besoin d'un déplacement de côté par rapport à la visée :
+            // en avançant droit vers ce que l'on photographie, les deux vues ne mesurent rien
+            let d = SIMD3(t.columns.3.x - last.columns.3.x, t.columns.3.y - last.columns.3.y,
+                          t.columns.3.z - last.columns.3.z)
+            let fwd = -SIMD3(t.columns.2.x, t.columns.2.y, t.columns.2.z)
+            let lateral = simd_length(d - simd_dot(d, fwd) * fwd)
+            if lateral >= Float(v.marche_pas_m) { return true }
+            if simd_length(d) >= 2 * Float(v.marche_pas_m), lateral < Float(v.marche_pas_m) / 2,
+               now - lastCrabHint > 15 {
+                lastCrabHint = now
+                message = "Pour le relief, déplacez-vous de côté (en crabe) face à ce que vous photographiez, au lieu d'avancer vers lui."
+            }
+            return false
+        }
         return Self.distance(last, camera.transform) >= Float(d.pas_liaison_m)
             || Self.angleDeg(last, camera.transform) >= Float(d.angle_liaison_deg)
     }
@@ -268,6 +552,22 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     /// Prend une photo pleine résolution, la contrôle, l'enregistre et met à jour la couverture.
     func capture(auto: Bool = false) {
         guard pass.takesPhotos, !capturing else { return }
+        if relocalizing {
+            message = "Attendez le recalage sur la capture précédente, ou choisissez « Nouveau repère »."
+            return
+        }
+        if pass == .tour && tourObject == nil {
+            message = "Touchez d'abord l'objet dont vous allez faire le tour."
+            return
+        }
+        var hit: SIMD3<Float>?
+        if pass == .accroches {
+            guard trackingOK else {
+                message = "Visée impossible : suivi AR \(trackingText)"
+                return
+            }
+            hit = centerHit()
+        }
         if !trackingOK && !auto {
             message = "Suivi AR \(trackingText) : la photo sera moins bien située"
         }
@@ -292,16 +592,18 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
                     self.message = "Échec de la prise de vue : \(error?.localizedDescription ?? "inconnu")"
                     return
                 }
-                self.process(frame: frame, pass: currentPass, surface: surface, auto: auto)
+                self.process(frame: frame, pass: currentPass, surface: surface, auto: auto, hit: hit)
             }
         }
     }
 
-    private func process(frame: ARFrame, pass: CapturePass, surface: SurfaceKey?, auto: Bool) {
+    private func process(frame: ARFrame, pass: CapturePass, surface: SurfaceKey?, auto: Bool,
+                         hit: SIMD3<Float>? = nil) {
         let quality = FrameQuality.measure(frame.capturedImage)
+        let detail = DetailGrid.measure(frame.capturedImage)
         let q = settings.qualite
         var history = sharpnessByPass[pass] ?? []
-        if q.rejeter_floues, history.count >= 3 {
+        if q.rejeter_floues, history.count >= 3, pass != .accroches {
             let median = history.sorted()[history.count / 2]
             if quality.sharpness < median * q.nettete_min_relative {
                 capturing = false
@@ -325,31 +627,568 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
                               cx: frame.camera.intrinsics[2][0], cy: frame.camera.intrinsics[2][1],
                               width: Float(frame.camera.imageResolution.width),
                               height: Float(frame.camera.imageResolution.height))
+        let ray = pass == .accroches ? centerRay(frame) : nil
+        let depthView = Self.depthView(sceneView.session.currentFrame ?? lastDepthFrame)
+        let peopleMask = peopleSegmentation
+            ? (frame.segmentationBuffer ?? sceneView.session.currentFrame?.segmentationBuffer) : nil
+        let shotTransform = frame.camera.transform
+        let object = pass == .tour ? tourObject.map { ($0.name, $0.center) } : nil
         store.save(frame: frame, pass: pass, surface: surface, quality: quality,
-                   depthFrame: lastDepthFrame) { [weak self] _ in
+                   depthFrame: lastDepthFrame, aim: aimDistance ?? hit.map { simd_length($0 - self.cameraPosition) },
+                   peopleMask: peopleMask, object: object) { [weak self] rec in
             guard let self = self else { return }
-            for c in self.coverages.values { c.integrate(cam, rules: self.rules) }
+            self.registerVolumeShot(shotTransform, pass: pass)
+            self.frameCameras.append(cam)
+            let occ = Array(self.coverages.values)
+            for c in self.coverages.values { c.integrate(cam, rules: self.rules, occluders: occ, depth: depthView) }
+            let before = self.venueScore()
+            if let d = detail {
+                self.detailByFile[rec.file] = d
+                self.store.saveDetail(d, file: rec.file)
+            }
+            self.venue.integrate(cam, lidar: depthView, lidarTolerance: self.rules.occlusionTolerance,
+                                 photo: self.store.photos.count - 1, detail: detail)
+            self.recentGains.append(Double(self.venueScore() - before))
+            if self.recentGains.count > 15 { self.recentGains.removeFirst() }
+            self.aimGain = 0
+            if let ray = ray { self.addSighting(origin: ray.0, dir: ray.1, hit: hit, photo: rec.file) }
             self.capturing = false
+            if let pp = rec.people_pct, pp > self.settings.personnes.alerte_pct {
+                self.message = String(format: "Personne dans le champ (%.0f %% de l'image) : la zone sera ignorée, reprenez-la quand elle est libre.", pp)
+            }
             if !auto { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            self.photosSinceMap += 1
+            if self.photosSinceMap >= max(1, self.settings.reprise.carte_ar_toutes_les_n_photos) {
+                self.saveWorldMap()
+            }
         }
     }
 
     func undoLast() {
         store.removeLast()
-        message = "Dernière photo supprimée (la carte de couverture n'est pas recalculée)"
+        rebuildCoverage()
+        if let d = rigDraft { rigDraft = store.points.first { $0.id == d.id } }
+        refreshRigNodes()
+        message = "Dernière photo supprimée"
     }
 
     private func passChanged() {
         lastShotTransform = nil
         message = nil
+        refreshTourNodes()
         for c in coverages.values { c.dirty = true }
+        venue.dirty = true
+        refreshVenue()
+    }
+
+    // MARK: Relief : tour d'objet et marche dans la salle
+
+    /// Touche en passe « Tour » : l'objet visé devient le centre du tour.
+    private func selectTourObject(at point: CGPoint) {
+        guard let q = sceneView.raycastQuery(from: point, allowing: .estimatedPlane, alignment: .any),
+              let h = sceneView.session.raycast(q).first else {
+            message = "Objet non trouvé : approchez-vous, balayez-le lentement puis touchez-le à nouveau."
+            return
+        }
+        let p = SIMD3(h.worldTransform.columns.3.x, h.worldTransform.columns.3.y, h.worldTransform.columns.3.z)
+        let v = settings.volumes
+        guard simd_length(p - cameraPosition) <= Float(v.tour_distance_max_m) * 1.5 else {
+            message = "Objet trop loin : approchez-vous à moins de \(Int(v.tour_distance_max_m)) m."
+            return
+        }
+        tourObject = TourObject(name: store.nextObjectName(), center: p, frame: store.arFrame,
+                                sectors: max(8, v.tour_secteurs))
+        lastShotTransform = nil
+        message = "\(tourObject!.name) : faites-en le tour en le gardant au centre. Un tour à sa hauteur, puis un tour plus haut en regardant vers le bas."
+        refreshTourNodes()
+    }
+
+    func nextTourObject() {
+        tourObject = nil
+        refreshTourNodes()
+        message = "Touchez l'objet suivant."
+    }
+
+    /// Secteur (tour × angle) où se trouve la caméra par rapport au centre de l'objet.
+    private func tourSectorIndex(_ o: TourObject, cameraAt c: SIMD3<Float>) -> Int {
+        let v = c - o.center
+        let az = atan2(v.z, v.x)
+        var k = Int(((az + .pi) / (2 * .pi)) * Float(o.sectors))
+        k = min(max(k, 0), o.sectors - 1)
+        let elev = atan2(v.y, max(0.01, simd_length(SIMD2(v.x, v.z)))) * 180 / .pi
+        let tier = elev >= Float(settings.volumes.tour_elevation_seuil_deg) ? 1 : 0
+        return tier * o.sectors + k
+    }
+
+    private func updateVolumeAim(_ t: simd_float4x4) {
+        let c = SIMD3(t.columns.3.x, t.columns.3.y, t.columns.3.z)
+        if pass == .tour, let o = tourObject, o.frame == store.arFrame {
+            let v = settings.volumes
+            let fwd = -SIMD3(t.columns.2.x, t.columns.2.y, t.columns.2.z)
+            let to = o.center - c
+            let d = simd_length(to)
+            let ang = acos(max(-1, min(1, simd_dot(simd_normalize(to), fwd)))) * 180 / .pi
+            let k = tourSectorIndex(o, cameraAt: c)
+            let aimOK = ang <= Float(v.tour_visee_max_deg)
+                && d >= Float(v.tour_distance_min_m) && d <= Float(v.tour_distance_max_m)
+            if k != tourSector || aimOK != tourAimOK {
+                tourSector = k
+                tourAimOK = aimOK
+                refreshTourNodes()
+            }
+        } else if tourSector != nil {
+            tourSector = nil
+            tourAimOK = false
+        }
+        if pass == .marche {
+            walkPosition = SIMD2(c.x, c.z)
+            walkHeading = atan2(-t.columns.2.x, -t.columns.2.z)
+        }
+    }
+
+    /// Met à jour secteurs, carrés parcourus et vues plafond / sol après une photo.
+    private func registerVolumeShot(_ t: simd_float4x4, pass: CapturePass) {
+        let c = SIMD3(t.columns.3.x, t.columns.3.y, t.columns.3.z)
+        let pitch = asin(max(-1, min(1, -t.columns.2.y))) * 180 / .pi
+        if pass == .tour, var o = tourObject, o.frame == store.arFrame {
+            o.filled.insert(tourSectorIndex(o, cameraAt: c))
+            tourObject = o
+            refreshTourNodes()
+            if o.filled.count >= o.total {
+                message = "\(o.name) : tour complet. Touchez l'objet suivant."
+            }
+        }
+        if pass == .marche || pass == .liaison || pass == .tour {
+            let cell = Float(max(0.2, settings.volumes.marche_cellule_m))
+            walkCells.insert(SIMD2(Int32(floor(c.x / cell)), Int32(floor(c.z / cell))))
+            if pitch >= Float(settings.volumes.marche_plafond_deg) { ceilingShots += 1 }
+            if pitch <= Float(settings.volumes.marche_sol_deg) { floorShots += 1 }
+        }
+    }
+
+    /// Recalcule l'état des passes de relief à partir des photos du repère courant (reprise, annulation).
+    private func rebuildVolumeState() {
+        walkCells = []
+        ceilingShots = 0
+        floorShots = 0
+        if var o = tourObject { o.filled = []; tourObject = o }
+        for r in store.photos(inFrame: store.arFrame) {
+            guard let pass = CapturePass(rawValue: r.pass), r.ar_transform.count == 4 else { continue }
+            let m = r.ar_transform
+            var t = matrix_identity_float4x4
+            for row in 0..<4 { for col in 0..<4 { t[col][row] = Float(m[row][col]) } }
+            if pass == .tour, r.object != tourObject?.name {
+                registerVolumeShot(t, pass: .liaison)
+                continue
+            }
+            registerVolumeShot(t, pass: pass)
+        }
+        refreshTourNodes()
+    }
+
+    /// Anneaux de secteurs autour de l'objet : vert = photographié, orange = à faire, blanc = ici.
+    private func refreshTourNodes() {
+        tourRoot.childNodes.forEach { $0.removeFromParentNode() }
+        guard pass == .tour, let o = tourObject, o.frame == store.arFrame else { return }
+        let radius: Float = 0.35
+        for tier in 0..<2 {
+            for k in 0..<o.sectors {
+                let idx = tier * o.sectors + k
+                let az = (Float(k) + 0.5) / Float(o.sectors) * 2 * .pi - .pi
+                let seg = SCNBox(width: CGFloat(2 * .pi * radius / Float(o.sectors) * 0.8),
+                                 height: 0.03, length: 0.03, chamferRadius: 0)
+                let color: UIColor = idx == tourSector ? (tourAimOK ? .white : .lightGray)
+                    : o.filled.contains(idx) ? .systemGreen : .systemOrange
+                seg.firstMaterial?.diffuse.contents = color.withAlphaComponent(0.9)
+                seg.firstMaterial?.lightingModel = .constant
+                let n = SCNNode(geometry: seg)
+                n.simdPosition = o.center + SIMD3(cos(az) * radius, Float(tier) * 0.08, sin(az) * radius)
+                n.simdOrientation = simd_quatf(angle: -az - .pi / 2, axis: SIMD3(0, 1, 0))
+                tourRoot.addChildNode(n)
+            }
+        }
+        let dot = SCNSphere(radius: 0.03)
+        dot.firstMaterial?.diffuse.contents = UIColor.systemYellow
+        dot.firstMaterial?.lightingModel = .constant
+        let n = SCNNode(geometry: dot)
+        n.simdPosition = o.center
+        tourRoot.addChildNode(n)
+    }
+
+    // MARK: Points d'accroche et IPN
+
+    /// Rayon passant par la croix centrale, dans le repère AR, pour la photo prise.
+    private func centerRay(_ frame: ARFrame) -> (SIMD3<Float>, SIMD3<Float>) {
+        let cam = frame.camera
+        let vp = sceneView.bounds.size
+        var n = CGPoint(x: 0.5, y: 0.5)
+        if vp.width > 0, vp.height > 0 {
+            n = n.applying(frame.displayTransform(for: .portrait, viewportSize: vp).inverted())
+        }
+        let res = cam.imageResolution
+        let k = cam.intrinsics
+        let u = Float(n.x) * Float(res.width), v = Float(n.y) * Float(res.height)
+        let dc = SIMD3<Float>((u - k[2][0]) / k[0][0], -(v - k[2][1]) / k[1][1], -1)
+        let t = cam.transform
+        let r = simd_float3x3(SIMD3(t.columns.0.x, t.columns.0.y, t.columns.0.z),
+                              SIMD3(t.columns.1.x, t.columns.1.y, t.columns.1.z),
+                              SIMD3(t.columns.2.x, t.columns.2.y, t.columns.2.z))
+        return (SIMD3(t.columns.3.x, t.columns.3.y, t.columns.3.z), simd_normalize(r * dc))
+    }
+
+    /// Point visé par la croix, si l'AR trouve une surface assez proche.
+    private func centerHit() -> SIMD3<Float>? {
+        let center = CGPoint(x: sceneView.bounds.midX, y: sceneView.bounds.midY)
+        guard let q = sceneView.raycastQuery(from: center, allowing: .estimatedPlane, alignment: .any),
+              let h = sceneView.session.raycast(q).first else { return nil }
+        let p = SIMD3(h.worldTransform.columns.3.x, h.worldTransform.columns.3.y, h.worldTransform.columns.3.z)
+        return simd_length(p - cameraPosition) <= Float(settings.accroches.portee_impact_max_m) ? p : nil
+    }
+
+    func startRig() {
+        let kind = rigKind
+        let p = RigPoint(id: UUID().uuidString, name: store.nextPointName(kind), kind: kind, zone: store.zone,
+                         ends: Array(repeating: RigEnd(), count: kind.endsCount))
+        rigDraft = p
+        rigEnd = 0
+        store.upsert(p)
+        refreshRigNodes()
+        if kind.isCote { message = kind.aide }
+    }
+
+    /// Valeur lue au télémètre pour la cote en cours (m).
+    func setRigValue(_ v: Double?) {
+        guard var p = rigDraft else { return }
+        p.valeur_m = v
+        rigDraft = p
+        store.upsert(p)
+    }
+
+    private func addSighting(origin: SIMD3<Float>, dir: SIMD3<Float>, hit: SIMD3<Float>?, photo: String) {
+        if rigDraft == nil { startRig() }
+        guard var p = rigDraft, rigEnd < p.ends.count else { return }
+        let s = Sighting(ar_frame: store.arFrame, origin: [origin.x, origin.y, origin.z].map { Double($0) },
+                         dir: [dir.x, dir.y, dir.z].map { Double($0) },
+                         hit: hit.map { [$0.x, $0.y, $0.z].map { Double($0) } }, photo: photo)
+        p.ends[rigEnd].sightings.append(s)
+        updateEstimate(&p.ends[rigEnd])
+        rigDraft = p
+        store.upsert(p)
+        refreshRigNodes()
+        if let t = rigTriangulation(rigEnd) {
+            message = rigQualityOK(t) ? "Visée bonne. Validez, ou ajoutez une visée d'un autre endroit."
+                : rigAdvice(t)
+        } else {
+            message = "Déplacez-vous d'au moins \(String(format: "%.0f", max(1, settings.accroches.base_min_m))) m sur le côté et visez le même point."
+        }
+    }
+
+    private func updateEstimate(_ e: inout RigEnd) {
+        guard let t = RigMath.triangulate(e.sightings, frame: store.arFrame) else { return }
+        e.ar_point = [t.point.x, t.point.y, t.point.z].map { Double($0) }
+        e.ar_frame = store.arFrame
+        e.miss_m = Double(t.miss)
+        e.angle_deg = Double(t.angleDeg)
+    }
+
+    func rigTriangulation(_ end: Int) -> Triangulation? {
+        guard let p = rigDraft, end < p.ends.count else { return nil }
+        return RigMath.triangulate(p.ends[end].sightings, frame: store.arFrame)
+    }
+
+    func rigQualityOK(_ t: Triangulation) -> Bool {
+        let a = settings.accroches
+        if t.fromHitOnly { return true }
+        return t.angleDeg >= Float(a.angle_min_deg) && t.baseline >= Float(a.base_min_m) && t.miss <= Float(a.ecart_max_m)
+    }
+
+    func rigAdvice(_ t: Triangulation) -> String {
+        let a = settings.accroches
+        if t.baseline < Float(a.base_min_m) || t.angleDeg < Float(a.angle_min_deg) {
+            return "Visées trop proches : éloignez-vous davantage sur le côté et visez à nouveau."
+        }
+        if t.miss > Float(a.ecart_max_m) {
+            return String(format: "Les visées s'écartent de %.0f cm : visez exactement le même point.", t.miss * 100)
+        }
+        return "Visée à refaire"
+    }
+
+    func nextRigEnd() {
+        guard let p = rigDraft, rigEnd + 1 < p.ends.count else { return }
+        rigEnd += 1
+        message = "Visez maintenant l'autre extrémité de \(p.name)."
+    }
+
+    func renameRig(_ name: String) {
+        guard var p = rigDraft else { return }
+        p.name = name
+        rigDraft = p
+        store.upsert(p)
+    }
+
+    func finishRig() {
+        guard let p = rigDraft else { return }
+        if p.kind.isCote && p.valeur_m == nil {
+            message = "Tapez la valeur lue au télémètre avant de valider \(p.name)."
+            return
+        }
+        let ok = p.ends.allSatisfy { $0.ar_point != nil }
+        message = ok ? "\(p.name) enregistré." : "\(p.name) enregistré, mais incomplet : le traitement tentera de le situer."
+        rigDraft = nil
+        rigEnd = 0
+        refreshRigNodes()
+    }
+
+    func cancelRig() {
+        if let p = rigDraft { store.removePoint(p.id) }
+        rigDraft = nil
+        rigEnd = 0
+        refreshRigNodes()
+    }
+
+    func deleteRig(_ id: String) {
+        store.removePoint(id)
+        if rigDraft?.id == id { rigDraft = nil; rigEnd = 0 }
+        refreshRigNodes()
+    }
+
+    /// Repères 3D des points du repère AR courant : sphère par extrémité, barre pour les IPN.
+    func refreshRigNodes() {
+        rigRoot.childNodes.forEach { $0.removeFromParentNode() }
+        for p in store.points {
+            let pts: [SIMD3<Float>?] = p.ends.map { e in
+                guard e.ar_frame == store.arFrame, let a = e.ar_point, a.count == 3 else { return nil }
+                return SIMD3(Float(a[0]), Float(a[1]), Float(a[2]))
+            }
+            let draft = p.id == rigDraft?.id
+            let color: UIColor = draft ? .systemYellow : (p.kind.isCote ? .systemPink : .systemTeal)
+            for q in pts.compactMap({ $0 }) {
+                let dist = max(1, simd_length(q - cameraPosition))
+                let sphere = SCNSphere(radius: CGFloat(0.02 * dist))
+                sphere.firstMaterial?.diffuse.contents = color
+                sphere.firstMaterial?.lightingModel = .constant
+                let n = SCNNode(geometry: sphere)
+                n.simdPosition = q
+                rigRoot.addChildNode(n)
+            }
+            if pts.count == 2, let a = pts[0], let b = pts[1] {
+                let len = simd_length(b - a)
+                guard len > 0.01 else { continue }
+                let cyl = SCNCylinder(radius: 0.02, height: CGFloat(len))
+                cyl.firstMaterial?.diffuse.contents = color.withAlphaComponent(0.8)
+                cyl.firstMaterial?.lightingModel = .constant
+                let n = SCNNode(geometry: cyl)
+                n.simdPosition = (a + b) / 2
+                n.simdOrientation = simd_quatf(from: SIMD3<Float>(0, 1, 0), to: simd_normalize(b - a))
+                rigRoot.addChildNode(n)
+            }
+        }
+    }
+
+    // MARK: Lieu entier (couverture 3D)
+
+    /// Caméra du flux vidéo (pour prévoir l'apport d'une photo avant de la prendre).
+    static func videoCamera(_ c: ARCamera) -> PhotoCamera {
+        PhotoCamera(transform: c.transform, fx: c.intrinsics[0][0], fy: c.intrinsics[1][1],
+                    cx: c.intrinsics[2][0], cy: c.intrinsics[2][1],
+                    width: Float(c.imageResolution.width), height: Float(c.imageResolution.height))
+    }
+
+    /// Points de matière : points suivis par ARKit, et profondeur LiDAR si elle est disponible.
+    private func collectVenuePoints(_ frame: ARFrame) {
+        let feats: [SIMD3<Float>] = frame.rawFeaturePoints?.points ?? []
+        if !feats.isEmpty { venue.addPoints(feats) }
+        var pts: [SIMD3<Float>] = []
+        if let d = Self.depthView(frame) {
+            let step = max(2, settings.modele.lidar_pas_px)
+            let maxD = Float(settings.modele.distance_max_m)
+            var v = step / 2
+            while v < d.height {
+                var u = step / 2
+                while u < d.width {
+                    let z = d.values[v * d.width + u]
+                    if z.isFinite, z > 0.2, z < min(maxD, 5) {
+                        let pc = SIMD4<Float>((Float(u) - d.cx) / d.fx * z, -(Float(v) - d.cy) / d.fy * z, -z, 1)
+                        let w = d.transform * pc
+                        pts.append(SIMD3(w.x, w.y, w.z))
+                    }
+                    u += step
+                }
+                v += step
+            }
+        }
+        if !pts.isEmpty { venue.addPoints(pts, lidar: true) }
+    }
+
+    /// Points de couverture : 2 par voxel modélisé, 1 par voxel à compléter.
+    private func venueScore() -> Int {
+        let s = venue.summary()
+        return 2 * s.ok + s.faible
+    }
+
+    /// Résumé, carte vue de dessus, zone à compléter, estimation, nuage de points.
+    private func refreshVenue() {
+        if venueWallsDirty {
+            venueWallsDirty = false
+            // sol principal : le plus grand plan horizontal vu d'au-dessus (pas une marche,
+            // pas le fond d'une fosse plus petite) ; plafond : plans vus d'en dessous seulement
+            let up = coverages.values.filter { !$0.isVertical && $0.facingDown != true }
+            venue.floorY = up.max { $0.extentW * $0.extentH < $1.extentW * $1.extentH }
+                .flatMap { $0.extentW * $0.extentH >= 4 ? $0.centerWorld.y : nil } ?? room.floorY
+            venue.ceilingY = coverages.values.filter { !$0.isVertical && $0.facingDown == true }
+                .map { $0.centerWorld.y }.max()
+            venue.walls = coverages.values.filter { $0.isVertical && $0.extentW * $0.extentH > 2 }
+                .map { ($0.centerWorld, $0.normalWorld) }
+            venue.reclassify()
+        }
+        let s = venue.summary()
+        venueSummary = s
+        let m = settings.modele
+        venueMap = venue.topMap(cell: Float(max(0.25, m.carte_cellule_m)))
+        cameraXZ = SIMD2(cameraPosition.x, cameraPosition.z)
+        if let target = venue.nextTarget(from: cameraPosition, cell: Float(max(0.5, m.cible_cellule_m))),
+           let cam = latestCamera {
+            let p = target.0
+            targetXZ = SIMD2(p.x, p.z)
+            let t = cam.transform
+            var fwd = -SIMD3(t.columns.2.x, 0, t.columns.2.z)
+            let to = SIMD3(p.x - cameraPosition.x, 0, p.z - cameraPosition.z)
+            targetDistance = simd_length(p - cameraPosition)
+            targetHeightDelta = p.y - cameraPosition.y
+            if simd_length(fwd) > 1e-3, simd_length(to) > 0.3 {
+                fwd = simd_normalize(fwd)
+                let dir = simd_normalize(to)
+                let cross = fwd.z * dir.x - fwd.x * dir.z
+                targetBearingDeg = atan2(-cross, simd_dot(fwd, dir)) * 180 / .pi
+            } else {
+                targetBearingDeg = 0
+            }
+        } else {
+            targetXZ = nil; targetBearingDeg = nil; targetDistance = nil; targetHeightDelta = nil
+        }
+        let remaining = Double(2 * s.total - (2 * s.ok + s.faible))
+        let recent = recentGains.suffix(10)
+        if recent.count >= 5 {
+            let avg = max(1, recent.reduce(0, +) / Double(recent.count))
+            photosLeftEstimate = Int((remaining / avg).rounded(.up))
+        } else {
+            photosLeftEstimate = nil
+        }
+        var parts: [String: Double] = [:]
+        for p in VenuePart.allCases { if let v = s.part(p) { parts[p.rawValue] = (v * 1000).rounded() / 10 } }
+        store.venueCoverage = [
+            "voxel_m": Double(venue.rules.voxel),
+            "voxels": s.total,
+            "modelises": s.ok,
+            "a_completer": s.faible,
+            "masques": s.masque,
+            "non_couverts": s.sombre,
+            "pct": (s.progress * 1000).rounded() / 10,
+            "par_partie": parts,
+            "surfaces_unies": s.lisse,
+            "sauts_de_suivi": trackingJumps,
+            "precision_attendue_mediane_mm": s.sigmaMedianMm.map { Double(($0 * 10).rounded() / 10) } ?? -1,
+            "precision_atteinte_pct": (s.precisionOkPct * 1000).rounded() / 10,
+            "precision_cible_mm": settings.modele.precision_cible_mm,
+            "reprise": ["zones": repriseZones, "cubes": s.redoTotal, "cubes_faits": s.redoOk],
+        ]
+        refreshCloud()
+    }
+
+    /// Ce qu'il reste à faire, en clair.
+    var venueAdvice: String {
+        let s = venueSummary
+        let goal = settings.modele.objectif_pct / 100
+        if s.total < 200 {
+            return "Balayez lentement le lieu entier (sol, murs, plafond, gradins) pour que l'app découvre la matière."
+        }
+        if s.redoTotal > 0, s.redoOk < s.redoTotal {
+            return "Reprise : \(s.redoTotal - s.redoOk) cubes à refaire (rouge) sur \(s.redoTotal). Suivez la flèche et photographiez-les de deux endroits écartés."
+        }
+        if s.lissePct * 100 > settings.modele.lisse_alerte_pct {
+            return store.lidar
+                ? "Zones bleues : surface unie ou sombre. Approchez-vous à moins de 5 m pour que le LiDAR la mesure."
+                : "Zones bleues : surface unie ou trop sombre, la photo seule ne la mesurera pas. Approchez-vous, éclairez, posez une mire ou repassez en mode LiDAR."
+        }
+        if s.progress >= goal {
+            return "Objectif atteint. Complétez encore les zones orange ou violettes si vous le souhaitez."
+        }
+        if s.total > 0, Double(s.faible) / Double(s.total) > 0.15, let m = s.sigmaMedianMm,
+           m > Float(settings.modele.precision_cible_mm) {
+            return String(format: "Précision attendue %.0f cm, il faut %.0f cm : rapprochez-vous ou écartez davantage vos photos (un grand pas de côté entre deux vues).",
+                          Double(m) / 10, settings.modele.precision_cible_mm / 10)
+        }
+        if s.total > 0, Double(s.masque) / Double(s.total) > 0.1 {
+            return "Beaucoup de zones violettes : faites le tour des objets qui les cachent (passe Tour d'objet ou en marchant autour)."
+        }
+        let weakest = VenuePart.allCases.compactMap { p in s.part(p).map { (p, $0) } }
+            .filter { $0.1 < goal }.min { $0.1 < $1.1 }
+        switch weakest?.0 {
+        case .plafond?: return "Le plafond est en retard : visez-le en marchant en crabe dessous (ponts, IPN, enceintes)."
+        case .sol?: return "Le sol est en retard : visez vers le bas en longeant les allées et la fosse."
+        case .murs?: return "Les murs sont en retard : longez-les de côté, à 2 à 4 m, en les gardant de face."
+        case .volumes?: return "Gradins, scène et objets en retard : passez entre les rangées, faites le tour des objets orange."
+        case nil: return "Suivez la flèche vers la zone à compléter la plus proche."
+        }
+    }
+
+    /// Nuage de points coloré : l'état de chaque voxel, dans l'image.
+    private func refreshCloud() {
+        let m = settings.modele
+        let shown: [CapturePass] = [.liaison, .entree, .marche, .tour, .completer]
+        let show = m.afficher_nuage && shown.contains(pass)
+        guard show else {
+            cloudRoot.childNodes.forEach { $0.removeFromParentNode() }
+            return
+        }
+        guard venue.dirty else { return }
+        venue.dirty = false
+        var pos: [SCNVector3] = []
+        var col: [SIMD4<Float>] = []
+        let maxD = Float(m.distance_max_m) * 1.5
+        for (k, v) in venue.voxels where venue.isValid(v) {
+            let p = venue.center(k)
+            guard simd_length(p - cameraPosition) < maxD else { continue }
+            let c: SIMD4<Float>
+            switch venue.state(v) {
+            case .ok: c = SIMD4(0.16, 0.78, 0.35, 0.55)
+            case .faible: c = SIMD4(1.0, 0.67, 0.0, 0.95)
+            case .masque: c = SIMD4(0.67, 0.24, 0.9, 0.95)
+            case .lisse: c = SIMD4(0.15, 0.5, 1.0, 0.95)
+            default: c = SIMD4(0.85, 0.1, 0.15, 0.9)
+            }
+            pos.append(SCNVector3(p.x, p.y, p.z))
+            col.append(c)
+        }
+        cloudRoot.childNodes.forEach { $0.removeFromParentNode() }
+        guard !pos.isEmpty else { return }
+        let vs = SCNGeometrySource(vertices: pos)
+        let data = col.withUnsafeBufferPointer { Data(buffer: $0) }
+        let cs = SCNGeometrySource(data: data, semantic: .color, vectorCount: col.count, usesFloatComponents: true,
+                                   componentsPerVector: 4, bytesPerComponent: MemoryLayout<Float>.size,
+                                   dataOffset: 0, dataStride: MemoryLayout<SIMD4<Float>>.stride)
+        let idx = (0..<UInt32(pos.count)).map { $0 }
+        let el = SCNGeometryElement(indices: idx, primitiveType: .point)
+        el.pointSize = CGFloat(m.taille_point_px)
+        el.minimumPointScreenSpaceRadius = 2
+        el.maximumPointScreenSpaceRadius = CGFloat(m.taille_point_px)
+        let g = SCNGeometry(sources: [vs, cs], elements: [el])
+        let mat = SCNMaterial()
+        mat.lightingModel = .constant
+        mat.diffuse.contents = UIColor.white
+        mat.writesToDepthBuffer = false
+        mat.readsFromDepthBuffer = false
+        g.materials = [mat]
+        let node = SCNNode(geometry: g)
+        node.renderingOrder = 20
+        cloudRoot.addChildNode(node)
     }
 
     // MARK: Carte de couverture
 
     private func refreshOverlays() {
         var bandOk: [SurfaceKey: Int] = [:], bandTotal: [SurfaceKey: Int] = [:]
-        var venueOk = 0, venueTotal = 0
+        var venueOk = 0, venueTotal = 0, masked = 0
         for cov in coverages.values {
             let newSurface = room.classify(cov, cameraY: cameraY)
             if newSurface != cov.surface { cov.surface = newSurface; cov.dirty = true }
@@ -371,6 +1210,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
                     }
                     venueTotal += 1
                     if cov.state(cell, inBand: false, rules: rules) == .ok { venueOk += 1 }
+                    if st == .masque { masked += 1 }
                     let rgba = color(state: st, band: band, ledWall: cov.surface == .mur_fond)
                     let o = (cj * nx + ci) * 4
                     // alpha prémultiplié
@@ -388,7 +1228,11 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         var bp: [SurfaceKey: Double] = [:]
         for (k, tot) in bandTotal where tot > 0 { bp[k] = Double(bandOk[k] ?? 0) / Double(tot) }
         bandProgress = bp
+        let allTot = bandTotal.values.reduce(0, +)
+        detailProgress = allTot > 0 ? Double(bandOk.values.reduce(0, +)) / Double(allTot) : 0
         venueProgress = venueTotal > 0 ? Double(venueOk) / Double(venueTotal) : 0
+        let cs = settings.couverture.taille_cellule_m
+        maskedArea = Double(masked) * cs * cs
     }
 
     private func color(state: CellState, band: Bool, ledWall: Bool) -> (UInt8, UInt8, UInt8, UInt8) {
@@ -401,6 +1245,8 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         case .ok: return (40, 200, 90, a / 2)
         case .faible: return (255, 170, 0, a)
         case .sombre: return (10, 10, 25, UInt8(min(255, Int(a) + 60)))
+        case .masque: return (170, 60, 230, UInt8(min(255, Int(a) + 40)))
+        case .lisse: return (40, 130, 255, a)
         case .hors: return (0, 0, 0, 0)
         }
     }
@@ -449,6 +1295,26 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
 
     // MARK: Outils
 
+    /// Carte de profondeur LiDAR d'une image, copiée pour le calcul des zones masquées.
+    static func depthView(_ frame: ARFrame?) -> DepthView? {
+        guard let frame = frame, let buf = frame.sceneDepth?.depthMap else { return nil }
+        CVPixelBufferLockBaseAddress(buf, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buf, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buf) else { return nil }
+        let w = CVPixelBufferGetWidth(buf), h = CVPixelBufferGetHeight(buf)
+        let bpr = CVPixelBufferGetBytesPerRow(buf)
+        var values = [Float](repeating: 0, count: w * h)
+        for y in 0..<h {
+            let row = base.advanced(by: y * bpr).assumingMemoryBound(to: Float32.self)
+            for x in 0..<w { values[y * w + x] = row[x] }
+        }
+        let cam = frame.camera
+        let sx = Float(w) / Float(cam.imageResolution.width), sy = Float(h) / Float(cam.imageResolution.height)
+        let k = cam.intrinsics
+        return DepthView(transform: cam.transform, fx: k[0][0] * sx, fy: k[1][1] * sy,
+                         cx: k[2][0] * sx, cy: k[2][1] * sy, width: w, height: h, values: values)
+    }
+
     static func distance(_ a: simd_float4x4, _ b: simd_float4x4) -> Float {
         simd_length(SIMD3(a.columns.3.x - b.columns.3.x, a.columns.3.y - b.columns.3.y, a.columns.3.z - b.columns.3.z))
     }
@@ -458,5 +1324,19 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         let fa = -SIMD3(a.columns.2.x, a.columns.2.y, a.columns.2.z)
         let fb = -SIMD3(b.columns.2.x, b.columns.2.y, b.columns.2.z)
         return acos(max(-1, min(1, simd_dot(fa, fb)))) * 180 / .pi
+    }
+}
+
+/// Objet de la passe « Tour d'objet ».
+struct TourObject {
+    let name: String
+    let center: SIMD3<Float>
+    let frame: Int
+    let sectors: Int
+    var filled: Set<Int> = []
+    var total: Int { 2 * sectors }
+    /// Part des secteurs remplis pour le tour bas (0) ou haut (1).
+    func progress(_ tier: Int) -> Double {
+        Double(filled.filter { $0 / sectors == tier }.count) / Double(sectors)
     }
 }

@@ -1,0 +1,1286 @@
+"""Pipeline vcap : capture guidée -> paquet .vcap pour l'add-on LED Wall.
+
+Étapes : préparation des photos, alignement (COLMAP), échelle (mires ChArUco),
+repère de l'add-on (gravité + normale du mur du fond), W/H/D par ajustement de
+plans, photo maîtresse sans distorsion, textures orthogonales des bandes à
+prolonger, raccord colorimétrique, lieu entier, rapport.
+Tous les seuils viennent des réglages (defaults.toml, vcap.toml, --config).
+"""
+import json
+import math
+import os
+import shutil
+import sys
+import tempfile
+import time
+import zipfile
+
+import cv2
+import numpy as np
+import pycolmap
+
+from . import FORMAT_VERSION, __version__
+from . import ar as arm
+from . import colmap_exe as cmx
+from . import plan as planm
+from . import avancement as av
+from .dossier import load_capture
+
+SURFACES = ("sol", "plafond", "mur_gauche", "mur_droit", "mur_fond")
+
+
+def log(*a):
+    print("[vcap]", *a, flush=True)
+
+
+# ---------------------------------------------------------------------------
+# 1. Alignement des photos
+# ---------------------------------------------------------------------------
+
+def _device(cfg):
+    want = cfg["alignement"]["calcul"]
+    cuda = bool(getattr(pycolmap, "has_cuda", False))
+    if want == "cuda" or (want == "auto" and cuda):
+        return pycolmap.Device.cuda if cuda else pycolmap.Device.cpu
+    return pycolmap.Device.cpu
+
+
+def matching_mode(cap, cfg, poses):
+    al = cfg["alignement"]
+    mode = al["appariement"]
+    if mode != "auto":
+        return mode
+    n = len(cap["images"])
+    if n <= al["seuil_exhaustif"]:
+        return "exhaustive"
+    return "ar" if len(poses) >= 0.8 * n else "sequential"
+
+
+def vocab_tree(src):
+    """Chemin local de l'arbre de vocabulaire (téléchargé une fois), ou None."""
+    if not src:
+        return None
+    if os.path.isfile(src):
+        return src
+    cache = os.path.join(os.path.expanduser("~"), ".cache", "vcap")
+    dst = os.path.join(cache, os.path.basename(src))
+    ancien = os.path.join(os.path.expanduser("~"), ".cache", "ledcap", os.path.basename(src))
+    if not os.path.isfile(dst) and os.path.isfile(ancien):  # déjà téléchargé avant 0.8.0
+        return ancien
+    if not os.path.isfile(dst):
+        import urllib.request
+        os.makedirs(cache, exist_ok=True)
+        try:
+            log("téléchargement de l'arbre de vocabulaire…")
+            urllib.request.urlretrieve(src, dst + ".part")
+            os.replace(dst + ".part", dst)
+        except Exception as e:  # pas de réseau : on se contente des paires AR
+            log("arbre de vocabulaire indisponible :", e)
+            return None
+    return dst
+
+
+def app_intrinsics(cap):
+    """(f, cx, cy) médians des photos de l'app si elles ont toutes la même taille, sinon None."""
+    K = [e["intrinsics"] for e in cap.get("images", []) if e.get("intrinsics") and e.get("size")]
+    sizes = {tuple(e["size"]) for e in cap.get("images", []) if e.get("size")}
+    if not K or len(K) < len(cap["images"]) or len(sizes) != 1:
+        return None
+    K = np.array(K, float)
+    return float(np.median((K[:, 0] + K[:, 1]) / 2)), float(np.median(K[:, 2])), float(np.median(K[:, 3]))
+
+
+def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
+    al = cfg["alignement"]
+    poses = arm.ar_poses(cap) if cap else {}
+    mode = matching_mode(cap or {"images": []}, cfg, poses)
+    dev = _device(cfg)
+    db = os.path.join(work, "database.db")
+    sparse = os.path.join(work, "sparse")
+    os.makedirs(sparse, exist_ok=True)
+    reader = pycolmap.ImageReaderOptions()
+    reader.camera_model = al["modele_camera"]
+    masks = os.path.join(work, "masques")
+    if os.path.isdir(masks):
+        reader.mask_path = masks  # zones à 0 (personnes) ignorées par l'alignement
+    camera_mode = al["mode_camera"]
+    known = app_intrinsics(cap) if (cap and al["intrinseques_app"]) else None
+    if known:
+        # photos de l'app : focale et centre connus par ARKit (les JPEG n'ont pas d'EXIF de focale)
+        f, cx, cy = known
+        extra = {"SIMPLE_PINHOLE": "", "PINHOLE": None, "SIMPLE_RADIAL": ",0", "RADIAL": ",0,0"}.get(al["modele_camera"])
+        if extra is not None:
+            reader.camera_params = f"{f},{cx},{cy}{extra}"
+            camera_mode = "SINGLE"
+            log(f"intrinsèques de l'app : f={f:.1f} px, centre ({cx:.1f}, {cy:.1f})")
+    # GPU par COLMAP CUDA (colmap.exe) quand pycolmap n'a pas CUDA (Windows) ; repli processeur
+    gpu = None if dev == pycolmap.Device.cuda else cmx.choisir(cfg, log)
+    n_img = len(cap["images"]) if cap else len(os.listdir(image_dir))
+    av.etape("points")  # avancement : lignes « Processed file [i/n] » de COLMAP, lues par l'appli
+    gi = al.get("gpu_index", 0)
+    if gpu:
+        try:
+            cmx.extraire(gpu, db, image_dir, al["modele_camera"], camera_mode,
+                        reader.camera_params, masks if os.path.isdir(masks) else "",
+                        al["points_par_photo"], log, gi)
+        except Exception as e:  # noqa: BLE001
+            log(f"COLMAP CUDA en échec ({e}) : extraction refaite sur le processeur")
+            gpu = None
+            if os.path.exists(db):
+                os.remove(db)
+    if not gpu:
+        ext = pycolmap.FeatureExtractionOptions()
+        ext.num_threads = threads
+        ext.sift.max_num_features = al["points_par_photo"]
+        if al.get("taille_max_px", 0) > 0:  # photos réduites pour l'extraction (contrôle rapide)
+            ext.max_image_size = int(al["taille_max_px"])
+        pycolmap.extract_features(db, image_dir, camera_mode=getattr(pycolmap.CameraMode, camera_mode),
+                                  reader_options=reader, extraction_options=ext, device=dev)
+    log("points d'intérêt extraits" + (" (GPU)" if gpu else ""))
+    av.etape("appariement")
+    mopt = pycolmap.FeatureMatchingOptions()
+    mopt.num_threads = threads
+
+    def apparier(sur_gpu, sur_cpu):
+        nonlocal gpu
+        if gpu:
+            try:
+                sur_gpu()
+                return
+            except Exception as e:  # noqa: BLE001
+                log(f"COLMAP CUDA en échec ({e}) : appariement sur le processeur")
+                gpu = None
+        sur_cpu()
+    if mode == "ar" and poses:
+        pairs = arm.ar_pairs(cap, poses, al["voisins_ar"], al["angle_voisins_ar_deg"],
+                             seq_overlap=5, junction=al["raccord_photos"])
+        pp = os.path.join(work, "paires_ar.txt")
+        with open(pp, "w", encoding="utf-8") as f:
+            f.writelines(f"{a} {b}\n" for a, b in pairs)
+        n = len(cap["images"])
+        log(f"appariement guidé par les poses AR : {len(pairs)} paires (exhaustif : {n * (n - 1) // 2})")
+        po = pycolmap.ImportedPairingOptions()
+        po.match_list_path = pp
+        apparier(lambda: cmx.apparier_paires(gpu, db, pp, log, gi),
+                 lambda: pycolmap.match_image_pairs(db, matching_options=mopt, pairing_options=po, device=dev))
+        frames = {p[0] for p in poses.values()}
+        if al["raccord_images_semblables"] > 0 and (len(frames) > 1 or len(poses) < n):
+            tree = vocab_tree(al["arbre_vocabulaire"])
+            if tree:
+                vo = pycolmap.VocabTreePairingOptions()
+                vo.vocab_tree_path = tree
+                vo.num_images = al["raccord_images_semblables"]
+                apparier(lambda: cmx.apparier_semblables(gpu, db, tree, vo.num_images, log, gi),
+                         lambda: pycolmap.match_vocabtree(db, matching_options=mopt, pairing_options=vo,
+                                                          device=dev))
+                log(f"raccord entre repères AR : {vo.num_images} images semblables par photo")
+    elif mode == "sequential":
+        po = pycolmap.SequentialPairingOptions()
+        po.overlap = al["recouvrement_sequentiel"]
+        po.quadratic_overlap = True
+        apparier(lambda: cmx.apparier_sequentiel(gpu, db, po.overlap, True, log, gi),
+                 lambda: pycolmap.match_sequential(db, matching_options=mopt, pairing_options=po, device=dev))
+    else:
+        apparier(lambda: cmx.apparier_exhaustif(gpu, db, log, gi),
+                 lambda: pycolmap.match_exhaustive(db, matching_options=mopt, device=dev))
+    log("appariement terminé")
+    av.etape("alignement")
+    vues = [0]
+
+    def suivante():
+        vues[0] += 1
+        av.progres(vues[0], n_img)
+    try:
+        recs = pycolmap.incremental_mapping(db, image_dir, sparse, next_image_callback=suivante)
+    except TypeError:  # pycolmap sans rappel
+        recs = pycolmap.incremental_mapping(db, image_dir, sparse)
+    rec = max(recs.values(), key=lambda r: r.num_reg_images())
+    return rec
+
+
+class Cam:
+    """Caméra d'une photo alignée (convention COLMAP : x droite, y bas, z avant)."""
+
+    def __init__(self, image, camera):
+        pose = image.cam_from_world
+        pose = pose() if callable(pose) else pose
+        self.R = np.array(pose.rotation.matrix())
+        self.t = np.array(pose.translation)
+        self.C = -self.R.T @ self.t
+        p = np.array(camera.params)
+        self.f, self.cx, self.cy = p[0], p[1], p[2]
+        self.k = p[3] if len(p) > 3 else 0.0
+        self.k2 = p[4] if len(p) > 4 else 0.0
+        self.w, self.h = camera.width, camera.height
+        self.name = image.name
+
+    def K_cv(self):
+        # COLMAP : centre du premier pixel en (0.5, 0.5) ; OpenCV : en (0, 0)
+        return np.array([[self.f, 0, self.cx - 0.5], [0, self.f, self.cy - 0.5], [0, 0, 1]])
+
+    def project(self, P):
+        """P (..., 3) monde COLMAP -> u, v pixels OpenCV, profondeur."""
+        X = P @ self.R.T + self.t
+        z = X[..., 2]
+        zs = np.where(z > 1e-6, z, 1e-6)
+        xn, yn = X[..., 0] / zs, X[..., 1] / zs
+        r2 = xn * xn + yn * yn
+        fac = 1 + self.k * r2 + self.k2 * r2 * r2
+        u = self.f * xn * fac + self.cx - 0.5
+        v = self.f * yn * fac + self.cy - 0.5
+        return u, v, z
+
+
+# ---------------------------------------------------------------------------
+# 2. Échelle par mires ChArUco
+# ---------------------------------------------------------------------------
+
+def spec_mires(ec, app=None):
+    """Mires à chercher : celles des réglages du traitement ([echelle], toutes les mires
+    imprimables M2), plus celles que déclare l'app. Un côté de carré mesuré et saisi dans
+    l'app (différent de la valeur d'usine 50 mm) s'applique à ses mires."""
+    firsts = [int(b) for b in ec["mires"]]
+    par = ec.get("carres_m_par_mire") or []
+    sq = [float(par[k]) if k < len(par) and par[k] else float(ec["carre_m"]) for k in range(len(firsts))]
+    dic = ec["dictionnaire"]
+    if app:
+        for k, b in enumerate(app.get("boards", [])):
+            b = int(b)
+            if b not in firsts:
+                firsts.append(b)
+                sq.append(float(app.get("square_m", ec["carre_m"])))
+            elif (abs(float(app.get("square_m", 0.05)) - 0.05) > 1e-6
+                  and abs(float(app["square_m"]) - float(ec["carre_m"])) > 1e-6):
+                sq[firsts.index(b)] = float(app["square_m"])
+        tailles = {"DICT_5X5_50": 50, "DICT_5X5_100": 100, "DICT_5X5_250": 250, "DICT_5X5_1000": 1000}
+        if tailles.get(app.get("dictionary"), 0) > tailles.get(dic, 0):
+            dic = app["dictionary"]  # même famille : les petits dictionnaires sont le début des grands
+    return dict(squares=ec["carres"], square_m=float(ec["carre_m"]), squares_m=sq,
+                marker_m=float(ec["marqueur_m"]), dictionary=dic, boards=firsts)
+
+
+def charuco_scale(image_dir, cams, spec, min_views=3):
+    """Échelle par les mires ChArUco. Chaque mire peut avoir son propre côté de carré
+    (spec["squares_m"], aligné sur spec["boards"]) : mires A3 et A4 mêlées dans un même lieu."""
+    d = cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, spec["dictionary"]))
+    sx, sy = spec["squares"]
+    per_board = (sx * sy) // 2
+    firsts = list(spec["boards"])
+    sq = list(spec.get("squares_m") or [spec["square_m"]] * len(firsts))
+    ratio = spec["marker_m"] / spec["square_m"]
+    boards = [cv2.aruco.CharucoBoard((sx, sy), sq[k], sq[k] * ratio, d,
+                                     np.arange(first, first + per_board)) for k, first in enumerate(firsts)]
+    dets = [cv2.aruco.CharucoDetector(b) for b in boards]
+    marq = cv2.aruco.ArucoDetector(d)
+    obs = {}
+    for cam in cams.values():
+        gray = cv2.imread(os.path.join(image_dir, cam.name), cv2.IMREAD_GRAYSCALE)
+        mc, mi, _ = marq.detectMarkers(gray)  # une seule détection des marqueurs pour toutes les mires
+        if mi is None or len(mi) < 2:
+            continue
+        mi = mi.ravel()
+        for bi, det in enumerate(dets):
+            sel = np.where((mi >= firsts[bi]) & (mi < firsts[bi] + per_board))[0]
+            if len(sel) < 2:
+                continue
+            cc, ci, _, _ = det.detectBoard(gray, markerCorners=tuple(mc[i] for i in sel),
+                                           markerIds=mi[sel].reshape(-1, 1).astype(np.int32))
+            if ci is None or len(ci) < 4:
+                continue
+            pts = cv2.undistortPoints(cc.reshape(-1, 1, 2).astype(np.float64), cam.K_cv(),
+                                      np.array([cam.k, cam.k2, 0, 0])).reshape(-1, 2)
+            for (x, y), i in zip(pts, ci.ravel()):
+                obs.setdefault((bi, int(i)), []).append((cam, x, y))
+    X = {}
+    for key, lst in obs.items():
+        if len(lst) < min_views:
+            continue
+        A = []
+        for cam, x, y in lst:
+            P = np.hstack([cam.R, cam.t[:, None]])
+            A.append(x * P[2] - P[0])
+            A.append(y * P[2] - P[1])
+        _, _, vt = np.linalg.svd(np.array(A))
+        h = vt[-1]
+        X[key] = h[:3] / h[3]
+    nx = sx - 1
+    rap = []  # côté réel / côté reconstruit, pour chaque paire de coins voisins
+    for (bi, i), p in X.items():
+        r, c = divmod(i, nx)
+        for j in ((i + 1) if c + 1 < nx else None, i + nx if r + 1 < sy - 1 else None):
+            if j is not None and (bi, j) in X:
+                rap.append(sq[bi] / max(np.linalg.norm(X[(bi, j)] - p), 1e-12))
+    if len(rap) < 6:
+        return None, None, 0, {}
+    rap = np.array(rap)
+    s = float(np.median(rap))
+    resid = float(np.median(np.abs(s / rap - 1)) * 100)
+    vues = sorted({bi for bi, _ in X})
+    log(f"mires vues : {', '.join(str(b + 1) for b in vues)} sur {len(firsts)} déclarées")
+    return s, resid, len(X), X
+
+
+# ---------------------------------------------------------------------------
+# 3. Repère de l'add-on et géométrie
+# ---------------------------------------------------------------------------
+
+def ransac_plane(P, thresh, iters=1500, normal_ok=None, rng=None):
+    """Plan dominant ; normal_ok(n) filtre l'orientation admise (mur vertical, etc.)."""
+    rng = rng or np.random.default_rng(0)
+    best, best_n = None, -1
+    for _ in range(iters):
+        a, b, c = P[rng.choice(len(P), 3, replace=False)]
+        n = np.cross(b - a, c - a)
+        nn = np.linalg.norm(n)
+        if nn < 1e-9:
+            continue
+        n /= nn
+        if normal_ok is not None and not normal_ok(n):
+            continue
+        inl = np.abs((P - a) @ n) < thresh
+        if inl.sum() > best_n:
+            best, best_n = inl, inl.sum()
+    Q = P[best]
+    c = Q.mean(0)
+    n = np.linalg.svd(Q - c)[2][-1]
+    return n, c, best
+
+
+def surface_points(rec, image_ids):
+    ids = set(image_ids)
+    pts = []
+    for p in rec.points3D.values():
+        if any(el.image_id in ids for el in p.track.elements):
+            pts.append(p.xyz)
+    return np.array(pts)
+
+
+def segment_planes(P, Z, tol, iters, min_pts, max_planes=10):
+    """Plans dominants d'un nuage sans surfaces étiquetées : RANSAC successif.
+
+    Renvoie [(n, c, points, horizontal)] du plus grand au plus petit.
+    """
+    out, rest = [], P
+    rng = np.random.default_rng(1)
+    for _ in range(max_planes):
+        if len(rest) < max(min_pts, 30):
+            break
+        n, c, inl = ransac_plane(rest, tol, iters, rng=rng)
+        if inl.sum() < min_pts:
+            break
+        horiz = abs(n @ Z) > 0.95
+        vert = abs(n @ Z) < 0.15
+        if horiz or vert:
+            out.append((n, c, rest[inl], horiz))
+        rest = rest[~inl]
+    return out
+
+
+def _surfaces_requises(planes, keys, ids_for):
+    """Arrêt explicite (au lieu d'une KeyError) quand une surface n'a pas assez de points."""
+    manque = [k for k in keys if k not in planes]
+    if manque:
+        detail = ", ".join(f"{k} ({len(ids_for(k) or [])} photo(s) alignée(s))" for k in manque)
+        raise SystemExit(f"Surface introuvable : {detail}. Les photos de ces surfaces ne se sont pas "
+                         "alignées ou sont trop peu nombreuses : reprendre ces bandes, ou vérifier "
+                         "l'export de l'app (focale ARKit, poses AR).")
+
+
+def room_frame(rec, cams, cap, s, cfg):
+    g = cfg["geometrie"]
+    tol = math.radians(g["tolerance_angle_deg"])
+    ctol, stol = math.cos(tol), math.sin(tol)
+    """Rotation A (lignes = X, Y, Z dans le monde COLMAP), translation, dimensions."""
+    by_name = {c.name: iid for iid, c in cams.items()}
+    meta = {e["file"]: e for e in cap["images"]}
+    # gravité moyenne mesurée par l'IMU
+    downs = []
+    for iid, cam in cams.items():
+        grav = meta.get(cam.name, {}).get("gravity_cam")
+        if grav:
+            downs.append(cam.R.T @ np.array(grav))
+    hero = next((cams[by_name[e["file"]]] for e in cap["images"]
+                 if e["role"] == "hero" and e["file"] in by_name), None)
+    if hero is None and not downs:
+        raise SystemExit("Ni photo maîtresse ni gravité mesurée : impossible de trouver la verticale")
+
+    def ids_for(surface):
+        return [by_name[e["file"]] for e in cap["images"]
+                if e.get("surface") == surface and e["file"] in by_name]
+
+    # surfaces étiquetées par l'app (passe Bandes) ; sinon, découpage géométrique du nuage
+    tagged = all(ids_for(k) for k in ("sol", "plafond", "mur_fond")) and hero is not None
+
+    if downs:
+        down = np.mean(downs, 0)
+        Z = -down / np.linalg.norm(down)
+        vertical_method = "gravité mesurée (IMU)"
+    else:
+        # sans app : la photo maîtresse est prise de niveau (fiche P1), puis le sol affine
+        up = -(hero.R.T @ np.array([0.0, 1.0, 0.0]))
+        Z = up / np.linalg.norm(up)
+        vertical_method = "photo maîtresse de niveau"
+        sol_ids = ids_for("sol")
+        if sol_ids:
+            P = surface_points(rec, sol_ids) * s
+            if len(P) >= 30:
+                c20 = math.cos(math.radians(20))
+                n, c, _ = ransac_plane(P, g["tolerance_plan_m"], g["iterations_ransac"],
+                                       normal_ok=lambda n: abs(n @ Z) > c20)
+                Z = n if n @ Z > 0 else -n
+                vertical_method = "plan du sol"
+
+    planes = {}
+    if not tagged:
+        return _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method)
+
+    def fit(key, normal_ok):
+        ids = ids_for(key)
+        if not ids:
+            return
+        P = surface_points(rec, ids) * s
+        if len(P) < 30:
+            return
+        n, c, inl = ransac_plane(P, g["tolerance_plan_m"], g["iterations_ransac"], normal_ok=normal_ok)
+        planes[key] = dict(n=n, c=c, P=P[inl], count=int(inl.sum()))
+
+    horizontal = lambda n: abs(n @ Z) > ctol  # noqa: E731
+    vertical = lambda n: abs(n @ Z) < stol  # noqa: E731
+    fit("sol", horizontal)
+    fit("plafond", horizontal)
+    # la photo maîtresse vise le mur du fond : son axe horizontal départage les murs
+    fwd = hero.R.T @ np.array([0.0, 0.0, 1.0])
+    yh = fwd - (fwd @ Z) * Z
+    yh /= np.linalg.norm(yh)
+    fit("mur_fond", lambda n: vertical(n) and abs(n @ yh) > 0.9)
+    _surfaces_requises(planes, ["mur_fond"], ids_for)
+    nb = planes["mur_fond"]["n"]
+    nb = nb - (nb @ Z) * Z
+    Y = nb / np.linalg.norm(nb)
+    if Y @ (planes["mur_fond"]["c"] - hero.C * s) < 0:
+        Y = -Y
+    X = np.cross(Y, Z)
+    fit("mur_gauche", lambda n: vertical(n) and abs(n @ X) > ctol)
+    fit("mur_droit", lambda n: vertical(n) and abs(n @ X) > ctol)
+    fit("mur_entree", lambda n: vertical(n) and abs(n @ Y) > ctol)
+    _surfaces_requises(planes, ["sol", "plafond", "mur_gauche", "mur_droit"], ids_for)
+    A = np.vstack([X, Y, Z])
+    q = {k: v["P"] @ A.T for k, v in planes.items()}
+    z0 = np.median(q["sol"][:, 2])
+    Hh = np.median(q["plafond"][:, 2]) - z0
+    xl, xr = np.median(q["mur_gauche"][:, 0]), np.median(q["mur_droit"][:, 0])
+    # le mur du fond est souvent uni (peu de points) : les surfaces voisines s'arrêtent
+    # contre lui, leur extrémité en profondeur le situe aussi
+    adj = np.concatenate([q[k][:, 1] for k in ("sol", "plafond", "mur_gauche", "mur_droit") if k in q])
+    y_adj = float(np.percentile(adj, g["percentile_extremite"]))
+    if planes.get("mur_fond", {}).get("count", 0) >= g["points_min_mur_fond"]:
+        yb, back_method = float(np.median(q["mur_fond"][:, 1])), "plan du mur du fond"
+    else:
+        yb, back_method = y_adj, "extrémité des surfaces voisines (mur du fond peu texturé)"
+    hero_y = (A @ (hero.C * s))[1]
+    if "mur_entree" in q:
+        ye, entry = np.median(q["mur_entree"][:, 1]), "mesuré"
+    else:
+        ye, entry = hero_y - 1.0, "estimé (pas de photo du mur d'entrée)"
+    t = -np.array([(xl + xr) / 2, ye, z0])
+    dims = dict(width=float(xr - xl), height=float(Hh), depth=float(yb - ye))
+    def ref_axis(k):
+        if k in ("sol", "plafond"):
+            return Z
+        return Y if k in ("mur_fond", "mur_entree") else X
+
+    tilt = {k: float(np.degrees(np.arccos(min(1.0, abs(float(v["n"] @ ref_axis(k)))))))
+            for k, v in planes.items()}
+    return A, t, dims, dict(entry=entry, back_wall=back_method, vertical=vertical_method, plane_tilt_deg=tilt,
+                            plane_points={k: v["count"] for k, v in planes.items()})
+
+
+def _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method):
+    """Repère et dimensions sans surfaces étiquetées (capture sans mur LED, ou mur choisi après coup).
+
+    Sol = plan horizontal le plus bas, plafond = le plus haut. Axe Y : visée de la photo
+    maîtresse si elle existe (mur LED devant), sinon normale du plus grand mur.
+    """
+    g = cfg["geometrie"]
+    P = np.array([p.xyz for p in rec.points3D.values()]) * s
+    segs = segment_planes(P, Z, g["tolerance_plan_m"], g["iterations_ransac"], g["points_min_plan"])
+    hz = [x for x in segs if x[3]]
+    vt = [x for x in segs if not x[3]]
+    if not hz or not vt:
+        raise SystemExit("Sol ou murs introuvables dans le nuage de points")
+    heights = [float(np.median(x[2] @ Z)) for x in hz]
+    z_floor = min(heights)
+    floor = hz[int(np.argmin(heights))]
+    ceils = [(h, x) for h, x in zip(heights, hz) if h > z_floor + 1.5]
+    cams_C = np.array([c.C for c in cams.values()]) * s
+    if hero is not None:
+        fwd = hero.R.T @ np.array([0.0, 0.0, 1.0])
+        axis_method = "visée de la photo maîtresse (mur LED devant)"
+    else:
+        n0 = vt[0][0]
+        fwd = n0
+        axis_method = "plus grand mur (pas de mur LED désigné)"
+    yh = fwd - (fwd @ Z) * Z
+    Y = yh / np.linalg.norm(yh)
+    # aligne Y sur le mur vertical le plus proche de cette direction
+    best = max(vt, key=lambda x: abs(x[0] @ Y) * len(x[2]) if abs(x[0] @ Y) > 0.9 else 0)
+    if abs(best[0] @ Y) > 0.9:
+        nb = best[0] - (best[0] @ Z) * Z
+        nb /= np.linalg.norm(nb)
+        Y = nb if nb @ Y > 0 else -nb
+    X = np.cross(Y, Z)
+    A = np.vstack([X, Y, Z])
+    centre = (A @ (hero.C * s)) if hero is not None else (cams_C @ A.T).mean(0)
+    walls = {"x": [], "y": []}
+    for n, c, pts, _ in vt:
+        q = pts @ A.T
+        if abs(n @ X) > 0.9:
+            walls["x"].append(float(np.median(q[:, 0])))
+        elif abs(n @ Y) > 0.9:
+            walls["y"].append(float(np.median(q[:, 1])))
+    xs, ys = walls["x"], walls["y"]
+    qa = P @ A.T
+    def side(vals, c, sign, coord):
+        cand = [v for v in vals if (v - c) * sign > 0.3]
+        if cand:
+            return (min if sign > 0 else max)(cand), "plan"
+        return float(np.percentile(qa[:, coord], 99.5 if sign > 0 else 0.5)), "extrémité du nuage"
+    xl, ml = side(xs, centre[0], -1, 0)
+    xr, mr = side(xs, centre[0], 1, 0)
+    yb, mb = side(ys, centre[1], 1, 1)
+    ye, me = side(ys, centre[1], -1, 1)
+    z0 = float(np.median(floor[2] @ Z))
+    Hh = (min(h for h, _ in ceils) - z0) if ceils else float(np.percentile(qa[:, 2], 99.5)) - z0
+    t = -np.array([(xl + xr) / 2, ye, z0])
+    dims = dict(width=float(xr - xl), height=float(Hh), depth=float(yb - ye))
+    return A, t, dims, dict(entry=me, back_wall=mb, vertical=vertical_method, axis=axis_method,
+                            segmentation="géométrique (surfaces non étiquetées)",
+                            plane_points={f"plan_{i}": int(len(x[2])) for i, x in enumerate(segs)})
+
+
+class Frame:
+    """room = A @ (s * p_colmap) + t"""
+
+    def __init__(self, s, A, t):
+        self.s, self.A, self.t = s, A, t
+
+    def to_colmap(self, Q):
+        return ((Q - self.t) @ self.A) / self.s
+
+    def to_room(self, P):
+        return (self.s * P) @ self.A.T + self.t
+
+
+# ---------------------------------------------------------------------------
+# 4. Photo maîtresse
+# ---------------------------------------------------------------------------
+
+def export_hero(cam, frame, image_dir, out_path):
+    img = cv2.imread(os.path.join(image_dir, cam.name), cv2.IMREAD_COLOR)
+    newK = np.array([[cam.f, 0, (cam.w - 1) / 2], [0, cam.f, (cam.h - 1) / 2], [0, 0, 1]])
+    m1, m2 = cv2.initUndistortRectifyMap(cam.K_cv(), np.array([cam.k, cam.k2, 0, 0]), None, newK,
+                                         (cam.w, cam.h), cv2.CV_32FC1)
+    cv2.imwrite(out_path, cv2.remap(img, m1, m2, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE))
+    R_wc_blender = frame.A @ cam.R.T @ np.diag([1, -1, -1])
+    C = frame.to_room(cam.C[None])[0]
+    M = np.eye(4)
+    M[:3, :3], M[:3, 3] = R_wc_blender, C
+    lens = cam.f / max(cam.w, cam.h) * 36.0
+    return dict(resolution=[cam.w, cam.h], lens_mm=float(lens), sensor_width_mm=36.0,
+                sensor_fit="HORIZONTAL" if cam.w >= cam.h else "VERTICAL",
+                shift=[0.0, 0.0], matrix_world=M.round(6).tolist())
+
+
+# ---------------------------------------------------------------------------
+# 5. Textures orthogonales
+# ---------------------------------------------------------------------------
+
+def band_surfaces(W, H, D, B):
+    w2 = W / 2
+    return {
+        "sol": ((-w2, D - B, 0), (W, 0, 0), (0, B, 0), (0, 0, 1)),
+        "plafond": ((-w2, D - B, H), (W, 0, 0), (0, B, 0), (0, 0, -1)),
+        "mur_gauche": ((-w2, D - B, 0), (0, B, 0), (0, 0, H), (1, 0, 0)),
+        "mur_droit": ((w2, D, 0), (0, -B, 0), (0, 0, H), (-1, 0, 0)),
+        "mur_fond": ((-w2, D, 0), (W, 0, 0), (0, 0, H), (0, -1, 0)),
+    }
+
+
+def venue_surfaces(W, H, D):
+    w2 = W / 2
+    s = band_surfaces(W, H, D, D)
+    s["mur_entree"] = ((w2, 0, 0), (-W, 0, 0), (0, 0, H), (0, 1, 0))
+    return s
+
+
+def texel_grid(origin, u, v, mm_per_px):
+    o, u, v = (np.array(x, float) for x in (origin, u, v))
+    nx = max(2, int(round(np.linalg.norm(u) * 1000 / mm_per_px)))
+    ny = max(2, int(round(np.linalg.norm(v) * 1000 / mm_per_px)))
+    a = (np.arange(nx) + 0.5) / nx
+    b = 1 - (np.arange(ny) + 0.5) / ny  # ligne 0 = haut de l'image = v = 1
+    return o + a[None, :, None] * u + b[:, None, None] * v
+
+
+def srgb_to_lin(x):
+    return np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
+
+
+def lin_to_srgb(x):
+    x = np.clip(x, 0, 1)
+    return np.where(x <= 0.0031308, x * 12.92, 1.055 * x ** (1 / 2.4) - 0.055)
+
+
+_img_cache = {}
+
+
+def load_lin(image_dir, name):
+    """Photo en linéaire et poids de masque (0 sur les personnes, 1 ailleurs)."""
+    if name not in _img_cache:
+        if len(_img_cache) > 12:
+            _img_cache.clear()
+        img = cv2.imread(os.path.join(image_dir, name), cv2.IMREAD_COLOR).astype(np.float32) / 255
+        mp = os.path.join(os.path.dirname(image_dir), "masques", name + ".png")
+        keep = None
+        if os.path.isfile(mp):
+            keep = (cv2.imread(mp, cv2.IMREAD_GRAYSCALE) > 127).astype(np.float32)
+        _img_cache[name] = (srgb_to_lin(img).astype(np.float32), keep)
+    return _img_cache[name]
+
+
+def ortho_texture(Q, normal, cams, frame, image_dir, gains=None, power=6):  # noqa: C901
+    """Fusionne les photos sur une grille de points Q (ny, nx, 3) en repère salle."""
+    n = np.array(normal, float)
+    P = frame.to_colmap(Q.reshape(-1, 3)).reshape(Q.shape)
+    acc = np.zeros(Q.shape[:2] + (3,), np.float32)
+    wsum = np.zeros(Q.shape[:2], np.float32)
+    best_gsd = np.full(Q.shape[:2], np.inf, np.float32)
+    for cam in cams:
+        u, v, z = cam.project(P)
+        Croom = frame.to_room(cam.C[None])[0]
+        d = Croom - Q
+        dist = np.linalg.norm(d, axis=-1)
+        cos = (d @ n) / dist
+        inside = (z > 0.05) & (u >= 0) & (v >= 0) & (u <= cam.w - 1) & (v <= cam.h - 1) & (cos > 0.25)
+        if not inside.any():
+            continue
+        border = np.minimum.reduce([u, v, cam.w - 1 - u, cam.h - 1 - v]) / 100.0
+        gsd = dist / (cam.f * frame.s / frame.s) / np.maximum(cos, 1e-3)  # m par pixel
+        wgt = np.where(inside, np.clip(border, 0, 1) * (1.0 / gsd) ** power, 0).astype(np.float32)
+        wgt /= max(wgt.max(), 1e-30)
+        img, keep = load_lin(image_dir, cam.name)
+        col = cv2.remap(img, u.astype(np.float32), v.astype(np.float32), cv2.INTER_CUBIC,
+                        borderMode=cv2.BORDER_REPLICATE)
+        if keep is not None:  # personnes : aucune contribution
+            k = cv2.remap(keep, u.astype(np.float32), v.astype(np.float32), cv2.INTER_NEAREST,
+                          borderMode=cv2.BORDER_CONSTANT, borderValue=1)
+            wgt = wgt * k
+            inside = inside & (k > 0.5)
+        if gains is not None and cam.name in gains:
+            col = col * gains[cam.name]
+        # normalisation relative pour éviter les sous-dépassements
+        acc *= 1.0
+        acc += col * wgt[..., None] * 1e3
+        wsum += wgt * 1e3
+        best_gsd = np.where(inside, np.minimum(best_gsd, gsd), best_gsd)
+    tex = acc / np.maximum(wsum, 1e-12)[..., None]
+    return tex, wsum > 0, best_gsd
+
+
+def save_png16(path, lin_bgr, bits=16):
+    if bits == 8:
+        cv2.imwrite(path, (lin_to_srgb(lin_bgr) * 255 + 0.5).astype(np.uint8))
+    else:
+        cv2.imwrite(path, (lin_to_srgb(lin_bgr) * 65535 + 0.5).astype(np.uint16))
+
+
+# ---------------------------------------------------------------------------
+# 6. Maillage du lieu entier (OBJ + glTF)
+# ---------------------------------------------------------------------------
+
+def write_venue(out_dir, surfaces, tex_files, formats=("obj", "glb")):
+    os.makedirs(out_dir, exist_ok=True)
+    obj = ["# vcap : lieu entier, mètres, Z vers le haut", "mtllib lieu.mtl"]
+    mtl = []
+    vi = 1
+    for key, (o, u, v, _n) in surfaces.items():
+        o, u, v = (np.array(x, float) for x in (o, u, v))
+        for p in (o, o + u, o + u + v, o + v):
+            obj.append("v %.5f %.5f %.5f" % tuple(p))
+        obj += ["vt 0 0", "vt 1 0", "vt 1 1", "vt 0 1", f"usemtl {key}", f"o {key}",
+                f"f {vi}/{vi} {vi+1}/{vi+1} {vi+2}/{vi+2} {vi+3}/{vi+3}"]
+        vi += 4
+        mtl += [f"newmtl {key}", "Ka 1 1 1", "Kd 1 1 1", f"map_Kd {tex_files[key]}", ""]
+    with open(os.path.join(out_dir, "lieu.obj"), "w", encoding="utf-8") as f:
+        f.write("\n".join(obj) + "\n")
+    with open(os.path.join(out_dir, "lieu.mtl"), "w", encoding="utf-8") as f:
+        f.write("\n".join(mtl))
+    if "glb" not in formats:
+        return
+    try:
+        import trimesh
+        from PIL import Image
+        scene = trimesh.Scene()
+        for key, (o, u, v, _n) in surfaces.items():
+            o, u, v = (np.array(x, float) for x in (o, u, v))
+            verts = np.array([o, o + u, o + u + v, o + v])
+            # glTF : Y vers le haut
+            verts = verts[:, [0, 2, 1]] * np.array([1, 1, -1])
+            uvs = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], float)
+            img = Image.open(os.path.join(out_dir, tex_files[key])).convert("RGB")
+            mat = trimesh.visual.material.PBRMaterial(baseColorTexture=img, metallicFactor=0,
+                                                      roughnessFactor=1)
+            m = trimesh.Trimesh(verts, [[0, 1, 2], [0, 2, 3], [0, 2, 1], [0, 3, 2]],
+                                visual=trimesh.visual.TextureVisuals(uv=uvs, material=mat),
+                                process=False)
+            scene.add_geometry(m, node_name=key)
+        scene.export(os.path.join(out_dir, "lieu.glb"))
+    except Exception as e:  # le glb est optionnel
+        log("glb non écrit :", e)
+
+
+# ---------------------------------------------------------------------------
+# Programme principal
+# ---------------------------------------------------------------------------
+
+def build(cap_dir, out_path, cfg, work=None):
+    t0 = time.time()
+    tx, ec, vcfg = cfg["textures"], cfg["echelle"], cfg["lieu_entier"]
+    band = tx["bande_m"]
+    mm_per_px = tx["pitch_led_mm"] if tx["mm_par_px"] == 0 and tx["pitch_led_mm"] > 0 else tx["mm_par_px"]
+    venue_mm = vcfg["mm_par_px"]
+    bits = cfg["sortie"]["bits"]
+    power = tx["poids_nettete"]
+    log(f"vcap {__version__}, réglages : {', '.join(cfg['_sources'])}")
+    av.AV.demarrer((cfg.get("avancement") or {}).get("poids"))
+    av.etape("preparation")
+    work = work or tempfile.mkdtemp(prefix="vcap_")
+    os.makedirs(work, exist_ok=True)
+    image_dir, cap = load_capture(cap_dir, work, cfg, log)
+    chosen = cfg["lieu"].get("photo_maitresse") or ""
+    if chosen:
+        # mur LED choisi après la capture : une photo prise face au futur mur LED, de niveau
+        names = {os.path.splitext(e["file"])[0]: e for e in cap["images"]}
+        e = names.get(os.path.splitext(os.path.basename(chosen))[0])
+        if e is None:
+            raise SystemExit(f"Photo maîtresse « {chosen} » absente de la capture")
+        for x in cap["images"]:
+            if x["role"] == "hero":
+                x["role"] = "link"
+        e["role"] = "hero"
+        log(f"photo maîtresse choisie : {e['file']} (le mur LED est celui qu'elle vise)")
+    sparse = os.path.join(work, "sparse")
+    models = [os.path.join(sparse, d) for d in sorted(os.listdir(sparse))
+              if os.path.exists(os.path.join(sparse, d, "images.bin"))] if os.path.isdir(sparse) else []
+    if models:
+        rec = max((pycolmap.Reconstruction(m) for m in models), key=lambda r: r.num_reg_images())
+        log("alignement existant réutilisé")
+    else:
+        rec = run_sfm(image_dir, work, cfg, cap)
+    cams = {iid: Cam(img, rec.cameras[img.camera_id]) for iid, img in rec.images.items()
+            if (img.has_pose() if callable(getattr(img, "has_pose", None)) else getattr(img, "has_pose", True))}
+    log(f"{len(cams)}/{len(cap['images'])} photos alignées")
+    av.etape("repere")
+    meta = {e["file"]: e for e in cap["images"]}
+
+    spec = spec_mires(ec, cap.get("scale", {}).get("charuco"))
+    # poses AR de l'app : un recalage par repère AR
+    poses = arm.ar_poses(cap)
+    sims = arm.align_frames(cams, poses, cfg["ar"]["photos_min"], cfg["ar"]["ecart_max_m"]) if poses else {}
+    for f, m in sims.items():
+        log(f"repère AR {f} : {m.inliers}/{m.n} poses retenues, écart {m.rms_m * 100:.1f} cm")
+    s_ar = arm.ar_scale(sims)
+    warnings = []
+    s, scale_resid, n_corners, corners = (None, None, 0, {})
+    if ec["source"] in ("auto", "mires"):
+        s, scale_resid, n_corners, corners = charuco_scale(image_dir, cams, spec, ec["vues_min_par_coin"])
+    scale_method = "charuco"
+    if s is None:
+        if ec["source"] == "mires" or s_ar is None:
+            raise SystemExit("Échelle introuvable : aucune mire ChArUco triangulée"
+                             + ("" if s_ar is not None else " et pas de poses AR"))
+        s, scale_resid, scale_method = s_ar, 0.0, "poses AR"
+        warnings.append("Échelle tirée des poses AR de l'app (sans mire) : précision de l'ordre de 1 à 2 %.")
+        log(f"échelle par les poses AR : {s:.4f}")
+    else:
+        log(f"échelle {s:.4f}, résidu {scale_resid:.2f} %, {n_corners} coins")
+    scale_ar_diff = None
+    if s_ar is not None and scale_method == "charuco":
+        scale_ar_diff = (s_ar - s) / s * 100
+        log(f"échelle des poses AR : écart {scale_ar_diff:+.2f} % avec les mires")
+        if abs(scale_ar_diff) > ec["ecart_ar_max_pct"]:
+            warnings.append(f"Échelle des mires et des poses AR en désaccord ({scale_ar_diff:+.1f} %) : "
+                            "vérifier la taille imprimée des mires (carre_m).")
+    A, t, dims, geo_q = room_frame(rec, cams, cap, s, cfg)
+    # plan coté (facultatif) : recalage de l'échelle sur ses cotes
+    pc = cfg.get("plan", {})
+    plan_info, plan_img, mpp = None, None, None
+    if pc.get("fichier"):
+        src = pc["fichier"] if os.path.isabs(pc["fichier"]) else os.path.join(cap_dir, pc["fichier"])
+        if not os.path.isfile(src):
+            raise SystemExit(f"Plan introuvable : {src}")
+        plan_img = planm.render(src, pc["dpi"], os.path.join(work, "plan_rendu.png"))
+        mpp = planm.metres_per_px(pc)
+        if mpp is None:
+            warnings.append("Plan : échelle non renseignée (reference ou echelle_1_sur), plan ignoré.")
+        else:
+            f, details = planm.scale_factor(pc, mpp, dims["width"], dims["depth"])
+            plan_info = dict(fichier=os.path.basename(src), metres_par_pixel=mpp, cotes=details)
+            if f is not None:
+                gap = (f - 1) * 100
+                log(f"plan : la capture diffère de {-gap:+.2f} % des cotes du plan")
+                plan_info["ecart_echelle_pct"] = round(-gap, 3)
+                if pc["recaler_echelle"] and abs(gap) <= pc["ecart_max_pct"]:
+                    s *= f
+                    scale_method += " recalée sur le plan"
+                    plan_info["echelle_recalee"] = True
+                    A, t, dims, geo_q = room_frame(rec, cams, cap, s, cfg)
+                    log(f"échelle recalée sur le plan (× {f:.4f})")
+                elif abs(gap) > pc["ecart_max_pct"]:
+                    warnings.append(f"Plan et capture diffèrent de {gap:+.1f} % : coins ou échelle du plan "
+                                    "à vérifier, échelle non recalée.")
+    frame = Frame(s, A, t)
+    W, H, D = dims["width"], dims["height"], dims["depth"]
+    log(f"salle W={W:.3f} H={H:.3f} D={D:.3f} m")
+
+    stage = os.path.join(work, "paquet")
+    shutil.rmtree(stage, ignore_errors=True)
+    for sub in ("hero", "textures", "venue"):
+        os.makedirs(os.path.join(stage, sub))
+
+    for e in cap["images"]:
+        if e.get("role") == "hero" and (e.get("people_pct") or 0) > cfg["personnes"]["alerte_photo_maitresse_pct"]:
+            warnings.append(f"Photo maîtresse {e['file']} : {e['people_pct']:.1f} % de l'image occupée par "
+                            "des personnes ; elles resteront visibles dans la projection.")
+    heroes = []
+    hero_cams = [c for c in cams.values() if meta[c.name]["role"] == "hero"]
+    led_mode = bool(hero_cams)
+    if not led_mode:
+        log("pas de photo maîtresse : paquet « lieu entier » seulement (mur LED à choisir plus tard)")
+    for i, cam in enumerate(hero_cams):
+        hid = f"hero_{i + 1:02d}"
+        h = export_hero(cam, frame, image_dir, os.path.join(stage, "hero", hid + ".png"))
+        h.update(id=hid, image=f"hero/{hid}.png", source=cam.name)
+        heroes.append(h)
+
+    # raccord colorimétrique : gain des photos de bandes vers la photo maîtresse
+    band_cams = {k: [c for c in cams.values() if meta[c.name]["role"] == "band"
+                     and meta[c.name].get("surface") == k] for k in SURFACES}
+    if led_mode:
+        for k in SURFACES:
+            if not band_cams[k]:
+                # pas de photos de bande pour cette surface (mur LED choisi après la capture) :
+                # toutes les photos, les plus proches et les plus frontales l'emportent
+                band_cams[k] = [c for c in cams.values() if meta[c.name]["role"] != "hero"]
+                warnings.append(f"Bande {k} : pas de photos dédiées, texture tirée de toutes les photos.")
+    else:
+        band_cams = {k: [] for k in SURFACES}
+    surfs = band_surfaces(W, H, D, band)
+    av.etape("surfaces")
+    n_surf = 2 * len(surfs) + (len(venue_surfaces(W, H, D)) if vcfg["exporter"] else 0)
+    k_surf = [0]
+
+    def surf_faite():
+        k_surf[0] += 1
+        av.progres(k_surf[0], n_surf)
+    hero0 = hero_cams[0] if hero_cams else None
+    ratios = []
+    raw = {}
+    for key, (o, u, v, n) in surfs.items():
+        if not band_cams[key]:
+            continue
+        Q = texel_grid(o, u, v, mm_per_px)
+        tex, ok, gsd = ortho_texture(Q, n, band_cams[key], frame, image_dir, power=power)
+        raw[key] = (Q, tex, ok, gsd)
+        surf_faite()
+        # même zone vue par la photo maîtresse, rééchantillonnée et floutée au même niveau
+        hv, hok, _ = ortho_texture(Q, n, [hero0], frame, image_dir, power=power)
+        m = ok & hok
+        k = max(3, int(min(Q.shape[:2]) / 40) | 1)
+        tb = cv2.GaussianBlur(tex, (k, k), 0)
+        hb = cv2.GaussianBlur(hv, (k, k), 0)
+        good = m & (tb.min(-1) > 0.01) & (hb.max(-1) < 0.95)
+        if good.sum() > 100:
+            ratios.append(np.median((hb[good] / tb[good]), axis=0))
+    gain = np.median(np.array(ratios), axis=0) if ratios and tx["raccord_couleur"] else np.ones(3)
+    log("gain couleur bandes -> photo maîtresse (BGR) :", np.round(gain, 3))
+
+    gains = {c.name: gain.astype(np.float32) for c in cams.values() if meta[c.name]["role"] == "band"}
+    # mires dans une bande : elles seraient répétées sur toute l'extension
+    if corners and led_mode:
+        cr = frame.to_room(np.array(list(corners.values())))
+        in_band = (cr[:, 1] > D - band) & (cr[:, 1] < D + 0.05)
+        if in_band.any():
+            warnings.append("Des mires sont dans la bande à prolonger : elles seront répétées. "
+                            "Les poser à plus de %.1f m du mur du fond." % band)
+    surf_json, tex_quality = {}, {}
+    for key, (Q, tex, ok, gsd) in raw.items():
+        o, u, v, n = surfs[key]
+        fn = f"textures/{key}.png"
+        tex = tex * gain
+        fill_pct = 0.0
+        if not ok.all() and tx["combler_trous"]:
+            # trous : complétés par toutes les photos (moins nettes), puis par diffusion
+            t2, ok2, _ = ortho_texture(Q, n, list(cams.values()), frame, image_dir, gains=gains, power=power)
+            hole = ~ok & ok2
+            tex[hole] = t2[hole]
+            fill_pct = float(hole.mean() * 100)
+            rest = ~(ok | ok2)
+            if rest.any():
+                m8 = rest.astype(np.uint8) * 255
+                tex = np.dstack([cv2.inpaint(tex[..., c].astype(np.float32), m8, 5, cv2.INPAINT_TELEA)
+                                 for c in range(3)])
+        save_png16(os.path.join(stage, fn), tex, bits)
+        surf_json[key] = dict(image=fn, origin=list(map(float, o)), u=list(map(float, u)),
+                              v=list(map(float, v)), normal=list(map(float, n)),
+                              mm_per_px=mm_per_px)
+        g = gsd[ok]
+        tex_quality[key] = dict(coverage_pct=float(ok.mean() * 100), filled_from_other_photos_pct=fill_pct,
+                                capture_mm_per_px_median=float(np.median(g) * 1000) if g.size else None)
+        log(f"texture {key}: {Q.shape[1]}x{Q.shape[0]} px, couverture {ok.mean() * 100:.0f} %")
+        surf_faite()
+
+    # lieu entier : toutes les photos, bandes ramenées à l'exposition de la photo maîtresse
+    venue_json = None
+    if vcfg["exporter"]:
+        vs = venue_surfaces(W, H, D)
+        venue_files = {}
+        for key, (o, u, v, n) in vs.items():
+            Q = texel_grid(o, u, v, venue_mm)
+            tex, ok, _ = ortho_texture(Q, n, list(cams.values()), frame, image_dir, gains=gains, power=power)
+            venue_files[key] = f"{key}.png"
+            surf_faite()
+            save_png16(os.path.join(stage, "venue", f"{key}.png"), tex, bits)
+        write_venue(os.path.join(stage, "venue"), vs, venue_files, vcfg["formats"])
+        venue_json = dict(obj="venue/lieu.obj", textures={k: f"venue/{v}" for k, v in venue_files.items()},
+                          mm_per_px=venue_mm)
+        if "glb" in vcfg["formats"]:
+            venue_json["glb"] = "venue/lieu.glb"
+        if vcfg["nuage_de_points"]:
+            pts = np.array([p.xyz for p in rec.points3D.values()])
+            cols = np.array([p.color for p in rec.points3D.values()])
+            Pr = frame.to_room(pts)
+            with open(os.path.join(stage, "venue", "points.ply"), "w", encoding="utf-8") as f:
+                f.write(f"ply\nformat ascii 1.0\nelement vertex {len(Pr)}\nproperty float x\n"
+                        "property float y\nproperty float z\nproperty uchar red\nproperty uchar green\n"
+                        "property uchar blue\nend_header\n")
+                for p, c in zip(Pr, cols):
+                    f.write("%.4f %.4f %.4f %d %d %d\n" % (*p, *c))
+            venue_json["points"] = "venue/points.ply"
+
+    # modèle détaillé : vrai maillage dense texturé
+    detail_q = None
+    detail_VF = detail_cls = None
+    mdc = cfg.get("modele_detaille", {})
+    if mdc.get("exporter"):
+        from . import dense
+        try:
+            files, detail_q, detail_VF = dense.build_detailed(
+                rec, image_dir, work, cfg, frame, dims, cap, os.path.join(cap_dir, "images"),
+                {c.name: c for c in cams.values()}, gains, load_lin, lin_to_srgb, os.path.join(stage, "venue"),
+                sims=sims)
+            if venue_json is None:
+                venue_json = {}
+            venue_json["detailed"] = {k: f"venue/{v}" for k, v in files.items()}
+            reprise = detail_q.pop("_reprise", None)
+            detail_cls = detail_q.pop("_cls", None)
+            fid = detail_q.get("fidelite") or {}
+            if fid.get("fichiers"):
+                venue_json["detailed"]["confiance"] = fid["fichiers"]["modele"]
+            if reprise is not None:
+                with open(os.path.join(stage, "reprise.json"), "w", encoding="utf-8") as f:
+                    json.dump(reprise, f, indent=1, ensure_ascii=False)
+                # à côté du paquet aussi : à copier sur l'iPhone pour la reprise sur place
+                with open(os.path.splitext(out_path)[0] + "_reprise.json", "w", encoding="utf-8") as f:
+                    json.dump(reprise, f, indent=1, ensure_ascii=False)
+            if fid.get("verdict") and fid["verdict"] != "fiable":
+                warnings.append(f"Fidélité du modèle : {fid['verdict']} ("
+                                + "; ".join(fid.get("raisons", [])[:4])
+                                + f"). {fid.get('zones_a_reprendre', 0)} zones à reprendre : voir reprise.json.")
+            if detail_q.get("texels_sans_photo_pct", 0) > 25:
+                warnings.append(f"Modèle détaillé : {detail_q['texels_sans_photo_pct']:.0f} % de la surface "
+                                "sans photo nette (texture complétée) : compléter la couverture.")
+        except Exception as e:  # le modèle détaillé ne doit pas empêcher le paquet
+            import traceback
+            traceback.print_exc()
+            log("modèle détaillé non produit :", e)
+            warnings.append(f"Modèle détaillé non produit : {e}")
+            detail_q = dict(erreur=str(e))
+
+    # cotes de contrôle mesurées sur place (facultatives) : écart affiché dans le rapport
+    plan_json = None
+    if plan_info is not None:
+        from PIL import Image
+        with Image.open(plan_img) as im:
+            size = im.size
+            im.convert("RGB").save(os.path.join(stage, "plan.png"))
+        placed = planm.place(pc, mpp, W, D, size)
+        plan_json = dict(plan_info, image="plan.png")
+        if placed:
+            o, u, v, res = placed
+            plan_json.update(origin=o, u=u, v=v, residus_coins_m=res)
+            worst = max(res.values())
+            log(f"plan posé au sol, écart maximal aux coins {worst * 100:.1f} cm")
+            if worst > pc["residu_coin_max_m"]:
+                warnings.append(f"Plan : un coin s'écarte de {worst * 100:.0f} cm de la capture "
+                                "(plan ancien, travaux, ou coin mal repéré).")
+    checks = {}
+    for k, dim in (("largeur_m", "width"), ("hauteur_m", "height"), ("profondeur_m", "depth")):
+        ref = cfg.get("controle", {}).get(k)
+        if ref:
+            checks[k] = dict(mesure=ref, calcule=round(dims[dim], 4),
+                             ecart_pct=round((dims[dim] - ref) / ref * 100, 2))
+            if abs(dims[dim] - ref) / ref * 100 > ec["residu_max_pct"]:
+                warnings.append(f"Cote de contrôle {k} : écart de {checks[k]['ecart_pct']} %")
+
+    # points d'accroche et IPN visés avec l'app
+    rigging, rig_warn = arm.rig_points(cap, sims, frame, cfg["accroches"]["angle_min_deg"])
+    warnings += rig_warn
+    # cotes prises au télémètre (app ≥ 0.7.0) : à part, l'add-on ne lit que les accroches
+    cotes = [r for r in rigging if str(r.get("kind", "")).startswith("cote_")]
+    rigging = [r for r in rigging if not str(r.get("kind", "")).startswith("cote_")]
+    for r in rigging:
+        pos = [e.get("position") for e in r["ends"]]
+        log(f"repère {r['name']} ({r['kind']}) :", " -> ".join(
+            "?" if p is None else "(%.2f, %.2f, %.2f)" % tuple(p) for p in pos))
+    # modèle propre (Depence) : plans, gradins en marches, plateformes, accroches, écarts au scan
+    pmc = cfg.get("modele_propre", {})
+    if pmc.get("exporter") and detail_VF is not None:
+        av.etape("propre")
+        from . import propre
+        try:
+            pfiles, pres = propre.traiter(detail_VF[0], detail_VF[1], dims, pmc,
+                                          os.path.join(stage, "venue", "modele_propre"),
+                                          cls=detail_cls, reperes=rigging, cotes=cotes)
+            venue_json["propre"] = {k: f"venue/modele_propre/{v}" for k, v in pfiles.items()}
+            if detail_q is not None:
+                detail_q["modele_propre"] = propre.resume_court(pres)
+            warnings += propre.avertissements(pres)
+        except Exception as e:  # le modèle propre ne doit pas empêcher le paquet
+            import traceback
+            traceback.print_exc()
+            log("modèle propre non produit :", e)
+            warnings.append(f"Modèle propre non produit : {e}")
+    zones = cap.get("zones") or []
+    zone_stats = []
+    for z in zones:
+        files = [e["file"] for e in cap["images"] if (e.get("zone") or 0) == z.get("id")]
+        aligned = sum(1 for c in cams.values() if c.name in set(files))
+        zone_stats.append(dict(id=z.get("id"), name=z.get("name"), photos=len(files), aligned=aligned))
+        if files and aligned < 0.5 * len(files):
+            warnings.append(f"Zone « {z.get('name')} » : {aligned}/{len(files)} photos alignées, "
+                            "probablement pas reliée au reste (raccord par mire ou liaison).")
+    frames_all = sorted({p[0] for p in poses.values()})
+    for f in frames_all:
+        if f not in sims:
+            warnings.append(f"Repère AR {f} non recalé : ses poses et ses visées ne sont pas utilisées.")
+    ar_q = dict(frames={str(f): dict(photos=m.n, retenues=m.inliers, ecart_cm=round(m.rms_m * 100, 2))
+                        for f, m in sims.items()},
+                frames_non_recales=[f for f in frames_all if f not in sims],
+                scale_m_per_unit=s_ar, scale_diff_pct=None if scale_ar_diff is None else round(scale_ar_diff, 3))
+
+    reproj = rec.compute_mean_reprojection_error() if hasattr(rec, "compute_mean_reprojection_error") else None
+    quality = dict(
+        images_total=len(cap["images"]), images_aligned=len(cams),
+        reprojection_error_px=float(reproj) if reproj is not None else None,
+        scale_residual_pct=scale_resid, charuco_corners=n_corners,
+        color_gain_bgr=gain.round(4).tolist(), textures=tex_quality,
+        geometry=geo_q, detailed_model=detail_q, checks=checks, warnings=warnings, ar=ar_q, zones=zone_stats, processing_s=round(time.time() - t0, 1),
+        status="ok" if scale_resid <= ec["residu_max_pct"] and not warnings else "à vérifier",
+    )
+    manifest = dict(
+        format="vcap", version=FORMAT_VERSION, format_version=FORMAT_VERSION,
+        generator=f"vcap {__version__}", capture_mode=cap.get("mode", "application"),
+        settings={k: v for k, v in cfg.items() if not k.startswith("_")},
+        settings_sources=cfg["_sources"], units="m",
+        axes="X largeur centrée, Y profondeur (0 = mur d'entrée), Z haut",
+        room=dict(type="box", **{k: round(v, 4) for k, v in dims.items()}),
+        led_wall=cap.get("led_wall", cfg["lieu"]["mur_led"]) if led_mode else None,
+        content="mur_led" if led_mode else "lieu",
+        band_depth=band,
+        scale=dict(method=scale_method, residual_pct=round(scale_resid, 3)),
+        zones=zones,
+        rigging=rigging,
+        cotes=cotes,
+        heroes=heroes, surfaces=surf_json,
+        venue=venue_json,
+        plan=plan_json,
+        quality=quality,
+    )
+    av.etape("paquet")
+    with open(os.path.join(stage, "manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=1, ensure_ascii=False)
+    write_report(os.path.join(stage, "rapport.html"), manifest)
+    if os.path.exists(out_path):
+        os.remove(out_path)
+    tous = [os.path.join(r, fn) for r, _, fs in os.walk(stage) for fn in fs]
+    with zipfile.ZipFile(out_path, "w", zipfile.ZIP_STORED) as z:
+        for i, p in enumerate(tous):
+            z.write(p, os.path.relpath(p, stage))
+            av.progres(i + 1, len(tous))
+    av.AV.fin()
+    log(f"paquet écrit : {out_path} ({os.path.getsize(out_path) / 1e6:.1f} Mo) en {time.time() - t0:.0f} s")
+    return manifest
+
+
+def _report_fidelite(f):
+    """Section « Fidélité du modèle » du rapport (vcap ≥ 0.6.0)."""
+    if not f or "surface" not in f:
+        return []
+    coul = {"fiable": "#1e8e3e", "réserves": "#e37400", "à reprendre": "#c5221f"}[f["verdict"]]
+    texte = {"fiable": "Fiable : le modèle reproduit la salle telle que photographiée.",
+             "réserves": "Utilisable avec réserves : certaines parties sont devinées ou peu sûres.",
+             "à reprendre": "À reprendre : des parties importantes n'ont pas été mesurées."}[f["verdict"]]
+    h = ["<h2>Fidélité du modèle</h2>",
+         f"<p style='padding:10px 14px;border-radius:8px;background:{coul};color:#fff;font-weight:600'>{texte}</p>"]
+    if f.get("raisons"):
+        h.append("<ul>" + "".join(f"<li>{r}</li>" for r in f["raisons"]) + "</ul>")
+    noms = {"tout": "Ensemble", "sol": "Sol", "murs": "Murs", "plafond": "Plafond", "volumes": "Volumes (gradins, scène, objets)"}
+    h.append("<table><tr><th>Partie</th><th>Surface</th><th style='color:#1e8e3e'>Mesurée</th>"
+             "<th style='color:#e37400'>Peu sûre</th><th style='color:#c5221f'>Devinée</th>"
+             "<th>Points de contrôle : écart médian / 90 %</th><th>Points sans surface</th></tr>")
+    for k, s in f["surface"].items():
+        c = f.get("points_controle", {}).get(k)
+        cc = f"{c['ecart_median_cm']} / {c['ecart_90_cm']} cm ({c['points']} pts)" if c else "-"
+        cs = f"{c['sans_surface_pct']} %" if c else "-"
+        h.append(f"<tr><td>{noms.get(k, k)}</td><td>{s['surface_m2']} m²</td><td>{s['mesure_pct']} %</td>"
+                 f"<td>{s['peu_sur_pct']} %</td><td>{s['invente_pct']} %</td><td>{cc}</td><td>{cs}</td></tr>")
+    h.append("</table>")
+    h.append("<p>Mesurée : des points denses, confirmés par plusieurs photos, sont sur la surface. "
+             "Devinée : aucune photo ne l'a mesurée, le maillage l'a inventée pour boucher un trou. "
+             "Points de contrôle : points de l'alignement (autre méthode que le modèle dense) comparés au modèle ; "
+             "un point sans surface autour signale un trou.</p>")
+    t = f.get("temoins")
+    if t and t.get("concordance_pct") is not None:
+        h.append(f"<h3>Photos témoins</h3><p>{t['photos']} photos mises de côté (non utilisées pour la texture) : "
+                 f"le modèle vu depuis leur point de vue concorde avec la vraie photo sur "
+                 f"<b>{t['concordance_pct']} %</b> des blocs détaillés. Les moins bonnes d'abord :</p>")
+        h += [f"<p><img src='{p}' style='max-width:100%'></p>" for p in t.get("planches", [])]
+    a = f.get("accord_app")
+    if a and a.get("vert_confirme_pct") is not None:
+        h.append(f"<h3>Accord avec l'app</h3><p>Cubes verts dans l'app : {a['vert_confirme_pct']} % de leur "
+                 f"surface mesurée dans le modèle, {a['ok']['sans_surface_pct']} % sans aucune surface (trou)"
+                 + "".join(f" ; cubes {n} : {a[e]['surface_mesuree_pct']} %" for e, n in (
+                     ("faible", "à compléter"), ("lisse", "unis ou sombres"), ("masque", "masqués"),
+                     ("sombre", "non couverts")) if e in a)
+                 + ".</p>")
+    fi = f.get("fichiers", {})
+    if fi:
+        h.append("<h3>Cartes de confiance</h3><p>Vert mesuré, orange peu sûr, rouge deviné. "
+                 "Modèle coloré : " + fi["modele"] + " (Blender : Fichier > Importer > glTF, affichage "
+                 "Solide > Attribut).</p>")
+        h.append(f"<p>Vu de dessus (sans le plafond) :<br><img src='{fi['carte_dessus']}' style='max-width:100%'></p>")
+        h.append(f"<p>Plafond vu d'en dessous :<br><img src='{fi['carte_plafond']}' style='max-width:100%'></p>")
+    if f.get("zones_a_reprendre"):
+        h.append(f"<p>{f['zones_a_reprendre']} zones à reprendre, listées dans reprise.json (à importer dans "
+                 "l'app pour y retourner).</p>")
+    return h
+
+
+def _report_propre(p, fichiers):
+    """Section « Modèle propre pour Depence » du rapport (vcap ≥ 0.7.0)."""
+    if not p:
+        return []
+    e = p["etats"]
+    h = ["<h2>Modèle propre pour Depence</h2>",
+         f"<p>Maquette à objets nommés (OBJ, glb) : {e.get('conforme', 0)} objets conformes, "
+         f"{e.get('à vérifier', 0)} à vérifier (peu vus), {e.get('écart', 0)} hors tolérance. "
+         f"{p['volumes_scan_pct']} % de la surface scannée reste en maillage (sièges, piliers, mobilier).</p>"]
+    if fichiers.get("dessus"):
+        h.append(f"<p><img src='{fichiers['dessus']}' style='max-width:100%'></p>")
+    if p.get("gradins"):
+        h.append("<h3>Gradins</h3><table><tr><th>Bloc</th><th>Rangs (vus)</th><th>Giron</th><th>Contremarche</th>"
+                 "<th>1er rang</th><th>Hauteur du 1er rang</th><th>Largeur</th><th>Allées</th></tr>")
+        for g in p["gradins"]:
+            h.append(f"<tr><td>{g['nom']}</td><td>{g['rangs']} ({g['rangs_vus']})</td><td>{g['giron_m']:.3f} m</td>"
+                     f"<td>{g['contremarche_m']:.3f} m</td><td>{g['premier_rang_m']:.3f} m</td>"
+                     f"<td>{g['hauteur_premier_rang_m']:.3f} m</td><td>{g['largeur_m']:.2f} m</td><td>{g['allees']}</td></tr>")
+        h.append("</table>")
+    if p.get("accroches"):
+        h.append("<h3>Accroches trouvées dans le scan</h3><table><tr><th>Objet</th><th>Hauteur sous poutre</th>"
+                 "<th>Longueur</th><th>Repère de l'app</th></tr>")
+        for a in p["accroches"]:
+            h.append(f"<tr><td>{a['nom']}</td><td>{a['dessous_m']:.3f} m</td><td>{a['longueur_m']:.2f} m</td>"
+                     f"<td>{a.get('repere') or ''}</td></tr>")
+        h.append("</table>")
+    if p.get("cotes"):
+        h.append("<h3>Cotes au télémètre</h3><table><tr><th>Cote</th><th>Mesurée</th><th>Modèle</th>"
+                 "<th>Écart</th><th>Tolérance</th><th>État</th></tr>")
+        for c in p["cotes"]:
+            mod = f"{c['modele_m']:.3f} m" if "modele_m" in c else ""
+            ec = f"{c['ecart_cm']:+.1f} cm" if "ecart_cm" in c else ""
+            tol = f"±{c['tolerance_cm']} cm" if "tolerance_cm" in c else ""
+            obj = f" ({c['objet']})" if c.get("objet") else ""
+            h.append(f"<tr><td>{c['nom']} : {c['genre']}{obj}</td><td>{c['mesure_m']:.3f} m</td><td>{mod}</td>"
+                     f"<td>{ec}</td><td>{tol}</td><td>{c.get('etat', '')}</td></tr>")
+        h.append("</table>")
+        if p.get("echelle_ecart_pct") is not None:
+            h.append(f"<p>Échelle du modèle d'après les grandes distances : {p['echelle_ecart_pct']:+.2f} %.</p>")
+    h.append("<h3>Écart de chaque objet au scan</h3><table><tr><th>Objet</th><th>État</th><th>Vu par le scan</th>"
+             "<th>Écart (90 %)</th><th>Tolérance</th></tr>")
+    coul = {"conforme": "#1e8e3e", "à vérifier": "#e37400", "écart": "#c5221f"}
+    for o in p["objets"]:
+        h.append(f"<tr><td>{o['nom']}</td><td style='color:{coul.get(o.get('etat'), '#000')}'>{o.get('etat') or ''}</td>"
+                 f"<td>{o.get('appui_pct', 0)} %</td><td>{'' if o.get('ecart_90_cm') is None else str(o['ecart_90_cm']) + ' cm'}</td>"
+                 f"<td>±{o.get('tolerance_cm', '')} cm</td></tr>")
+    h.append("</table><p>Vu par le scan : part de la surface de l'objet que le scan confirme. Écart : "
+             "par plaques de 50 cm (le bruit du scan se moyenne). Un objet peu vu (sous les sièges, "
+             "derrière une rambarde) garde la forme déduite : à confirmer au télémètre.</p>")
+    return h
+
+
+def write_report(path, m):
+    q = m["quality"]
+    rows = [("Photos alignées", f"{q['images_aligned']} / {q['images_total']}"),
+            ("Erreur de reprojection", f"{q['reprojection_error_px']:.2f} px" if q["reprojection_error_px"] else "-"),
+            ("Résidu d'échelle", f"{q['scale_residual_pct']:.2f} %"),
+            ("Salle (W × H × D)", "{width:.3f} × {height:.3f} × {depth:.3f} m".format(**m["room"])),
+            ("Mur d'entrée", q["geometry"]["entry"]),
+            ("Mur du fond situé par", q["geometry"]["back_wall"]),
+            ("Verticale", q["geometry"]["vertical"]),
+            ("Version", m["generator"] + f", format {m['format_version']}"),
+            ("Statut", q["status"])]
+    for k, t in q["textures"].items():
+        rows.append((f"Texture {k}", f"couverture {t['coverage_pct']:.0f} %, prise de vue "
+                     f"{t['capture_mm_per_px_median']:.2f} mm/px" if t["capture_mm_per_px_median"] else "-"))
+    html = ["<!doctype html><meta charset='utf-8'><title>Rapport vcap</title>",
+            "<style>body{font:15px system-ui;margin:2em}td{padding:4px 12px;border-bottom:1px solid #ddd}</style>",
+            "<h1>Rapport de capture</h1><table>"]
+    for r in m.get("rigging", []):
+        pos = ", ".join("?" if e.get("position") is None else "(%.2f ; %.2f ; %.2f)" % tuple(e["position"])
+                        for e in r["ends"])
+        rows.append((f"Repère {r['name']} ({r['kind']})", pos))
+    if q.get("ar", {}).get("frames"):
+        rows.append(("Poses AR", ", ".join(f"repère {f} : {v['retenues']}/{v['photos']}, {v['ecart_cm']} cm"
+                                          for f, v in q["ar"]["frames"].items())))
+        if q["ar"].get("scale_diff_pct") is not None:
+            rows.append(("Échelle AR / mires", f"{q['ar']['scale_diff_pct']:+.2f} %"))
+    if m.get("plan"):
+        pl = m["plan"]
+        rows.append(("Plan coté", pl["fichier"] + (" — échelle recalée" if pl.get("echelle_recalee") else "")))
+        for k, c in pl.get("cotes", {}).items():
+            rows.append((f"Plan : {k}", f"plan {c['plan_m']} m, capture {c['capture_m']} m ({c['ecart_pct']:+} %)"))
+    dq = q.get("detailed_model")
+    if dq and "faces" in dq:
+        rows.append(("Modèle détaillé", f"moteur {dq['moteur']}, {dq['faces']} faces"
+                     + (f" (allégé : {dq['faces_version_legere']})" if dq.get("faces_version_legere") else "")
+                     + (f", LiDAR sur {dq['lidar_photos']} photos" if dq.get("lidar_photos") else "")))
+        rows.append(("Modèle détaillé : texture", f"{dq['texture_px'][0]} × {dq['texture_px'][1]} px, "
+                     f"{dq['texture_mm_par_px']} mm/px, {dq['texels_sans_photo_pct']} % sans photo"))
+        if dq.get("plans") is not None:
+            rows.append(("Modèle détaillé : plans redressés",
+                         f"{len(dq['plans'])} plans, {dq['sommets_redresses_pct']} % des sommets"))
+    elif dq and dq.get("erreur"):
+        rows.append(("Modèle détaillé", "non produit : " + dq["erreur"]))
+    for z in q.get("zones", []):
+        rows.append((f"Zone {z['name']}", f"{z['aligned']} / {z['photos']} photos alignées"))
+    for k, c in q.get("checks", {}).items():
+        rows.append((f"Contrôle {k}", f"mesuré {c['mesure']} m, calculé {c['calcule']} m ({c['ecart_pct']} %)"))
+    html += [f"<tr><td>{a}</td><td>{b}</td></tr>" for a, b in rows]
+    html.append("</table>")
+    html += _report_fidelite((q.get("detailed_model") or {}).get("fidelite"))
+    html += _report_propre((q.get("detailed_model") or {}).get("modele_propre"),
+                           {k: v for k, v in ((m.get("venue") or {}).get("propre") or {}).items()})
+    if q.get("warnings"):
+        html.append("<h2>À vérifier</h2><ul>" + "".join(f"<li>{w}</li>" for w in q["warnings"]) + "</ul>")
+    open(path, "w", encoding="utf-8").write("\n".join(html))

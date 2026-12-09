@@ -1,0 +1,16 @@
+schema_version = "1.0.0"
+
+id = "ledwall_extension"
+version = "0.9.1"
+name = "LED Wall - Agrandissement d'espace"
+tagline = "Trompe-l'oeil LED : prolonger une salle derriere le mur du fond"
+maintainer = "Outil Ledwall (prototype)"
+type = "add-on"
+
+blender_version_min = "4.2.0"
+
+license = ["SPDX:GPL-3.0-or-later"]
+tags = ["Camera", "Render", "Scene"]
+
+[permissions]
+files = "Lecture de la photo, ecriture du contenu LED et des exports"

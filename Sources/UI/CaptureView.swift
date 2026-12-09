@@ -13,6 +13,8 @@ struct CaptureView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showInstructions = true
     @State private var showFinish = false
+    @State private var showZones = false
+    @Environment(\.scenePhase) private var scenePhase
 
     init(store: CaptureStore) {
         _store = ObservedObject(wrappedValue: store)
@@ -46,8 +48,14 @@ struct CaptureView: View {
         }
         .onAppear { controller.start() }
         .onDisappear { controller.pause() }
+        .onChange(of: scenePhase) { phase in
+            if phase != .active { controller.saveWorldMap(); store.writeJSON() }
+        }
         .sheet(isPresented: $showFinish) {
             FinishView(store: store, controller: controller) { dismiss() }
+        }
+        .sheet(isPresented: $showZones) {
+            ZoneSheet(store: store, controller: controller)
         }
     }
 
@@ -75,7 +83,14 @@ struct CaptureView: View {
                 }
             }
             HStack {
-                Text(controller.pass.title).font(.headline)
+                Text(controller.pass == .bandes && !controller.room.isDefined ? "Détail du lieu" : controller.pass.title)
+                    .font(.headline)
+                Button { showZones = true } label: {
+                    Label(store.zoneName, systemImage: "square.stack.3d.up")
+                        .font(.caption)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Color.white.opacity(0.2), in: Capsule())
+                }
                 Spacer()
                 Image(systemName: controller.trackingOK ? "location.fill" : "location.slash")
                     .foregroundStyle(controller.trackingOK ? .green : .orange)
@@ -90,26 +105,61 @@ struct CaptureView: View {
             }
             .foregroundStyle(.white)
             if showInstructions {
-                Text(controller.pass.instruction).font(.callout).foregroundStyle(.white)
+                Text(controller.pass == .bandes && !controller.room.isDefined
+                     ? "Pas de mur LED désigné : photographiez de près et de face tout ce qui pourra servir (murs candidats au LED, sol, plafond). Toutes les surfaces sont jugées avec les critères de détail."
+                     : controller.pass.instruction)
+                    .font(.callout).foregroundStyle(.white)
             }
-            if !controller.trackingOK {
+            if controller.relocalizing {
+                HStack {
+                    ProgressView().tint(.white)
+                    Text("Recalage sur la capture précédente…").font(.caption)
+                    Spacer()
+                    Button("Nouveau repère") { controller.restartTracking() }
+                        .font(.caption).buttonStyle(.bordered)
+                }
+                .foregroundStyle(.yellow)
+            } else if !controller.trackingOK {
                 Text("Suivi : \(controller.trackingText)").font(.caption).foregroundStyle(.orange)
+            }
+            if controller.pass != .preparation && controller.pass != .maitresse {
+                HStack(spacing: 10) {
+                    legend(controller.pass == .completer ? Color.red : Color(white: 0.1), "non couvert")
+                    legend(.orange, "à compléter")
+                    legend(.green, "couvert")
+                    legend(.purple, "masqué")
+                    legend(.blue, "uni ou sombre")
+                }
+                .font(.caption2)
             }
             if controller.pass == .preparation {
                 Text(controller.room.isDefined
                      ? "Mur LED choisi. Passez à « Échelle » quand les mires sont posées."
-                     : "\(controller.surfacesFound) surfaces détectées. Touchez le mur LED.")
-                    .font(.caption).foregroundStyle(controller.room.isDefined ? .green : .yellow)
+                     : "\(controller.surfacesFound) surfaces détectées. Si le mur LED est connu, touchez-le (facultatif) ; sinon, passez directement à « Échelle ».")
+                    .font(.caption).foregroundStyle(controller.room.isDefined ? .green : .white)
             }
         }
         .padding(10)
         .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
     }
 
+    private func legend(_ c: Color, _ t: String) -> some View {
+        HStack(spacing: 3) {
+            RoundedRectangle(cornerRadius: 2).fill(c).frame(width: 10, height: 10)
+                .overlay(RoundedRectangle(cornerRadius: 2).stroke(.white.opacity(0.5), lineWidth: 0.5))
+            Text(t)
+        }
+    }
+
     // MARK: Progression
 
     @ViewBuilder private var progressPanel: some View {
-        if controller.pass == .bandes {
+        if controller.pass == .bandes && !controller.room.isDefined {
+            Text("Lieu en détail : \(Int(controller.detailProgress * 100)) %")
+                .font(.caption.weight(.bold)).foregroundStyle(.white)
+                .padding(6).frame(maxWidth: .infinity)
+                .background(progressColor(controller.detailProgress), in: RoundedRectangle(cornerRadius: 8))
+        } else if controller.pass == .bandes {
             HStack(spacing: 6) {
                 ForEach(SurfaceKey.bandSurfaces, id: \.self) { s in
                     let v = controller.bandProgress[s]
@@ -123,9 +173,22 @@ struct CaptureView: View {
                 }
             }
             .foregroundStyle(.white)
+        } else if controller.pass == .accroches {
+            RigPanel(store: store, controller: controller)
+        } else if controller.pass == .completer {
+            CompletePanel(controller: controller, store: store)
+        } else if controller.pass == .tour {
+            VenueBadge(controller: controller)
+            TourPanel(controller: controller)
+        } else if controller.pass == .marche {
+            VenueBadge(controller: controller)
+            WalkPanel(controller: controller, store: store)
         } else if controller.pass == .liaison || controller.pass == .entree {
             HStack {
-                Text("Lieu couvert : \(Int(controller.venueProgress * 100)) %")
+                Text("Lieu modélisé : \(Int(controller.venueSummary.progress * 100)) %")
+                if controller.maskedArea >= 0.5 {
+                    Text(String(format: "· masqué %.0f m²", controller.maskedArea)).foregroundStyle(.purple)
+                }
                 Spacer()
                 Text("\(store.count(.liaison)) / \(store.settings.passes.photos_liaison_min) photos de liaison")
             }
@@ -196,6 +259,33 @@ struct Crosshair: View {
                     .padding(6)
                     .background((ok ? Color.green : Color.red).opacity(0.75), in: Capsule())
                     .foregroundStyle(.white)
+            } else if controller.pass == .completer {
+                VStack(spacing: 2) {
+                    if let b = controller.targetBearingDeg, let d = controller.targetDistance {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.up").rotationEffect(.degrees(Double(b)))
+                            if let h = controller.targetHeightDelta, abs(h) > 1 {
+                                Image(systemName: h > 0 ? "arrow.up.to.line" : "arrow.down.to.line")
+                            }
+                        }
+                        .font(.title2.weight(.bold))
+                        Text(String(format: "Zone à compléter : %.0f m", d)
+                             + (controller.targetHeightDelta.map { $0 > 1 ? ", en haut" : ($0 < -1 ? ", en bas" : "") } ?? ""))
+                            .font(.caption2)
+                    }
+                    Text(controller.aimGain >= s.modele.gain_min_voxels
+                         ? "Cette vue apporte \(controller.aimGain) zones"
+                         : "Cette vue n'apporte presque rien")
+                        .font(.caption2.weight(.semibold))
+                    if !controller.stable { Text("Ralentissez").font(.caption2) }
+                    if let pp = controller.peoplePct, pp > s.personnes.alerte_pct {
+                        Text("Personne dans le champ").font(.caption2.weight(.bold)).foregroundStyle(.yellow)
+                    }
+                }
+                .padding(6)
+                .background((controller.aimGain >= s.modele.gain_min_voxels ? Color.green : Color.black).opacity(0.65),
+                            in: RoundedRectangle(cornerRadius: 8))
+                .foregroundStyle(.white)
             } else if controller.pass != .preparation, let surf = controller.aimSurface {
                 let angOK = (controller.aimAngleDeg ?? 90) <= Float(s.couverture.bande_angle_max_deg)
                 let gsdOK = (controller.aimGsdMm ?? 99) <= Float(s.couverture.bande_mm_par_px_max)
@@ -209,6 +299,9 @@ struct Crosshair: View {
                             .font(.caption2)
                     }
                     if !controller.stable { Text("Ralentissez").font(.caption2) }
+                    if let pp = controller.peoplePct, pp > s.personnes.alerte_pct {
+                        Text("Personne dans le champ").font(.caption2.weight(.bold)).foregroundStyle(.yellow)
+                    }
                 }
                 .padding(6)
                 .background((controller.pass == .bandes && controller.aimInBand
@@ -219,5 +312,186 @@ struct Crosshair: View {
             }
         }
         .allowsHitTesting(false)
+    }
+}
+
+/// Visée des points d'accroche et des IPN, et des cotes prises au télémètre.
+struct RigPanel: View {
+    @ObservedObject var store: CaptureStore
+    @ObservedObject var controller: ARCaptureController
+    @State private var name = ""
+    @State private var valeur = ""
+    @FocusState private var saisie: Bool
+
+    private func lireValeur(_ t: String) -> Double? {
+        Double(t.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let p = controller.rigDraft {
+                HStack {
+                    TextField("Nom", text: $name, onCommit: { controller.renameRig(name) })
+                        .textFieldStyle(.roundedBorder).foregroundStyle(.primary)
+                        .frame(maxWidth: 140)
+                        .onAppear { name = p.name }
+                    Text(p.kind.label).font(.caption)
+                    Spacer()
+                    Button("Abandonner", role: .destructive) { controller.cancelRig() }.font(.caption)
+                }
+                if p.kind.isCote {
+                    Text(p.kind.aide).font(.caption2).fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(p.ends.indices, id: \.self) { i in
+                    endRow(p, i)
+                }
+                if p.kind.isCote {
+                    HStack {
+                        Text("Télémètre").font(.caption)
+                        TextField("valeur en m (ex. 28,02)", text: $valeur)
+                            .keyboardType(.decimalPad)
+                            .focused($saisie)
+                            .textFieldStyle(.roundedBorder).foregroundStyle(.primary)
+                            .frame(maxWidth: 150)
+                            .onChange(of: valeur) { t in controller.setRigValue(lireValeur(t)) }
+                            .onAppear { valeur = p.valeur_m.map { String(format: "%.3f", $0) } ?? "" }
+                        Text("m").font(.caption)
+                    }
+                }
+                HStack {
+                    if p.kind.endsCount == 2 && controller.rigEnd == 0 {
+                        Button(p.kind == .poutre ? "Extrémité B" : "2e point") { controller.nextRigEnd() }
+                            .buttonStyle(.bordered)
+                    }
+                    Spacer()
+                    Button("Valider") {
+                        saisie = false
+                        controller.renameRig(name)
+                        controller.finishRig()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(p.kind.isCote && lireValeur(valeur) == nil)
+                }
+            } else {
+                HStack {
+                    Picker("Type", selection: $controller.rigKind) {
+                        ForEach(RigPoint.Kind.reperes, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    Button("Nouveau") {
+                        if controller.rigKind.isCote { controller.rigKind = .point }
+                        controller.startRig(); name = controller.rigDraft?.name ?? ""; valeur = ""
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                HStack {
+                    Text("Cote au télémètre").font(.caption)
+                    ForEach(RigPoint.Kind.cotes, id: \.self) { k in
+                        Button(k.label) {
+                            controller.rigKind = k
+                            controller.startRig(); name = controller.rigDraft?.name ?? ""; valeur = ""
+                        }
+                        .buttonStyle(.bordered).font(.caption)
+                    }
+                }
+                let reps = store.points.filter { !$0.kind.isCote }
+                let cotes = store.points.filter { $0.kind.isCote }
+                Text("\(reps.count) repères : " + reps.map(\.name).joined(separator: ", "))
+                    .font(.caption).lineLimit(2)
+                if !cotes.isEmpty {
+                    Text("\(cotes.count) cotes : " + cotes.map { c in
+                        c.name + (c.valeur_m.map { String(format: " %.3f m", $0) } ?? " ?")
+                    }.joined(separator: ", "))
+                    .font(.caption).lineLimit(2)
+                }
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(8)
+        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    @ViewBuilder private func endRow(_ p: RigPoint, _ i: Int) -> some View {
+        let label = p.kind.endsCount == 1 ? (p.kind.isCote ? "Point visé" : "Point")
+            : (p.kind == .poutre ? (i == 0 ? "Extrémité A" : "Extrémité B") : (i == 0 ? "1er point" : "2e point"))
+        let n = p.ends[i].sightings.count
+        let t = controller.rigTriangulation(i)
+        HStack {
+            Image(systemName: controller.rigEnd == i ? "scope" : "circle")
+            Text("\(label) : \(n) visée\(n > 1 ? "s" : "")").font(.caption)
+            Spacer()
+            if let t = t {
+                let ok = controller.rigQualityOK(t)
+                Text(t.fromHitOnly ? "surface touchée"
+                     : String(format: "%.0f° · écart %.0f cm · h %.1f m", t.angleDeg, t.miss * 100, t.point.y))
+                    .font(.caption2.monospacedDigit())
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background((ok ? Color.green : Color.orange).opacity(0.8), in: Capsule())
+            }
+        }
+    }
+}
+
+/// Zones d'un lieu sur plusieurs niveaux.
+struct ZoneSheet: View {
+    @ObservedObject var store: CaptureStore
+    @ObservedObject var controller: ARCaptureController
+    @Environment(\.dismiss) private var dismiss
+    @State private var restart = false
+    @State private var custom = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle(isOn: $restart) {
+                        VStack(alignment: .leading) {
+                            Text("Redémarrer le suivi")
+                            Text("À cocher après un ascenseur ou si le suivi est perdu. Sinon, marchez simplement vers la nouvelle zone en continuant à photographier : les zones restent reliées.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Section("Zones de cette capture") {
+                    ForEach(store.zones) { z in
+                        Button {
+                            controller.setZone(z.id, restart: restart)
+                            dismiss()
+                        } label: {
+                            HStack {
+                                Text(z.name)
+                                Spacer()
+                                Text("\(store.photos.filter { ($0.zone ?? 0) == z.id }.count) photos")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                if z.id == store.zone { Image(systemName: "checkmark") }
+                            }
+                        }
+                    }
+                }
+                Section("Nouvelle zone") {
+                    ForEach(store.settings.zones.modeles.filter { m in !store.zones.contains { $0.name == m } },
+                            id: \.self) { m in
+                        Button(m) { add(m) }
+                    }
+                    HStack {
+                        TextField("Autre nom", text: $custom)
+                        Button("Ajouter") { add(custom) }
+                            .disabled(custom.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+                Section {
+                    Text("Pour relier des zones sans passage continu (ascenseur), photographiez depuis chaque zone une mire ou un détail commun, visible des deux côtés.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Zones")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } } }
+        }
+    }
+
+    private func add(_ name: String) {
+        let z = store.addZone(name.trimmingCharacters(in: .whitespaces))
+        controller.setZone(z.id, restart: restart)
+        dismiss()
     }
 }

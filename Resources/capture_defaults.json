@@ -1,5 +1,5 @@
 {
-  "_lisez_moi": "Réglages par défaut de l'app Capture. Ne pas modifier ce fichier : copier les valeurs à changer dans capture_settings.json, dans le dossier de l'app (app Fichiers > Sur mon iPhone > Capture LED Wall). Seules les clés présentes y sont remplacées.",
+  "_lisez_moi": "Réglages par défaut de l'app Venue Capture. Ne pas modifier ce fichier : copier les valeurs à changer dans capture_settings.json, dans le dossier de l'app (app Fichiers > Sur mon iPhone > Capture LED Wall). Seules les clés présentes y sont remplacées.",
 
   "mires": {
     "dictionnaire": "DICT_5X5_100",
@@ -20,8 +20,13 @@
     "lieu_mm_par_px_max": 8.0,
     "lieu_angle_max_deg": 60.0,
     "lieu_vues_min": 2,
+    "lieu_parallaxe_min_deg": 10.0,
+    "_aide_parallaxe": "Une zone du lieu passe au vert quand au moins deux photos la voient sous des angles écartés de lieu_parallaxe_min_deg : c'est ce qui permet de mesurer le relief (gradins, piliers, régie). 0 = ancien critère.",
     "marge_image": 0.04,
-    "opacite": 0.45
+    "opacite": 0.45,
+    "occultation_profondeur": true,
+    "occultation_tolerance_m": 0.15,
+    "_aide_occultation": "Zones masquées (violet) : dans le champ mais cachées par un objet. Les surfaces détectées servent toujours d'écran ; sur un iPhone à LiDAR, occultation_profondeur ajoute la profondeur mesurée en direct (rien n'est enregistré hors mode LiDAR). Portée environ 5 m."
   },
 
   "declenchement": {
@@ -38,6 +43,7 @@
     "rejeter_floues": true,
     "nettete_min_relative": 0.45,
     "ecretage_max_pct": 2.0,
+    "qualite_jpeg": 0.95,
     "niveau_max_deg": 1.5,
     "inclinaison_max_deg": 4.0
   },
@@ -52,5 +58,82 @@
   "lidar": {
     "disponible_par_defaut": false,
     "enregistrer_profondeur": true
+  },
+
+  "reprise": {
+    "carte_ar_toutes_les_n_photos": 10,
+    "_aide": "La carte AR est enregistrée toutes les n photos et à chaque pause, pour reprendre une capture interrompue au même endroit."
+  },
+
+  "zones": {
+    "modeles": ["Salle", "Fosse", "Scène", "Gradins bas", "Gradins haut", "Grill", "Passerelles", "Extérieur"],
+    "_aide": "Noms proposés pour les zones d'un lieu sur plusieurs niveaux. Un nom libre reste possible."
+  },
+
+  "accroches": {
+    "angle_min_deg": 6.0,
+    "base_min_m": 0.8,
+    "ecart_max_m": 0.10,
+    "portee_impact_max_m": 8.0,
+    "_aide": "Points d'accroche et IPN : chaque point est visé depuis deux endroits au moins. angle_min_deg = écart d'angle minimal entre deux visées, base_min_m = déplacement minimal, ecart_max_m = écart toléré entre les visées."
+  },
+
+  "personnes": {
+    "masquer": true,
+    "alerte_pct": 1.0,
+    "bloquer_auto_pct": 1.0,
+    "_aide": "Personnes : l'app enregistre avec chaque photo un masque des personnes (iPhone XS et plus récent) ; le traitement ignore ces zones. alerte_pct : part de l'image occupée par des personnes au-delà de laquelle l'app prévient ; bloquer_auto_pct : au-delà, le déclenchement automatique attend."
+  },
+
+  "volumes": {
+    "marche_pas_m": 0.6,
+    "marche_deplacement_lateral": true,
+    "marche_angle_deg": 20.0,
+    "marche_cellule_m": 1.0,
+    "marche_plafond_deg": 35.0,
+    "marche_sol_deg": -30.0,
+    "marche_vues_plafond_min": 30,
+    "tour_secteurs": 24,
+    "tour_elevation_seuil_deg": 20.0,
+    "tour_visee_max_deg": 12.0,
+    "tour_distance_min_m": 0.5,
+    "tour_distance_max_m": 5.0,
+    "_aide": "Passes du relief (gradins, sièges, scène, poteaux, accroches). Marche : une photo tous les marche_pas_m de déplacement DE CÔTÉ par rapport à la visée (marche_deplacement_lateral ; false = tout déplacement) ou à chaque rotation de marche_angle_deg ; la carte compte les carrés de marche_cellule_m parcourus, et les vues vers le plafond (visée au-dessus de marche_plafond_deg) et vers le sol (sous marche_sol_deg). Tour d'objet : tour_secteurs secteurs par tour, deux tours séparés par tour_elevation_seuil_deg (vue de face / vue plongeante), déclenchement quand l'objet est à moins de tour_visee_max_deg du centre de l'image et entre tour_distance_min_m et tour_distance_max_m."
+  },
+
+  "modele": {
+    "voxel_m": 0.25,
+    "points_min": 2,
+    "distance_max_m": 15.0,
+    "profondeur_largeur_px": 64,
+    "points_toutes_les_s": 0.5,
+    "lidar_pas_px": 12,
+    "objectif_pct": 90.0,
+    "gain_min_voxels": 25,
+    "pas_min_m": 0.3,
+    "angle_min_deg": 12.0,
+    "afficher_nuage": true,
+    "taille_point_px": 7.0,
+    "carte_cellule_m": 1.0,
+    "cible_cellule_m": 2.0,
+    "precision_cible_mm": 20.0,
+    "precision_px": 0.5,
+    "stereo_largeur_px": 1600,
+    "detail_min": 2.0,
+    "luminance_min": 25,
+    "lidar_precision_mm": 10.0,
+    "lidar_portee_m": 5.0,
+    "lisse_alerte_pct": 5.0,
+    "reprise_rayon_m": 0.75,
+    "exporter_voxels": true,
+    "_aide_confiance": "Confiance (app 0.6.0). Précision attendue d'un cube : distance × precision_px / focale / sin(écart entre deux vues), la focale étant ramenée à stereo_largeur_px (résolution de la stéréo du traitement) ; un cube ne passe au vert que si elle est ≤ precision_cible_mm (2 cm : implantation Depence). Surface unie ou trop sombre (bleu) : dans toutes les bonnes vues, le détail de l'image (|laplacien| moyen après moyenne par carrés de 12 px, en niveaux de gris) reste < detail_min, ou la luminance < luminance_min : la stéréo n'y mesurera rien ; il faut s'approcher, éclairer, poser des mires ou passer en mode LiDAR. En mode LiDAR, un cube touché par la profondeur enregistrée (≤ lidar_portee_m) est mesuré à lidar_precision_mm. Alerte au-delà de lisse_alerte_pct % de cubes bleus. Reprise : les cubes à moins de reprise_rayon_m d'une zone de reprise.json repartent de zéro. exporter_voxels : écrit couverture_lieu.json (cubes, état, précision) pour le contrôle du traitement.",
+    "_aide": "Couverture 3D du lieu entier (sol, murs, plafond et volumes : gradins, scène, régie, ponts). L'espace est découpé en cubes de voxel_m ; un cube existe quand l'AR y a vu au moins points_min points (relevés toutes les points_toutes_les_s secondes ; avec LiDAR, un point de profondeur tous les lidar_pas_px pixels). Un cube est modélisé (vert) quand lieu_vues_min photos le voient à moins de lieu_mm_par_px_max et sous des angles écartés de lieu_parallaxe_min_deg (section couverture), à moins de distance_max_m. Ce qui est caché derrière un autre cube compte comme masqué (violet), via une profondeur de profondeur_largeur_px de large. Passe « Compléter » : déclenchement quand la photo apporterait au moins gain_min_voxels cubes à compléter, après pas_min_m de déplacement ou angle_min_deg de rotation : le nombre de photos s'adapte donc à la taille du lieu et à ce qu'il manque. Objectif affiché dans le bilan : objectif_pct. Nuage de points coloré dans l'image (afficher_nuage, taille_point_px), carte vue de dessus en carrés de carte_cellule_m, flèche vers le groupe de cubes à compléter le plus intéressant (regroupement par cible_cellule_m)."
+  },
+  "niveaux": {
+    "saut_suivi_m": 0.3,
+    "pause_apres_saut_s": 2.0,
+    "raccord_vertical_m": 0.3,
+    "plafond_au_dessus_m": 0.3,
+    "_aide": "Lieux sur plusieurs hauteurs (app 0.6.0). Saut du suivi : si la caméra se déplace de plus de saut_suivi_m entre deux images (impossible à pied, ARKit s'est recalé), le déclenchement est suspendu pendant pause_apres_saut_s et l'app prévient. Raccord : en passes Liaison, Marche et Compléter, une photo est prise à chaque changement de hauteur de raccord_vertical_m (escalier, gradins) pour relier les niveaux au traitement. Plafond : un plan horizontal est un plafond s'il était à plus de plafond_au_dessus_m au-dessus du téléphone quand il a été détecté (une marche, la scène ou un balcon ne le sont plus) ; le sol du lieu est le plus grand plan horizontal vu d'au-dessus."
   }
 }

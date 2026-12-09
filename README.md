@@ -1,12 +1,145 @@
-# Capture LED Wall — app iPhone (Capture 0.1.0)
+# Venue Capture — app iPhone 0.7.1
+
+Venue Capture regroupe l'app iPhone (ce dépôt) et le traitement sur le media server
+(moteur `vcap`, commande `python -m vcap` ou `python -m venuecapture`). Le paquet produit a
+l'extension `.vcap`, lue par l'add-on Blender LED Wall (≥ 0.9.1). Jusqu'à la 0.2.0, l'app
+s'appelait « Capture LED Wall » ; jusqu'au moteur 0.7.0, le moteur s'appelait « ledcap » et ses
+paquets « .ledcap » (toujours lus).
 
 App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
-`images/` + `capture.json` (format de capture 1), lu tel quel par `python -m ledcap`
-(ledcap-build ≥ 0.2.0).
+`images/` + `capture.json` (format de capture 2), lu tel quel par `python -m vcap`
+(vcap ≥ 0.3.0 ; le format 1 de l'app 0.1 reste lu).
+
+## Contenu du dépôt
+- `Sources/`, `Resources/`, `project.yml` : app iPhone (workflow « Build iOS »).
+- `traitement/` : moteur vcap et application bureau Mac/Windows (workflow « Build bureau »).
+- `addon/` : add-on Blender LED Wall (workflow « Build add-on Blender », zip installable dans
+  les artefacts du run).
+
+## 0.7.1 (build 11)
+Renommage seulement : capture.json porte `format = "vcap-capture"` et les textes de l'app
+parlent de Venue Capture et des paquets `.vcap`. Rien d'autre ne change.
+
+## Nouveautés de la 0.7 (cotes au télémètre, modèle propre pour Depence)
+
+- **Cotes au télémètre**, dans la passe « Accroches, IPN et cotes » : Distance (deux points
+  visés, ex. longueur du terrain), Hauteur (un point visé : dessous de poutre, dessus de
+  coursive), Giron et Contremarche (nez d'une marche du gradin mesuré). Visez comme un point
+  d'accroche, puis tapez la valeur lue (« 28,02 »). Écrites dans `capture.json` (`points`,
+  `kind` = `cote_…`, `valeur_m`). Le bilan de fin les compte.
+- Le traitement ≥ 0.7.0 en tire le **modèle propre** (OBJ à objets nommés pour Depence :
+  murs, sol, plafond en plans, gradins en marches, allées, scène, coursives, poutres, le reste
+  en scan) et compare chaque cote au modèle : distance et hauteur à ±2 cm, giron et
+  contremarche à ±1 cm (imposés ensuite au gradin visé), écart d'échelle si plusieurs grandes
+  distances concordent. Voir `traitement/README.md`, section « Modèle propre pour Depence ».
+
+## Nouveautés de la 0.6 (confiance : savoir dès le scan si le modèle sera fidèle)
+
+- **Précision attendue** de chaque cube : d'après la distance des photos, l'écart d'angle entre
+  elles et la résolution de la stéréo du traitement, l'app calcule à quelle précision le relief
+  sera mesuré. Un cube ne passe au vert que si elle est d'au moins 2 cm (`precision_cible_mm`,
+  pour l'implantation Depence). Affichée en passe « Compléter » : « Précision attendue ≈ x cm,
+  y % à ± 2 cm », avec le conseil de se rapprocher ou d'écarter davantage les vues.
+- **Surfaces unies ou trop sombres (bleu)** : chaque photo est analysée par blocs ; un cube vu
+  de près mais toujours sans motif (mur peint uni, rideau noir) ou dans le noir est marqué bleu :
+  la photo seule ne le mesurera pas, le modèle le devinerait. Conseil : s'approcher, éclairer,
+  poser une mire, ou mode LiDAR (qui mesure ces surfaces à moins de 5 m).
+- **Bilan « Prêt pour Depence »** en tête de l'écran Terminer : lieu couvert, mesurable à la
+  précision voulue, peu de surfaces unies.
+- **Couverture exportée** (`couverture_lieu.json` : cubes, état, précision attendue) : le
+  traitement ≥ 0.6.0 vérifie que les cubes verts ont bien été mesurés.
+- **Reprise sur place** : le traitement écrit `<paquet>_reprise.json` (zones devinées ou peu
+  sûres). Dans l'accueil, bouton ↩︎ d'une capture → choisir ce fichier, puis ▶︎ pour reprendre :
+  après recalage, ces zones repartent en rouge (les anciennes photos ne comptent plus pour
+  elles) et la passe « Compléter le lieu » y conduit, avec le compte des cubes refaits.
+- Réglages dans la section `modele` de `capture_defaults.json` (`_aide_confiance`).
+- **Plusieurs hauteurs (escaliers, gradins, fosse, balcons)** : seul un plan vu d'en dessous
+  compte comme plafond (avant, une marche ou le dessus de la scène devenait « plafond ») ; le sol
+  du lieu est le plus grand plan vu d'au-dessus. Une photo de raccord part à chaque changement de
+  hauteur de 30 cm (passes Liaison, Marche, Compléter) pour relier les niveaux. Un **saut du suivi
+  AR** (recalage brusque d'ARKit) est détecté : déclenchement suspendu 2 s, message, compteur dans
+  le bilan. Conseil de sécurité dans les escaliers. Réglages : section `niveaux`.
+
+## Nouveautés de la 0.5 (lieu entier : voir ce qui est modélisé, compléter jusqu'au bout)
+
+- **Couverture 3D du lieu entier** : l'espace est découpé en cubes de 25 cm. Un cube existe dès
+  que l'AR y voit de la matière (points suivis, et profondeur LiDAR s'il y en a) : sol, murs,
+  plafond, mais aussi gradins, sièges, scène, régie, ponts. Il passe au vert quand au moins deux
+  photos le voient de près sous des angles assez écartés pour mesurer le relief ; orange = à
+  compléter, violet = caché derrière un objet, rouge = jamais photographié.
+- **Nuage de points coloré** dans l'image (passes Liaison, Entrée, Marche, Tour, Compléter) et
+  **carte vue de dessus** du lieu avec votre position.
+- **Passe « Compléter le lieu »** (à faire en dernier, autant de fois que nécessaire) : flèche
+  vers la zone à compléter la plus intéressante, « Lieu modélisé : x % » avec le détail sol /
+  murs / plafond / volumes, conseil de la prochaine chose à faire, estimation des photos restantes.
+- **Nombre de photos adapté au lieu** : dans cette passe, l'app ne déclenche que si la vue apporte
+  au moins 25 cubes à compléter (après 30 cm de déplacement ou 12° de rotation). Une petite salle
+  finit avec peu de photos, une arène avec beaucoup, sans réglage à changer.
+- Bilan : « Lieu modélisé » avec l'objectif (90 % par défaut) et les parties en retard ;
+  résumé écrit dans capture.json (`venue_coverage`, pour information).
+- Réglages : section `modele` de capture_defaults.json.
+
+## Nouveautés de la 0.4 (relief en mode photos seules)
+- **Passe « Marche »** : on parcourt toute la salle (allées, rangées de gradins, scène) en alternant
+  la visée devant, vers le sol et vers le plafond, en se déplaçant **de côté (en crabe)** face à ce
+  que l'on photographie. Déclenchement automatique tous les 60 cm de déplacement latéral ou à
+  chaque rotation de 20° ; en avançant droit vers le sujet, l'app ne déclenche pas et conseille
+  le pas de côté (mesuré sur la salle de synthèse : en avançant en visant le plafond, la stéréo
+  rejette toutes les paires). Une carte vue de dessus montre les endroits déjà parcourus, avec les
+  compteurs de vues vers le plafond (ponts, IPN, enceintes) et vers le sol (marches, sièges).
+- **Passe « Tour d'objet »** : on touche un objet (poteau, régie, nez de scène, bout de gradin,
+  pied de pont), puis on en fait le tour en le gardant au centre. Deux anneaux de 24 secteurs
+  s'affichent autour de l'objet (tour à sa hauteur, tour plus haut en vue plongeante) et se
+  remplissent en vert ; la photo part seule quand l'objet est au centre et le secteur vide.
+  Le nom de l'objet et son centre sont écrits dans `capture.json` (`object`, `object_center`).
+- Réglages dans la section `volumes` de `capture_defaults.json`.
+
+## Nouveautés de la 0.3 (fidélité des modèles 3D)
+- **Parallaxe exigée** : une zone du lieu ne passe au vert que si deux bonnes photos la voient
+  sous des angles écartés d'au moins 10° (`couverture.lieu_parallaxe_min_deg`). Sans cet écart,
+  le traitement ne peut pas mesurer le relief (gradins, piliers, régie, scène) : il faut se
+  déplacer d'un pas entre deux photos d'une même zone, pas seulement tourner sur place.
+- **Mode LiDAR** : la carte de confiance ARKit (`<photo>_conf.u8`) et la pose de la trame de
+  profondeur (`depth_ar_transform`) sont enregistrées avec chaque photo ; le traitement
+  (vcap ≥ 0.5.0) fusionne cette profondeur dans le modèle détaillé, utile sur les murs unis.
+- Qualité JPEG réglable (`qualite.qualite_jpeg`, 0,95 par défaut au lieu de 0,92).
+
+## Nouveautés de la 0.2
+- **Mur LED facultatif** : on peut scanner un lieu avant l'installation du mur LED, ou seulement
+  pour Depence. Sans mur désigné, la passe « Bandes » devient « Détail du lieu » : toutes les
+  surfaces sont jugées avec les critères de détail, et le déclenchement automatique fonctionne.
+  Le mur LED se choisit ensuite au traitement : `python -m vcap <dossier> -o lieu.vcap
+  --photo-maitresse <photo face au futur mur>` (une photo de niveau, prise à hauteur d'œil).
+  Sans photo maîtresse, le paquet ne contient que le lieu entier.
+- **Reprise d'une capture interrompue** : bouton ▶︎ à côté d'une capture enregistrée. L'app
+  enregistre sa carte AR toutes les 10 photos et à chaque pause ; à la reprise, retournez là où
+  vous étiez et filmez lentement : elle se recale et restaure la carte de couverture. Si le
+  recalage échoue, « Nouveau repère » repart de zéro pour la couverture, les photos déjà prises
+  restent utilisées.
+- **Zones** (lieux sur plusieurs niveaux : fosse, scène, gradins, grill, passerelles…) : bouton de
+  zone en haut de l'écran. En marchant d'une zone à l'autre, on continue simplement. Après un
+  ascenseur, cocher « Redémarrer le suivi » : un nouveau repère AR commence, relié aux autres
+  au traitement par les mires et les photos communes.
+- **Points d'accroche et IPN** (passe « Accroches ») : on vise un point avec la croix depuis deux
+  endroits distants d'au moins 1 m ; l'app calcule sa position et affiche l'angle et l'écart entre
+  les visées (vert = bon). Une poutre IPN = deux extrémités visées. Les repères sont nommés (P1,
+  IPN1…, modifiables) et exportés jusqu'à Blender et Depence.
+- La couverture tient compte des surfaces détectées après les photos, et « Annuler » la recalcule.
+- **Zones masquées (violet)** : une zone dans le champ d'une photo mais cachée par un objet
+  (pilier, enceinte, régie…) passe en violet tant qu'aucune photo ne la voit vraiment : il faut
+  faire le tour de l'objet. Les surfaces détectées servent toujours d'écran ; sur un iPhone à
+  LiDAR, la profondeur mesurée en direct repère aussi les objets (portée ~5 m, rien n'est
+  enregistré hors mode LiDAR ; réglage `occultation_profondeur`).
+- Légende de la carte : non couvert (sombre), à compléter (orange), couvert (vert), masqué (violet).
+- **Personnes** : avec chaque photo, l'app enregistre un masque des personnes (segmentation
+  ARKit, iPhone XS et plus récents). Le traitement ignore ces zones pour l'alignement et les
+  textures. « Personne dans le champ » s'affiche au viseur et le déclenchement automatique
+  attend que le champ soit libre. Une personne immobile longtemps au même endroit cache ce qui
+  est derrière elle : il faut photographier cette zone une fois libre. Réglages : `personnes`.
 
 ## Ce que fait la 0.1.0
 - Réalité augmentée ARKit : chaque photo est située (position, orientation, gravité).
-- Préparation : détection des surfaces, choix du mur LED d'une touche, verrouillage de l'exposition.
+- Préparation : détection des surfaces, choix du mur LED d'une touche (facultatif), verrouillage de l'exposition.
 - Passes guidées : Échelle, Photo maîtresse (niveau à l'écran), Bandes à prolonger, Liaison, Mur d'entrée.
 - Carte de couverture en direct, peinte sur les murs, le sol et le plafond :
   sombre = pas encore photographié, orange = vu mais trop loin ou trop en biais, vert = ok.
@@ -19,17 +152,17 @@ App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
 
 ## Compiler et installer (Mac + Xcode)
 1. Installer Xcode (App Store) et XcodeGen : `brew install xcodegen`.
-2. Dans ce dossier : `xcodegen` → ouvre `CaptureLEDWall.xcodeproj`.
-3. Cible CaptureLEDWall > Signing & Capabilities : choisir votre équipe (un Apple ID gratuit suffit ;
-   l'app doit alors être réinstallée tous les 7 jours). Changer l'identifiant `fr.ledwall.capture` si Xcode le refuse.
+2. Dans ce dossier : `xcodegen` → ouvre `VenueCapture.xcodeproj`.
+3. Cible VenueCapture > Signing & Capabilities : choisir votre équipe (un Apple ID gratuit suffit ;
+   l'app doit alors être réinstallée tous les 7 jours). Changer l'identifiant `fr.venuecapture.app` si Xcode le refuse.
 4. Brancher l'iPhone, activer le mode développeur (Réglages > Confidentialité et sécurité), lancer (⌘R).
 
-Sans XcodeGen : créer un projet iOS App SwiftUI nommé CaptureLEDWall, y glisser `Sources/` et
+Sans XcodeGen : créer un projet iOS App SwiftUI nommé VenueCapture, y glisser `Sources/` et
 `Resources/`, et recopier les clés Info.plist listées dans `project.yml`.
 
 ## Réglages
 Tous les seuils sont dans `Resources/capture_defaults.json`. Sur le téléphone, on les surcharge
-sans recompiler : app Fichiers > Sur mon iPhone > Capture LED Wall, renommer
+sans recompiler : app Fichiers > Sur mon iPhone > Venue Capture, renommer
 `capture_settings_exemple.json` en `capture_settings.json` et modifier les valeurs voulues.
 Les réglages utilisés sont recopiés dans chaque `capture.json`.
 
@@ -39,24 +172,28 @@ Les réglages utilisés sont recopiés dans chaque `capture.json`.
 | `App/Version.swift` | version de l'app et du format de capture |
 | `Model/Settings.swift` | lecture et fusion des réglages |
 | `Model/Passes.swift` | passes, consignes, surfaces |
+| `Model/Rigging.swift` | points d'accroche, visées, triangulation, zones |
 | `AR/Coverage.swift` | grille de couverture par surface, repère du mur LED, bandes |
 | `AR/ARCaptureController.swift` | session AR, visée, déclenchement, carte de couverture |
 | `Capture/CaptureStore.swift` | photos, capture.json, zip |
 | `Capture/FrameQuality.swift` | netteté et écrêtage |
 | `UI/` | écrans (accueil, capture, bilan) |
 
-## Limites connues de la 0.1.0
-- Code non encore compilé ni testé sur iPhone : la première compilation peut demander des corrections.
-- La couverture ignore les occultations (un poteau devant un mur ne crée pas d'ombre sur la carte).
+## Limites connues
+- Compilé (Xcode 26.6) mais pas encore essayé sur un iPhone.
+- Sans LiDAR, seuls les murs, sols et plafonds détectés masquent : un pilier isolé n'est pas vu.
+- La carte ne se peint que sur les surfaces qu'ARKit détecte, à environ 5 m au plus : un plafond
+  d'arène ne s'affiche pas depuis la fosse (le photographier reste utile au traitement).
 - Les surfaces sont celles qu'ARKit détecte en plans ; un mur peu texturé peut tarder à apparaître.
-- Pas encore de reprise d'une capture interrompue, ni de sessions multi-niveaux (prévu en 0.2).
+- La reprise dépend du recalage ARKit : il faut revenir dans une partie déjà filmée, avec la même lumière.
+- Les points d'accroche très hauts (> 15 m) demandent des visées espacées de plusieurs mètres.
 - L'interface reste en portrait ; pour la photo maîtresse on tourne le téléphone à l'horizontale.
 
 ## Installer sans Xcode (compilation GitHub + Sideloadly)
 
 Chaque push sur le dépôt compile l'app sur un Mac de GitHub (macOS 26, Xcode 26) et produit une IPA non signée.
 
-1. Dans l'onglet **Actions** du dépôt, ouvrir la dernière compilation verte et télécharger l'artefact `CaptureLEDWall-ipa` (un zip contenant l'IPA). Dézipper.
+1. Dans l'onglet **Actions** du dépôt, ouvrir la dernière compilation verte et télécharger l'artefact `VenueCapture-ipa` (un zip contenant l'IPA). Dézipper.
 2. Installer [Sideloadly](https://sideloadly.io) sur le Mac.
 3. Brancher l'iPhone en USB, le déverrouiller et accepter « Faire confiance à cet ordinateur ».
 4. Dans Sideloadly : glisser l'IPA, choisir l'iPhone, saisir son identifiant Apple (un compte gratuit suffit), cliquer sur Start.

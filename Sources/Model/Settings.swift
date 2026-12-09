@@ -25,6 +25,11 @@ struct CaptureSettings: Codable {
         var lieu_vues_min: Int
         var marge_image: Double
         var opacite: Double
+        var occultation_profondeur: Bool
+        var occultation_tolerance_m: Double
+        /// Écart angulaire minimal entre les vues d'une cellule (lieu entier) : sans parallaxe,
+        /// le relief n'est pas mesurable par les photos.
+        var lieu_parallaxe_min_deg: Double
     }
 
     struct Declenchement: Codable {
@@ -43,6 +48,8 @@ struct CaptureSettings: Codable {
         var ecretage_max_pct: Double
         var niveau_max_deg: Double
         var inclinaison_max_deg: Double
+        /// Qualité JPEG des photos (0 à 1).
+        var qualite_jpeg: Double
     }
 
     struct Passes: Codable {
@@ -57,12 +64,92 @@ struct CaptureSettings: Codable {
         var enregistrer_profondeur: Bool
     }
 
+    struct Personnes: Codable {
+        var masquer: Bool
+        var alerte_pct: Double
+        var bloquer_auto_pct: Double
+    }
+
+    struct Reprise: Codable {
+        var carte_ar_toutes_les_n_photos: Int
+    }
+
+    struct Zones: Codable {
+        var modeles: [String]
+    }
+
+    struct Accroches: Codable {
+        var angle_min_deg: Double
+        var base_min_m: Double
+        var ecart_max_m: Double
+        var portee_impact_max_m: Double
+    }
+
+    struct Volumes: Codable {
+        var marche_pas_m: Double
+        var marche_deplacement_lateral: Bool
+        var marche_angle_deg: Double
+        var marche_cellule_m: Double
+        var marche_plafond_deg: Double
+        var marche_sol_deg: Double
+        var marche_vues_plafond_min: Int
+        var tour_secteurs: Int
+        var tour_elevation_seuil_deg: Double
+        var tour_visee_max_deg: Double
+        var tour_distance_min_m: Double
+        var tour_distance_max_m: Double
+    }
+
+    /// Couverture 3D du lieu entier et passe « Compléter le lieu ».
+    struct Modele: Codable {
+        var voxel_m: Double
+        var points_min: Int
+        var distance_max_m: Double
+        var profondeur_largeur_px: Int
+        var points_toutes_les_s: Double
+        var lidar_pas_px: Int
+        var objectif_pct: Double
+        var gain_min_voxels: Int
+        var pas_min_m: Double
+        var angle_min_deg: Double
+        var afficher_nuage: Bool
+        var taille_point_px: Double
+        var carte_cellule_m: Double
+        var cible_cellule_m: Double
+        // confiance (app ≥ 0.6.0)
+        var precision_cible_mm: Double
+        var precision_px: Double
+        var stereo_largeur_px: Double
+        var detail_min: Double
+        var luminance_min: Double
+        var lidar_precision_mm: Double
+        var lidar_portee_m: Double
+        var lisse_alerte_pct: Double
+        var reprise_rayon_m: Double
+        var exporter_voxels: Bool
+    }
+
     var mires: Mires
     var couverture: Couverture
     var declenchement: Declenchement
     var qualite: Qualite
     var passes: Passes
     var lidar: Lidar
+    var reprise: Reprise
+    var zones: Zones
+    var accroches: Accroches
+    var personnes: Personnes
+    var volumes: Volumes
+    var modele: Modele
+    var niveaux: Niveaux
+
+    /// Lieux sur plusieurs hauteurs : escaliers, gradins, fosse, balcons (app ≥ 0.6.0).
+    struct Niveaux: Codable {
+        var saut_suivi_m: Double
+        var pause_apres_saut_s: Double
+        var raccord_vertical_m: Double
+        var plafond_au_dessus_m: Double
+    }
 
     static let overrideFileName = "capture_settings.json"
 
@@ -82,7 +169,7 @@ struct CaptureSettings: Codable {
             dict = deepMerge(dict, obj)
             sources.append(overrideFileName)
         }
-        dict = dict.filter { !$0.key.hasPrefix("_") }
+        dict = stripComments(dict)
         do {
             let data = try JSONSerialization.data(withJSONObject: dict)
             return (try JSONDecoder().decode(CaptureSettings.self, from: data), sources)
@@ -126,6 +213,15 @@ func deepMerge(_ base: [String: Any], _ over: [String: Any]) -> [String: Any] {
         } else {
             out[k] = v
         }
+    }
+    return out
+}
+
+/// Retire les clés de commentaire (« _aide », « _lisez_moi »), à tous les niveaux.
+func stripComments(_ d: [String: Any]) -> [String: Any] {
+    var out: [String: Any] = [:]
+    for (k, v) in d where !k.hasPrefix("_") {
+        out[k] = (v as? [String: Any]).map(stripComments) ?? v
     }
     return out
 }

@@ -4,17 +4,26 @@ name: Build iOS
 
 on:
   push:
+    paths-ignore:
+      - "traitement/**"
+      - ".github/workflows/build-desktop.yml"
+      - "addon/**"
+      - ".github/workflows/build-addon.yml"
   workflow_dispatch:
 
 jobs:
   build:
-    runs-on: macos-26
+    # macos-26 et macos-latest n'obtiennent plus de machine (annulés après 15 min, 8-9 déc.),
+    # alors que macos-15 tourne pour le build bureau : macos-15 + le Xcode le plus récent installé.
+    runs-on: macos-15
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
       - name: Versions
         run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
           sw_vers
           xcodebuild -version
 
@@ -27,27 +36,27 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild \
-            -project CaptureLEDWall.xcodeproj \
-            -scheme CaptureLEDWall \
+            -project VenueCapture.xcodeproj \
+            -scheme VenueCapture \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build 2>&1 | tee build.log | grep -E "error:|warning:|BUILD" || true
-          test -d build/Build/Products/Release-iphoneos/CaptureLEDWall.app
+          test -d build/Build/Products/Release-iphoneos/VenueCapture.app
 
       - name: Paquet IPA
         run: |
           VERSION=$(grep -m1 'MARKETING_VERSION: "' project.yml | sed 's/.*"\(.*\)".*/\1/')
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/CaptureLEDWall.app Payload/
-          zip -qry "CaptureLEDWall-${VERSION}-${GITHUB_RUN_NUMBER}.ipa" Payload
+          cp -R build/Build/Products/Release-iphoneos/VenueCapture.app Payload/
+          zip -qry "VenueCapture-${VERSION}-${GITHUB_RUN_NUMBER}.ipa" Payload
           ls -la *.ipa
 
       - uses: actions/upload-artifact@v4
         with:
-          name: CaptureLEDWall-ipa
+          name: VenueCapture-ipa
           path: "*.ipa"
 
       - uses: actions/upload-artifact@v4

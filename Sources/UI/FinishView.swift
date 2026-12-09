@@ -13,27 +13,90 @@ struct FinishView: View {
         let id = UUID()
         let ok: Bool
         let text: String
+        var info = false
     }
 
     private var checks: [Check] {
         let s = store.settings
         var out: [Check] = []
-        out.append(Check(ok: controller.room.isDefined, text: "Mur LED désigné"))
+        let led = controller.room.isDefined
+        out.append(led ? Check(ok: true, text: "Mur LED désigné")
+                       : Check(ok: true, text: "Mur LED : à choisir plus tard (photo face au futur mur, puis champ « Photo maîtresse » de Venue Capture sur le Mac). Sans lui : lieu entier seulement.", info: true))
         let minScale = s.mires.photos_min_par_mire * s.mires.mires.count
         out.append(Check(ok: store.count(.echelle) >= minScale,
                          text: "Échelle : \(store.count(.echelle)) / \(minScale) photos de mires"))
-        out.append(Check(ok: store.count(.maitresse) >= s.passes.photos_maitresse_min,
-                         text: "Photo maîtresse : \(store.count(.maitresse))"))
-        for surf in SurfaceKey.bandSurfaces {
+        if led || store.count(.maitresse) > 0 {
+            out.append(Check(ok: store.count(.maitresse) >= s.passes.photos_maitresse_min,
+                             text: "Photo maîtresse : \(store.count(.maitresse))"))
+        }
+        if !led {
+            out.append(Check(ok: controller.detailProgress >= 0.8,
+                             text: "Lieu en détail : \(Int(controller.detailProgress * 100)) %, \(store.count(.bandes)) photos"))
+        }
+        for surf in SurfaceKey.bandSurfaces where led {
             let v = controller.bandProgress[surf] ?? 0
             out.append(Check(ok: v >= 0.95,
                              text: "Bande \(surf.label) : \(Int(v * 100)) % couverte, \(store.count(surface: surf)) photos"))
         }
+        let vs = controller.venueSummary
+        let goal = s.modele.objectif_pct / 100
+        var venueText = "Lieu modélisé : \(Int(vs.progress * 100)) % (objectif \(Int(goal * 100)) %)"
+        let late = VenuePart.allCases.compactMap { p in vs.part(p).map { (p, $0) } }.filter { $0.1 < goal }
+        if !late.isEmpty {
+            venueText += " · à compléter : " + late.map { "\($0.0.label) \(Int($0.1 * 100)) %" }.joined(separator: ", ")
+                + ". Passe « Compléter le lieu »."
+        }
+        out.append(Check(ok: vs.progress >= goal, text: venueText))
+        // confiance : ce que le traitement pourra vraiment mesurer
+        let target = s.modele.precision_cible_mm
+        if let m = vs.sigmaMedianMm {
+            out.append(Check(ok: vs.precisionOkPct >= goal,
+                             text: String(format: "Précision attendue : %.1f cm en médiane, %.0f %% du lieu à ± %.0f cm (cible Depence)",
+                                          Double(m) / 10, vs.precisionOkPct * 100, target / 10)))
+        }
+        if vs.lisse > 0 {
+            out.append(Check(ok: vs.lissePct * 100 <= s.modele.lisse_alerte_pct,
+                             text: String(format: "Surfaces unies ou trop sombres : %.0f %% du lieu (bleu). ", vs.lissePct * 100)
+                                + (store.lidar ? "Le LiDAR les mesure à moins de 5 m."
+                                   : "La photo seule les devinera : approchez-vous, éclairez, posez des mires ou utilisez le mode LiDAR.")))
+        }
+        if controller.trackingJumps > 0 {
+            out.append(Check(ok: false, text: "Suivi AR : \(controller.trackingJumps) saut(s) détecté(s). La carte de couverture peut être décalée par endroits : vérifiez que les zones vertes sont bien en face des vraies surfaces. Le traitement recale les photos lui-même."))
+        }
+        if controller.repriseZones > 0 {
+            out.append(Check(ok: vs.redoTotal > 0 && vs.redoOk >= vs.redoTotal,
+                             text: "Reprise : \(vs.redoOk) / \(vs.redoTotal) cubes refaits (\(controller.repriseZones) zones signalées par le traitement)"))
+        }
+        let ready = vs.progress >= goal && vs.precisionOkPct >= goal && vs.lissePct * 100 <= s.modele.lisse_alerte_pct
+        out.insert(Check(ok: ready, text: ready
+                         ? "Prêt pour Depence : le lieu est couvert et mesurable à la précision voulue. Le contrôle final se fait au traitement (rapport « Fidélité du modèle »)."
+                         : "Pas encore prêt pour Depence : voir les lignes orange ci-dessous."), at: 0)
         out.append(Check(ok: store.count(.liaison) >= s.passes.photos_liaison_min,
                          text: "Liaison : \(store.count(.liaison)) / \(s.passes.photos_liaison_min) photos"))
         out.append(Check(ok: store.count(.entree) > 0 || !s.passes.mur_entree_obligatoire,
                          text: "Mur d'entrée : \(store.count(.entree)) photos"
                             + (store.count(.entree) == 0 ? " (profondeur estimée)" : "")))
+        if store.zones.count > 1 {
+            let frames = Set(store.photos.map { $0.ar_frame ?? 0 }).count
+            out.append(Check(ok: true, text: "Zones : " + store.zones.map(\.name).joined(separator: ", ")
+                             + (frames > 1 ? " (\(frames) repères AR, à relier par mires ou liaison)" : "")))
+        }
+        let reps = store.points.filter { !$0.kind.isCote }
+        if !reps.isEmpty {
+            let complete = reps.filter { p in p.ends.allSatisfy { $0.sightings.count >= 2 || $0.ar_point != nil } }
+            out.append(Check(ok: complete.count == reps.count,
+                             text: "Points d'accroche : \(complete.count) / \(reps.count) bien visés"))
+        }
+        let cotes = store.points.filter { $0.kind.isCote }
+        if !cotes.isEmpty {
+            let ok = cotes.filter { p in p.valeur_m != nil && p.ends.allSatisfy { $0.sightings.count >= 1 } }
+            out.append(Check(ok: ok.count == cotes.count,
+                             text: "Cotes au télémètre : \(ok.count) / \(cotes.count) visées et saisies"))
+        } else {
+            out.append(Check(ok: true, text: "Aucune cote au télémètre : prenez-en au moins une longue (terrain, salle) "
+                             + "et le giron et la contremarche de chaque gradin, pour un modèle Depence vérifié.",
+                             info: true))
+        }
         return out
     }
 
@@ -42,8 +105,9 @@ struct FinishView: View {
             List {
                 Section("Bilan") {
                     ForEach(checks) { c in
-                        Label(c.text, systemImage: c.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                            .foregroundStyle(c.ok ? Color.green : Color.orange)
+                        Label(c.text, systemImage: c.info ? "info.circle.fill"
+                              : (c.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"))
+                            .foregroundStyle(c.info ? Color.blue : (c.ok ? Color.green : Color.orange))
                     }
                 }
                 Section("Export") {
@@ -62,7 +126,7 @@ struct FinishView: View {
                         }
                         .disabled(zipping)
                     }
-                    Text("Sur le Mac ou le media server : python -m ledcap <dossier> -o lieu.ledcap")
+                    Text("Sur le Mac ou le media server : application Venue Capture, ou python -m vcap <dossier> -o lieu.vcap")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -71,6 +135,7 @@ struct FinishView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Continuer") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Quitter") {
+                        controller.writeVenueVoxels()
                         store.writeJSON()
                         dismiss()
                         onClose()

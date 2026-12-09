@@ -1,0 +1,396 @@
+# Réglages par défaut de vcap.
+#
+# Ne modifiez pas ce fichier : copiez les lignes à changer dans un fichier
+# vcap.toml placé dans le dossier de capture (réglages propres à un lieu),
+# ou passez --config mon_reglage.toml (réglages d'atelier).
+# Ordre de priorité : ce fichier < vcap.toml du dossier < --config.
+# Les réglages effectivement utilisés sont recopiés dans le manifeste du paquet.
+
+[lieu]
+# Surface qui reçoit le mur LED (clé de surface de l'add-on).
+mur_led = "mur_fond"
+# Mur LED choisi après la capture : nom d'une photo prise face au futur mur LED, de niveau
+# (elle devient la photo maîtresse). Vide = celle de la capture, s'il y en a une ;
+# sans photo maîtresse, le paquet ne contient que le lieu entier (Depence).
+photo_maitresse = ""
+
+[echelle]
+# Mires ChArUco imprimées : planche M2 rév. A (tools/mires_pdf.py, mires_charuco_M2.pdf).
+# 8 mires toutes différentes : n° 1 à 6 en A3 (carré 50 mm), n° 7 et 8 en A4 (carré 35 mm).
+# Les mires 1 et 2 sont les mêmes que les deux mires A3 de la planche M1 (déjà imprimées).
+# Poser celles qu'on veut : une mire absente des photos est simplement ignorée.
+# Après impression, MESUREZ un carré de chaque mire à la règle et reportez la valeur ici.
+dictionnaire = "DICT_5X5_250"   # contient DICT_5X5_100 (mires M1) au début
+carres = [5, 7]
+carre_m = 0.050                 # côté par défaut, si carres_m_par_mire ne dit rien
+marqueur_m = 0.0375             # marqueur = 75 % du carré, pour toutes les mires
+# Premier identifiant de chaque mire (17 marqueurs par mire : mire 1 = 0 à 16, mire 2 = 17 à 33…).
+mires = [0, 17, 34, 51, 68, 85, 102, 119]
+# Côté de carré de chaque mire, dans l'ordre de `mires` (m).
+carres_m_par_mire = [0.050, 0.050, 0.050, 0.050, 0.050, 0.050, 0.035, 0.035]
+# Source de l'échelle : "auto" (mires, sinon poses AR de l'app), "mires" ou "ar".
+source = "auto"
+# Écart toléré entre l'échelle des mires et celle des poses AR (%), au-delà : « à vérifier ».
+ecart_ar_max_pct = 3.0
+# Au-delà de ce résidu, le paquet est marqué « à vérifier ».
+residu_max_pct = 1.0
+# Nombre minimal de photos où chaque coin de mire doit être vu.
+vues_min_par_coin = 3
+
+[alignement]
+# SIMPLE_RADIAL (1 coefficient de distorsion) ou RADIAL (2 coefficients).
+modele_camera = "RADIAL"
+# AUTO : une caméra par objectif/résolution (sûr si l'on change d'objectif)
+# SINGLE : une seule caméra pour toutes les photos (plus robuste si un seul objectif).
+mode_camera = "AUTO"
+points_par_photo = 8192
+# Taille maximale des photos pour la recherche des points (px, grand côté ; 0 = réglage de COLMAP,
+# 3200). Plus petit = plus rapide, un peu moins précis (contrôle rapide : 1600).
+taille_max_px = 0
+# Photos de l'app : partir de la focale et du centre optique donnés par ARKit
+# (une seule caméra, affinée par COLMAP). Recommandé : sans cela, chaque photo a sa
+# propre focale devinée et l'alignement perd des photos.
+intrinseques_app = true
+# auto : exhaustive jusqu'à seuil_exhaustif photos, au-delà "ar" si l'app a fourni
+#        les poses AR, sinon "sequential".
+# exhaustive : toutes les paires (sûr, lent au-delà de ~300 photos).
+# ar : paires choisies grâce aux poses AR (voisines + raccords entre repères), pour les grands lieux.
+# sequential : photos voisines dans l'ordre de prise de vue.
+appariement = "auto"
+seuil_exhaustif = 300
+recouvrement_sequentiel = 15
+# Appariement "ar" : nombre de voisines par photo, écart de visée maximal (degrés),
+# photos de début et de fin de chaque repère AR comparées aux autres repères.
+voisins_ar = 20
+angle_voisins_ar_deg = 100.0
+raccord_photos = 15
+# Raccord entre repères AR (zones, reprise sans recalage) par recherche d'images semblables
+# (arbre de vocabulaire COLMAP, ~10 Mo, téléchargé une fois dans ~/.cache/vcap).
+# Nombre d'images semblables comparées à chaque photo ; 0 = désactivé.
+raccord_images_semblables = 25
+arbre_vocabulaire = "https://github.com/colmap/colmap/releases/download/3.11.1/vocab_tree_faiss_flickr100K_words32K.bin"
+# Utiliser le GPU (CUDA) si disponible : "auto", "cuda" ou "cpu".
+calcul = "auto"
+# Windows : pycolmap n'a pas CUDA ; l'extraction et l'appariement passent alors par COLMAP CUDA
+# (colmap.exe, embarqué dans l'application bureau) si une carte NVIDIA est détectée.
+# Chemin d'un autre colmap.exe (vide = celui de l'application) et numéro de la carte à utiliser.
+colmap_exe = ""
+gpu_index = 0
+
+[ar]
+# Recalage des poses AR de l'app sur l'alignement photo (un recalage par repère AR).
+# Écart maximal d'une pose pour être retenue (m) et nombre minimal de photos par repère.
+ecart_max_m = 0.15
+photos_min = 5
+
+[accroches]
+# Points d'accroche et IPN visés avec l'app : angle minimal entre visées (degrés).
+angle_min_deg = 3.0
+
+[geometrie]
+# Tolérance d'ajustement des plans (m). Augmenter pour des murs irréguliers.
+tolerance_plan_m = 0.02
+iterations_ransac = 1500
+# Tolérance angulaire sur l'horizontale / verticale des plans (degrés).
+tolerance_angle_deg = 8.0
+# En dessous de ce nombre de points, le mur du fond est situé par
+# l'extrémité du sol, du plafond et des murs latéraux.
+points_min_mur_fond = 500
+# Découpage géométrique (capture sans surfaces étiquetées) : points minimum par plan.
+points_min_plan = 150
+# Percentile de profondeur utilisé dans ce cas.
+percentile_extremite = 99.7
+
+[textures]
+# Profondeur des bandes à prolonger, devant le mur du fond (m).
+bande_m = 1.5
+# Résolution des textures orthogonales (mm par pixel). 0 = pitch du LED si renseigné.
+mm_par_px = 2.0
+pitch_led_mm = 0.0
+# Préférence pour les photos les plus proches et les plus frontales (exposant).
+poids_nettete = 6
+# Combler les zones non couvertes par les autres photos, puis par diffusion.
+combler_trous = true
+# Recaler couleur et luminosité des bandes sur la photo maîtresse.
+raccord_couleur = true
+
+[lieu_entier]
+exporter = true
+mm_par_px = 6.0
+formats = ["obj", "glb"]
+nuage_de_points = true
+
+[modele_detaille]
+# Vrai maillage du lieu (gradins, piliers, scène, régie…), texturé par les photos, en plus
+# de la boîte de 6 faces du lieu entier. Pour Depence (implantation lumière) et Blender.
+exporter = true
+# Moteur : "auto" (openmvs si ses binaires sont trouvés ; sinon colmap s'il y a une carte NVIDIA
+# et COLMAP CUDA, c'est-à-dire colmap.exe de l'application bureau Windows ou pycolmap CUDA ;
+# sinon integre), "openmvs", "colmap" ou "integre" (stéréo OpenCV, CPU, sans outil externe).
+# Sur photos seules, integre reconstruit bien murs, sol et plafond mais mal les volumes :
+# préférer colmap (GPU) ou openmvs.
+moteur = "auto"
+# Dossier des binaires OpenMVS (DensifyPointCloud…) ; vide = variable OPENMVS_BIN ou PATH.
+openmvs_dossier = ""
+# OpenMVS : réduction des photos (0 = pleine résolution, 1 = moitié) ; affinage du maillage.
+openmvs_niveau_resolution = 1
+openmvs_affiner = true
+# Taille maximale des photos redressées (px, grand côté) et des photos de la stéréo.
+photos_px = 4032
+stereo_px = 1600
+# Stéréo intégrée : angle de triangulation visé entre deux photos, écart d'axes maximal,
+# partenaires par photo, disparités maximales, taille de bloc SGBM.
+angle_triangulation_deg = 12.0
+# Angles de triangulation acceptés, en multiples de l'angle visé.
+angle_min_rel = 0.3
+angle_max_rel = 3.5
+angle_axes_max_deg = 35.0
+# Part maximale de la base le long de l'axe de visée (0 = base perpendiculaire, 1 = dans l'axe).
+base_axe_max = 0.55
+paires_par_photo = 4
+disparites_max = 256
+sgbm_bloc = 5
+# Fusion : une profondeur est gardée si au moins N autres vues la confirment à coherence_rel près.
+vues_coherentes_min = 1
+voisins_fusion = 12
+coherence_rel = 0.015
+# Taille des cellules de fusion des points (m).
+voxel_m = 0.01
+# Profondeur LiDAR de l'app (mode LiDAR) : utilisée par les moteurs colmap et integre.
+lidar = true
+lidar_portee_m = 5.0
+# Confiance ARKit minimale (0 faible, 1 moyenne, 2 haute).
+lidar_confiance_min = 2
+# La profondeur LiDAR est une mesure : gardée sans confirmation par une autre vue.
+lidar_sans_confirmation = true
+# Maillage de Poisson : profondeur de l'octree (10 ≈ 1/1000 de la taille du lieu, 11-12 = plus fin)
+# et rognage des surfaces inventées loin des points (0 = aucun ; 5 à 8 conseillé).
+poisson_profondeur = 11
+poisson_rognage = 7.0
+# Fils de calcul de Poisson : "auto" = 1 seul fil sur processeur ARM (Mac Apple Silicon : la
+# version parallèle de PoissonRecon y a une course de données, « Failed to close loop »),
+# tous les fils ailleurs ; ou un nombre (-1 = tous).
+poisson_fils = "auto"
+# Si PoissonRecon s'arrête quand même : nouvel essai à 1 fil, puis points nettoyés (un par
+# cube de poisson_pas_nettoyage_m), puis profondeur -1. Si tous échouent : maillage de secours
+# (distance signée aux points + tétraèdres, sans PoissonRecon), voxel secours_voxel_m.
+# maillage = "auto" (Poisson puis secours) | "secours".
+poisson_essais = 3
+poisson_pas_nettoyage_m = 0.004
+maillage = "auto"
+secours_voxel_m = 0.02
+# Soutien minimal d'un coin de la grille, en part du soutien médian (écarte les points épars).
+secours_soutien_min = 0.25
+# Nettoyage : marge autour de la salle (m), morceaux isolés plus petits que (m²) supprimés.
+marge_salle_m = 0.3
+morceau_min_m2 = 0.05
+# Plans redressés : murs, sol, marches, faces de scène rendus parfaitement plans et nets.
+redresser_plans = true
+plans_max = 30
+plans_tolerance_m = 0.02
+plans_angle_deg = 15.0
+plans_surface_min_m2 = 0.3
+# Un plan à moins de cet angle d'un axe de la salle devient exactement vertical / horizontal.
+plans_redresser_axes_deg = 3.0
+# Nombre maximal de faces de la version pleine (0 = sans limite). La simplification a lieu
+# après le redressement des plans : les surfaces planes coûtent peu de faces, le détail reste
+# sur les volumes.
+faces_max = 400000
+# Version allégée (Depence, aperçus) : nombre de faces visé (0 = pas de version allégée).
+version_legere_faces = 80000
+# Texture : résolution visée (mm par pixel) et taille maximale de la page (px).
+texture_mm_par_px = 4.0
+texture_px_max = 8192
+# Préférence pour les photos les plus nettes et frontales (exposant).
+poids_nettete = 6
+# Visibilité des texels : réduction du tampon de profondeur (px) et tolérance relative.
+visibilite_reduction = 8
+visibilite_tolerance = 0.03
+formats = ["obj", "glb"]
+
+[sortie]
+# Profondeur de bits des images du paquet (8 ou 16).
+bits = 16
+
+[personnes]
+# Photos de l'app 0.2 : masque des personnes enregistré avec chaque photo (ARKit).
+# Les zones masquées sont ignorées par l'alignement et par les textures.
+ignorer = true
+# Marge autour des personnes, en % de la largeur de la photo (le masque ARKit est grossier).
+marge_pct = 2.0
+# Au-delà de cette part de personnes sur la photo maîtresse, le rapport prévient.
+alerte_photo_maitresse_pct = 0.5
+
+[plan]
+# Plan coté vu de dessus, facultatif (voir vcap/plan.py pour la description complète).
+# fichier = "plan.pdf" ; reference = [[x1, y1], [x2, y2], distance_m] ou echelle_1_sur = 100 ;
+# coins en pixels : entree_gauche, entree_droit, fond_gauche, fond_droit (face au mur LED).
+fichier = ""
+dpi = 200
+# Recaler l'échelle de la capture sur les cotes du plan (sinon : simple contrôle).
+recaler_echelle = true
+# Au-delà de cet écart, on ne recale pas : le plan ou ses coins sont probablement faux.
+ecart_max_pct = 5.0
+# Écart toléré entre un coin du plan et la capture une fois le plan posé (m).
+residu_coin_max_m = 0.15
+
+[controle]
+# Cotes mesurées sur place (télémètre laser), facultatives : 0 = pas de contrôle.
+# L'écart avec les dimensions calculées est affiché dans le rapport.
+largeur_m = 0.0
+hauteur_m = 0.0
+profondeur_m = 0.0
+
+[controle_fidelite]
+# Contrôle de fidélité du modèle détaillé (vcap ≥ 0.6.0) : sans vérité terrain, dit
+# ce qui a été mesuré et ce qui a été deviné, partie par partie, et donne un verdict.
+exporter = true
+# 1. Confiance des sommets : « mesuré » si un point dense est à moins de mesure_max_cm et
+# qu'au moins voisins_min points denses sont à moins de voisinage_cm ; « peu sûr » jusqu'à
+# peu_sur_max_cm ; au-delà « deviné » (surface inventée par le maillage pour boucher un trou).
+mesure_max_cm = 1.5
+voisins_min = 4
+voisinage_cm = 3.0
+peu_sur_max_cm = 5.0
+# Vues fusionnées minimales par point dense (1 = tout point dense ; la fusion exige déjà
+# l'accord de plusieurs photos).
+vues_min = 1
+# 2. Points de contrôle : points 3D de l'alignement vus par au moins controle_vues_min photos,
+# erreur de reprojection ≤ controle_erreur_px_max ; écart au maillage échantillonné tous les
+# echantillon_cm ; un point à plus de controle_orphelin_cm du maillage signale un trou.
+controle_vues_min = 3
+controle_erreur_px_max = 1.0
+echantillon_cm = 0.8
+controle_orphelin_cm = 10.0
+# 3. Photos témoins : temoins_pct % des photos (au plus temoins_max) ne servent pas à la
+# texture ; le modèle est rendu depuis leur point de vue (temoins_largeur_px de large) et
+# comparé par blocs de temoin_bloc_px : concordant si la corrélation ≥ temoin_zncc_min ;
+# un bloc d'écart-type < temoin_contraste_min (surface unie) n'est pas jugé.
+temoins_pct = 4.0
+temoins_max = 12
+temoins_largeur_px = 640
+temoin_bloc_px = 32
+temoin_zncc_min = 0.6
+temoin_contraste_min = 0.025
+planches_max = 6
+# Verdict par partie (sol, murs, plafond, volumes) : « fiable » si au moins
+# objectif_mesure_pct % de la surface est mesurée, au plus invente_max_pct % devinée,
+# 90 % des points de contrôle à moins de controle_ecart_max_cm et des témoins concordants à
+# temoins_concordance_min_pct % ; « à reprendre » si l'on est à plus de marge_reprise_pct
+# points sous l'objectif (ou 3 fois trop de surface devinée). Parties de moins de
+# partie_surface_min_m2 ignorées.
+objectif_mesure_pct = 90.0
+invente_max_pct = 3.0
+controle_ecart_max_cm = 2.0
+temoins_concordance_min_pct = 80.0
+marge_reprise_pct = 20.0
+partie_surface_min_m2 = 2.0
+# Trous : sur chaque face de la boîte de la salle (sol, plafond, murs), cellules de
+# trous_cellule_m sans aucun sommet du modèle dans la colonne vers l'intérieur (toute la hauteur
+# pour sol et plafond, trous_profondeur_m pour les murs ; un objet posé devant compte comme
+# plein ; tolérance trous_marge_m derrière la face). Au-delà de trous_max_pct % : réserves.
+trous_cellule_m = 0.10
+trous_profondeur_m = 1.0
+trous_marge_m = 0.10
+trous_max_pct = 3.0
+# Zones à reprendre : surface non mesurée regroupée par cubes de reprise_cellule_m ; une zone
+# compte à partir de reprise_surface_min_m2 (un point de contrôle sans surface compte pour
+# reprise_poids_point_m2) ; au plus reprise_max zones.
+reprise_cellule_m = 1.0
+reprise_surface_min_m2 = 0.3
+reprise_poids_point_m2 = 0.02
+reprise_max = 60
+
+[modele_propre]
+# Modèle propre pour Depence (vcap ≥ 0.7.0) : enveloppe en plans, gradins en marches
+# paramétriques, plateformes, accroches, et le reste en maillage scanné. Sortie
+# venue/modele_propre/ (OBJ à objets nommés, glb, modele_propre.json, vue de dessus).
+exporter = true
+formats = ["obj", "glb"]
+# tolérances (écart au scan, à 90 %) : enveloppe et accroches ±2 cm, volumes ±5 cm
+tolerance_enveloppe_m = 0.02
+tolerance_accroches_m = 0.02
+tolerance_volumes_m = 0.05
+# un objet est « à vérifier » si le scan confirme moins que ce % de sa surface
+appui_min_pct = { enveloppe = 40, gradins = 25, allees = 20, plateformes = 40, accroches = 25 }
+ecart_appui_m = 0.10            # au-delà, le scan ne voit pas cette surface (pas un écart)
+ecart_densite_par_m2 = 100
+ecart_voisinage_m = 0.08       # voisins du scan pris en compte (distance point-plan)
+ecart_plaque_m = 0.5            # écart = médiane par plaque de 50 cm (le bruit du scan se moyenne)
+echantillons_par_m2 = 400       # points tirés sur le scan (réduit si > echantillons_max)
+echantillons_max = 4000000
+cellule_m = 0.05                # grille de la carte des hauteurs
+dessus_angle_deg = 25           # surface « tournée vers le haut » (ou le bas)
+passes = 2                      # 2 : gradins en surplomb au-dessus d'autres (tribune haute)
+trous_fermes_max_m2 = 3.0       # trous non vus au milieu d'un dessus, comblés sur la carte des hauteurs
+# enveloppe : paroi en plan exact si le scan la confirme, sinon elle reste scannée
+enveloppe_recherche_m = 0.30
+enveloppe_cellule_m = 0.25
+enveloppe_appui_min_pct = 25
+enveloppe_contradiction_max_pct = 10
+enveloppe_au_dela_m = 0.15
+# gradins
+gradins_pente_min_deg = 12
+gradins_pente_max_deg = 55
+gradins_fenetre_m = 1.8         # > 2 girons : la pente moyenne d'un escalier
+gradins_surface_min_m2 = 3.0
+gradins_direction_tol_deg = 25
+gradins_axes_deg = 8            # direction calée sur les axes de la salle si aussi proche
+gradins_marge_m = 0.6
+gradins_profil_pas_m = 0.01
+gradins_profil_quantile = 0.2   # bas : le dessus des marches sous les sièges
+gradins_poids_dessus = 0.15     # coût d'une mesure au-dessus du modèle (siège) / en dessous
+gradins_marge_nez_m = 0.03
+gradins_giron_min_m = 0.25
+gradins_giron_max_m = 1.5
+gradins_contremarche_min_m = 0.08
+gradins_contremarche_max_m = 0.70
+gradins_rangs_min = 2
+# cotes prises sur place au télémètre (0 = libre) : imposées à l'ajustement de tous les gradins
+gradins_giron_impose_m = 0.0
+gradins_contremarche_impose_m = 0.0
+gradins_rang_vu_pct = 8         # % du giron × largeur vu pour qu'un rang compte comme vu
+gradins_alignement_m = 0.30     # extrémités de rang alignées si à moins de
+gradins_dernier_rang_max_m = 1.5
+gradins_sieges_max_m = 1.2      # au-dessus du rang : sièges et dossiers (restent scannés)
+allees_bande_m = 0.20
+allees_part_min = 0.35
+allees_largeur_min_m = 0.6
+# plateformes (scène, régie, coursives)
+plateformes_fenetre_m = 0.35
+plateformes_pente_max_deg = 4
+plateformes_saut_max_m = 0.04
+plateformes_surface_min_m2 = 0.8
+plateformes_rectangle_min = 0.90
+plateformes_epaisseur_max_m = 1.0
+plateformes_dessous_vu_pct = 20
+plateformes_objets_max_m = 2.5
+plateformes_saut_sol_m = 0.15    # pied de plateforme à moins de ça du sol : posée sur le sol
+# accroches (poutres, IPN, ponts) dans la zone sous le plafond
+accroches_zone_m = 3.0
+accroches_longueur_min_m = 2.0
+accroches_largeur_max_m = 0.6
+accroches_allongement_min = 6
+accroches_trou_max_m = 3.0       # trou (non vu) franchi le long d'une poutre
+accroches_colle_plafond_m = 0.10
+accroches_sous_plafond_min_m = 0.06   # plus près du plafond : c'est le plafond (bruit du scan)
+accroches_marge_murs_m = 0.20
+volumes_morceau_min_m2 = 0.05
+# repères visés avec l'app (points d'accroche, IPN nommés) : marqueurs, et contrôle croisé
+reperes_taille_m = 0.10
+reperes_rayon_m = 0.30
+# cotes prises au télémètre et visées avec l'app (≥ 0.7.0) : comparées au modèle ; giron et
+# contremarche visés sur un bloc lui sont imposés (l'ajustement libre reste dans le rapport)
+cotes_tolerance_distance_m = 0.02
+cotes_tolerance_distance_pct = 0.0   # tolérance relative en plus (ex. 0.1 % sur un terrain de 28 m)
+cotes_tolerance_hauteur_m = 0.02
+cotes_tolerance_marche_m = 0.01
+cotes_accroche_surface_m = 0.30      # point visé posé sur la surface scannée la plus proche
+cotes_rayon_bloc_m = 1.0
+cotes_echelle_longueur_min_m = 5.0   # distances qui servent au contrôle d'échelle
+cotes_echelle_concordance_pct = 0.10 # écart d'échelle annoncé si au moins 2 distances concordent à ce % près
+
+[avancement]
+# Poids de chaque étape dans le pourcentage global (durées relatives d'un traitement complet
+# type) : à ajuster si l'estimation du temps restant se trompe régulièrement sur une machine.
+poids = { preparation = 2, points = 6, appariement = 10, alignement = 12, repere = 2, surfaces = 5, profondeurs = 25, maillage = 14, texture = 8, controle = 6, propre = 1, paquet = 3 }

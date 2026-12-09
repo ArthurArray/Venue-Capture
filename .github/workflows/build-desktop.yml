@@ -1,0 +1,105 @@
+# Venue Capture (traitement) : exécutables autonomes pour Mac Apple Silicon et Windows x64.
+# Chaque build vérifie l'exécutable (bibliothèques + mini-alignement COLMAP) avant publication.
+# Les zips sont dans les artefacts du run (onglet Actions) ; un tag desktop-v* crée une release.
+name: Build bureau (Mac, Windows)
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "traitement/**"
+      - ".github/workflows/build-desktop.yml"
+    tags: ["desktop-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15        # Apple Silicon (arm64) : M1 à M4 et suivants
+            nom: mac-arm64
+          - os: windows-2025
+            nom: windows-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      # COLMAP CUDA officiel pour Windows : même version que pycolmap (requirements.txt)
+      COLMAP_VERSION: "4.2.1"
+      COLMAP_SHA256: "e9c5cbd84c2ea986d2e970a2473fc2d2e6b34a2cdcf5d3df2765c319a63af881"
+    defaults:
+      run:
+        shell: bash
+        working-directory: traitement
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Dépendances
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-build.txt
+          python -c "import tkinter, platform; print('Tk', tkinter.TkVersion, platform.machine())"
+
+      - name: Vérification depuis les sources
+        run: python -m vcap --verifier
+
+      - name: PyInstaller
+        run: pyinstaller --noconfirm --clean packaging/venuecapture.spec
+
+      - name: COLMAP CUDA (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          curl -sSfL -o colmap.zip "https://github.com/colmap/colmap/releases/download/${COLMAP_VERSION}/colmap-x64-windows-cuda.zip"
+          echo "${COLMAP_SHA256}  colmap.zip" | sha256sum -c -
+          7z x colmap.zip -ocolmap_tmp > /dev/null
+          # retirés : tests, symboles de débogage, moteur ONNX CUDA (350 Mo, inutile pour SIFT)
+          rm -f colmap_tmp/bin/*_test.exe colmap_tmp/bin/onnxruntime_providers_cuda.dll colmap_tmp/RUN_TESTS.bat
+          find colmap_tmp -name "*.pdb" -delete
+          cp packaging/COLMAP_LICENCE.txt colmap_tmp/
+          mv colmap_tmp dist/VenueCapture/colmap
+          du -sh dist/VenueCapture/colmap
+          rm colmap.zip
+
+      - name: Vérification de l'exécutable
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            CLI="dist/Venue Capture.app/Contents/MacOS/venuecapture-cli"
+            ls "dist/Venue Capture.app/Contents/MacOS"
+            codesign --force --deep --sign - "dist/Venue Capture.app"
+          else
+            CLI="dist/VenueCapture/venuecapture-cli.exe"
+          fi
+          "$CLI" --version
+          cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/traitement/$CLI" --verifier
+
+      - name: Paquet zip
+        run: |
+          V=$(python -c "from venuecapture.packaging_info import APP_VERSION; print(APP_VERSION)")
+          Z="VenueCapture-${V}-${{ matrix.nom }}.zip"
+          mkdir -p ../livraison
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            ditto -c -k --sequesterRsrc --keepParent "dist/Venue Capture.app" "../livraison/$Z"
+          else
+            (cd dist && 7z a -tzip -mx=5 "../../livraison/$Z" VenueCapture > /dev/null)
+          fi
+          cp packaging/LISEZMOI.txt ../livraison/
+          ls -la ../livraison
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VenueCapture-${{ matrix.nom }}
+          path: livraison/*.zip
+
+      - name: Release (tag desktop-v*)
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: livraison/*.zip
