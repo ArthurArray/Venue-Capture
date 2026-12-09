@@ -11,14 +11,17 @@ on:
 
 jobs:
   build:
-    # macos-26 n'obtient plus de machine (annulé après 15 min sans Mac, 8-9 déc.) : image la plus récente
-    runs-on: macos-latest
+    # macos-26 et macos-latest n'obtiennent plus de machine (annulés après 15 min, 8-9 déc.),
+    # alors que macos-15 tourne pour le build bureau : macos-15 + le Xcode le plus récent installé.
+    runs-on: macos-15
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
       - name: Versions
         run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
           sw_vers
           xcodebuild -version
 
