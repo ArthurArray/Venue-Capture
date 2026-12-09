@@ -1,0 +1,32 @@
+# Garde-fou de chaque PR : aucune version ne recule, aucun numéro déjà publié n'est réutilisé,
+# tout code modifié a une nouvelle version, chaque nouvelle version a son entrée de journal.
+# Règles : .github/scripts/versions.py ; marche à suivre : CLAUDE.md, RETOUR-ARRIERE.md.
+name: Garde des versions
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  garde:
+    name: Garde des versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Contrôle
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          git fetch -q origin main
+          python3 .github/scripts/versions.py garde --base "$BASE" --head "$HEAD_SHA"

@@ -1,0 +1,91 @@
+# Après un build réussi sur main : publie une GitHub Release (tag <composant>-v<version>) avec
+# les fichiers du build, si cette version n'a pas encore de release. Une release existante
+# n'est JAMAIS remplacée ni modifiée : les anciennes versions restent téléchargeables à vie
+# (les artefacts Actions, eux, expirent après 90 jours).
+name: Publier une release
+
+on:
+  workflow_run:
+    workflows: ["Build add-on Blender", "Build bureau (Mac, Windows)", "Build iOS"]
+    types: [completed]
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: publier-release
+  cancel-in-progress: false
+
+jobs:
+  publier:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      WF: ${{ github.event.workflow_run.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+
+      - name: Composant, version, tag
+        id: c
+        run: |
+          git fetch -q origin main
+          git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::$SHA n'est pas sur main"; exit 1; }
+          python3 .github/scripts/versions.py publier --workflow "$WF" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Déjà publiée ?
+        if: steps.c.outputs.deja_publiee == 'true'
+        run: |
+          echo "::notice::${{ steps.c.outputs.tag }} existe déjà : rien n'est publié ni remplacé."
+
+      - uses: actions/download-artifact@v4
+        if: steps.c.outputs.deja_publiee == 'false'
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          pattern: ${{ steps.c.outputs.artefacts }}
+          merge-multiple: true
+          path: livraison
+
+      - name: Contrôle des fichiers
+        if: steps.c.outputs.deja_publiee == 'false'
+        run: |
+          V="${{ steps.c.outputs.version }}"
+          ls -la livraison
+          n=$(ls livraison | wc -l)
+          [ "$n" -ge 1 ] || { echo "::error::aucun fichier à publier"; exit 1; }
+          for f in livraison/*; do
+            case "$(basename "$f")" in
+              *"-$V-"*|*"-$V."*) ;;
+              *) echo "::error::$f ne porte pas la version $V : publication arrêtée"; exit 1 ;;
+            esac
+          done
+          (cd livraison && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - name: Release
+        if: steps.c.outputs.deja_publiee == 'false'
+        run: |
+          T="${{ steps.c.outputs.tag }}"
+          {
+            echo "${{ steps.c.outputs.nom }} ${{ steps.c.outputs.version }}, commit ${SHA::7}."
+            echo
+            python3 .github/scripts/versions.py notes "${{ steps.c.outputs.composant }}" "${{ steps.c.outputs.version }}" \
+              || echo "(pas d'entrée de journal trouvée)"
+            echo
+            echo "Revenir à une version précédente : RETOUR-ARRIERE.md à la racine du dépôt."
+          } > notes.md
+          # gh crée la release en brouillon, envoie les fichiers, puis la publie
+          # (compatible avec les releases immuables). Refuse si le tag existe déjà.
+          gh release create "$T" livraison/* --target "$SHA" \
+            --title "${{ steps.c.outputs.nom }} ${{ steps.c.outputs.version }}" \
+            --notes-file notes.md
+          gh release view "$T" --json tagName,assets --jq '.tagName, (.assets[] | "  " + .name)'
