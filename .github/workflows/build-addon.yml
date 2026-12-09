@@ -4,6 +4,7 @@ name: Build add-on Blender
 
 on:
   push:
+    branches: ["**"]
     paths:
       - "addon/**"
       - ".github/workflows/build-addon.yml"
