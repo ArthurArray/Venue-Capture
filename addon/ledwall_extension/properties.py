@@ -50,6 +50,11 @@ class LEDWALL_PG_surface_tex(bpy.types.PropertyGroup):
     v: FloatVectorProperty(name="Axe V", size=3, unit="LENGTH")
 
 
+def _apply_fps(scene):
+    from . import lighting
+    lighting.set_fps(scene)
+
+
 class LEDWALL_PG_settings(bpy.types.PropertyGroup):
     # --- 1. Salle -----------------------------------------------------------
     photo: PointerProperty(
@@ -271,7 +276,12 @@ class LEDWALL_PG_settings(bpy.types.PropertyGroup):
                ("FONDU", "Respiration", "Montée et descente douces sur la période"),
                ("BALAYAGE", "Balayage", "Mouvement gauche-droite en huit (lyres)"),
                ("COULEUR", "Couleur", "Tour du cercle des couleurs sur la période"),
-               ("FIXE", "Fixe", "Allumé en continu")],
+               ("FIXE", "Fixe", "Allumé en continu"),
+               ("PIX_CHASE", "Chenillard pixels", "Barres LED : un segment de pixels court "
+                "le long des barres"),
+               ("PIX_FILL", "Remplissage", "Barres LED : les pixels s'allument du début à la fin"),
+               ("PIX_SCINT", "Scintillement", "Barres LED : pixels au hasard, nouveau tirage "
+                "à chaque division")],
         default="PULSE")
     fx_rate: EnumProperty(
         name="Division",
@@ -285,6 +295,20 @@ class LEDWALL_PG_settings(bpy.types.PropertyGroup):
                             description="Respiration, balayage, couleur : décalés le long "
                             "de la rangée (vague)")
     fx_amplitude: FloatProperty(name="Amplitude (°)", default=25.0, min=1.0, max=90.0)
+    fx_pix_width: FloatProperty(name="Longueur du segment", default=0.25, min=0.02, max=2.0,
+                                description="Chenillard pixels : longueur allumée, en barres")
+    loop_fps: EnumProperty(
+        name="Cadence",
+        items=[("25", "25 im/s", ""), ("30", "30 im/s", ""), ("50", "50 im/s", ""),
+               ("60", "60 im/s", "")],
+        default="50",
+        description="Cadence de travail, appliquée à la scène (refaire les effets après un "
+        "changement)",
+        update=lambda self, context: _apply_fps(context.scene))
+    halo: BoolProperty(name="Halo des LED", default=True,
+                       description="Halo (glare) autour des LED au compositing ; la photo, "
+                       "plus sombre que le seuil, n'est pas touchée")
+    halo_strength: FloatProperty(name="Force du halo", default=1.0, min=0.0, max=4.0)
 
     # --- Objets gérés -------------------------------------------------------
     room_empty: PointerProperty(name="Salle", type=bpy.types.Object, poll=_is_empty)

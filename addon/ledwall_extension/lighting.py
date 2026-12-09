@@ -31,8 +31,10 @@ FIXTURES = {
     # angle du faisceau (°), longueur du faisceau visible (m), puissance (W)
     "LYRE": {"label": "Lyre", "angle": 14.0, "beam": 9.0, "power": 3000.0},
     "PAR": {"label": "PAR", "angle": 40.0, "beam": 3.0, "power": 1200.0},
-    "BARRE": {"label": "Barre LED", "angle": 0.0, "beam": 0.0, "power": 300.0},
+    "BARRE": {"label": "Barre LED", "angle": 0.0, "beam": 0.0, "power": 150.0},
 }
+
+PIXEL_EFFECTS = ("PIX_CHASE", "PIX_FILL", "PIX_SCINT")
 
 
 # ---------------------------------------------------------------------------
@@ -211,6 +213,10 @@ def create_fixture(context, kind, location, name=None, order=0, color=(1.0, 0.85
     coll = geo.get_collection(COLL_LIGHTS, colls["root"])
     spec = FIXTURES[kind]
     name = name or spec["label"]
+    if kind == "BARRE":                     # barre LED photoréaliste (ledbars.py)
+        from . import ledbars
+        return ledbars.create_bar(context, location, (0.0, 0.0, 0.0), length=1.0,
+                                  color=color, name=name, order=order)
 
     fx = bpy.data.objects.new(name, None)
     fx.empty_display_type = "SINGLE_ARROW"
@@ -232,18 +238,11 @@ def create_fixture(context, kind, location, name=None, order=0, color=(1.0, 0.85
     fx.id_properties_ui("faisceau").update(min=0.0, max=5.0,
                                            description="Visibilité du faisceau (fumée)")
 
-    if kind == "BARRE":
-        light = bpy.data.lights.new(name + " - lampe", "AREA")
-        light.shape = "RECTANGLE"
-        light.size, light.size_y = 1.0, 0.05
-        body = bpy.data.objects.new(name + " - corps",
-                                    _bar_mesh(name + " - corps", 1.0, 0.05))
-    else:
-        light = bpy.data.lights.new(name + " - lampe", "SPOT")
-        light.spot_size = math.radians(spec["angle"])
-        light.spot_blend = 0.25
-        light.shadow_soft_size = 0.05
-        body = bpy.data.objects.new(name + " - corps", _bar_mesh(name + " - corps", 0.16, 0.16))
+    light = bpy.data.lights.new(name + " - lampe", "SPOT")
+    light.spot_size = math.radians(spec["angle"])
+    light.spot_blend = 0.25
+    light.shadow_soft_size = 0.05
+    body = bpy.data.objects.new(name + " - corps", _bar_mesh(name + " - corps", 0.16, 0.16))
     _drive(light, "energy", None, fx, "v * pw", "intensite")
     drv = light.animation_data.drivers[-1].driver
     var = drv.variables.new()
@@ -304,6 +303,12 @@ def row_positions(props, count, side, height):
 # Boucle et effets
 # ---------------------------------------------------------------------------
 
+def set_fps(scene):
+    """Cadence de travail (50 im/s par défaut) appliquée à la scène."""
+    scene.render.fps = int(scene.ledwall.loop_fps)
+    scene.render.fps_base = 1.0
+
+
 def loop_frames(scene):
     """(images de la boucle, images par temps réelles, BPM effectif)."""
     p = scene.ledwall
@@ -333,13 +338,46 @@ def _intensity(effect, b, k, n, rate, frame, fpb, offset):
     return None
 
 
-def apply_effect(scene, fxs, effect, rate, offset, amplitude):
+def is_bar(fx):
+    return fx.get("ledwall_fixture") == "BARRE" and fx.get("remplissage") is not None
+
+
+def _groups(fxs):
+    """Rang de chaque projecteur dans la rangée : les barres d'un même groupe (un portique,
+    une tranche de profondeur) partagent un rang."""
+    keys = [("g", f["groupe"]) if f.get("groupe") is not None else ("o", f.get("ordre", i))
+            for i, f in enumerate(fxs)]
+    order = {k: i for i, k in enumerate(sorted(set(keys)))}
+    return [order[k] for k in keys], len(order)
+
+
+def _pixel_values(effect, b, g, n, rate, offset, width):
+    """(remplissage, position, largeur, scintillement, graine) au temps b."""
+    t = (b / rate) % 1.0
+    if effect == "PIX_CHASE":
+        if offset:      # une seule comète qui parcourt toute la rangée, groupe après groupe
+            pos = (t * (1 + width / n) - width / (2 * n)) * n - g
+        else:
+            pos = t * (1 + width) - width / 2
+        return 0.0, pos, width, 0.0, 0.0
+    if effect == "PIX_FILL":
+        fill = min(1.0, max(0.0, t * n - g)) if offset else t
+        return fill, 0.5, 0.0, 0.0, 0.0
+    # scintillement : nouveau tirage à chaque division
+    return 1.0, 0.5, 0.0, 1.0, float(math.floor(b / rate) % 997 + 1)
+
+
+def apply_effect(scene, fxs, effect, rate, offset, amplitude, width=0.25):
     """Écrit les clés de l'effet sur la boucle. Renvoie le nombre de clés."""
+    if effect in PIXEL_EFFECTS:
+        fxs = [f for f in fxs if is_bar(f)]
+    elif effect == "BALAYAGE":
+        fxs = [f for f in fxs if not is_bar(f)]
     n_frames, fpb, _bpm = loop_frames(scene)
     start = scene.frame_start
-    n = len(fxs)
+    ranks, n = _groups(fxs)
     count = 0
-    for k, fx in enumerate(fxs):
+    for fx, k in zip(fxs, ranks):
         if effect == "BALAYAGE" and fx.get("rot_base") is None:
             fx["rot_base"] = list(fx.rotation_euler)
         for f in range(n_frames):
@@ -357,6 +395,11 @@ def apply_effect(scene, fxs, effect, rate, offset, amplitude):
                 fx.rotation_euler.y = base[1] + a * math.sin(t)             # gauche-droite
                 fx.rotation_euler.x = base[0] + 0.3 * a * math.sin(2 * t)   # en huit
                 fx.keyframe_insert("rotation_euler", frame=frame)
+            elif effect in PIXEL_EFFECTS:
+                vals = _pixel_values(effect, b, k, n, rate, offset, width)
+                for prop, val in zip(PIXEL_KEYS, vals):
+                    fx[prop] = float(val)
+                    fx.keyframe_insert(f'["{prop}"]', frame=frame)
             else:
                 v = _intensity(effect, b, k, n, rate, f, fpb, offset)
                 fx["intensite"] = float(v)
@@ -366,6 +409,10 @@ def apply_effect(scene, fxs, effect, rate, offset, amplitude):
     scene.frame_end = start + n_frames - 1
     scene.ledwall.loop_active = True
     return count
+
+
+PIXEL_KEYS = ("remplissage", "position", "largeur", "scintillement", "graine")
+PIXEL_DEFAULTS = (1.0, 0.5, 0.0, 0.0, 0.0)
 
 
 def _fcurves(ad):
@@ -391,7 +438,8 @@ def _linear(fx):
 
 def clear_effect(fx, what):
     paths = {"INTENSITE": ['["intensite"]'], "COULEUR": ['["couleur"]'],
-             "MOUVEMENT": ["rotation_euler"], "TOUT": None}[what]
+             "MOUVEMENT": ["rotation_euler"], "TOUT": None,
+             "PIXELS": [f'["{k}"]' for k in PIXEL_KEYS]}[what]
     ad = fx.animation_data
     for fc in list(_fcurves(ad)):
         if paths is None or fc.data_path in paths:
@@ -399,6 +447,9 @@ def clear_effect(fx, what):
     if what in ("MOUVEMENT", "TOUT") and fx.get("rot_base") is not None:
         fx.rotation_euler = fx["rot_base"]
         del fx["rot_base"]
+    if what in ("PIXELS", "TOUT") and is_bar(fx):
+        for k, v in zip(PIXEL_KEYS, PIXEL_DEFAULTS):
+            fx[k] = v
 
 
 def _remove_fcurve(ad, fc):
@@ -452,6 +503,7 @@ class LEDWALL_OT_add_fixture_row(bpy.types.Operator):
             return {"CANCELLED"}
         start = len(fixtures())
         made = []
+        set_fps(context.scene)
         for i, pos in enumerate(row_positions(props, self.count, self.side, self.height)):
             vertical = self.height in ("PLAFOND", "SOL")
             fx = create_fixture(context, self.kind, pos,
@@ -523,9 +575,14 @@ class LEDWALL_OT_apply_effect(bpy.types.Operator):
         if p.fx_effect in ("FONDU", "BALAYAGE", "COULEUR") and \
                 abs(p.loop_beats / rate - round(p.loop_beats / rate)) > 1e-6:
             self.report({"WARNING"}, "La période ne divise pas la boucle : raccord visible")
+        if p.fx_effect in PIXEL_EFFECTS and not any(is_bar(f) for f in fxs):
+            self.report({"ERROR"}, "Effet de pixels : il faut des barres LED")
+            return {"CANCELLED"}
         if scene.frame_start < 1:
             scene.frame_start = 1
-        apply_effect(scene, fxs, p.fx_effect, rate, p.fx_offset, p.fx_amplitude)
+        set_fps(scene)
+        apply_effect(scene, fxs, p.fx_effect, rate, p.fx_offset, p.fx_amplitude,
+                     p.fx_pix_width)
         n, _fpb, bpm = loop_frames(scene)
         msg = f"Boucle de {p.loop_beats} temps = {n} images"
         if abs(bpm - p.bpm) > 0.01:
@@ -541,7 +598,8 @@ class LEDWALL_OT_clear_effect(bpy.types.Operator):
 
     what: bpy.props.EnumProperty(
         items=[("TOUT", "Tout", ""), ("INTENSITE", "Intensité", ""), ("COULEUR", "Couleur", ""),
-               ("MOUVEMENT", "Mouvement", "")], default="TOUT")
+               ("MOUVEMENT", "Mouvement", ""), ("PIXELS", "Pixels (barres)", "")],
+        default="TOUT")
 
     def execute(self, context):
         for fx in _targets(context, context.scene.ledwall.fx_scope):

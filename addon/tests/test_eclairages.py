@@ -10,7 +10,7 @@ from ledwall_extension import geometry as geo, lighting as L
 sc = bpy.context.scene
 sc.render.engine = "CYCLES"; sc.cycles.samples = 16; sc.cycles.device = "CPU"
 sc.view_settings.view_transform = "Standard"
-sc.render.fps = 25
+sc.render.fps = 25; sc.ledwall.loop_fps = "25"
 # photo : damier gris
 N = 256; ii, jj = np.meshgrid(np.arange(N), np.arange(N))
 c = 0.25 + 0.2 * ((ii // 32 + jj // 32) % 2)

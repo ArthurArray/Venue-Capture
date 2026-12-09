@@ -33,3 +33,23 @@ Panneau « 5. Éclairages animés (BPM) » :
 4. Panneau 6, **Exporter pour Resolume** : le fichier porte le BPM et le nombre de temps
    (`contenu_led_120bpm_8temps.mp4`). Dans Resolume, régler le clip en BPM Sync sur ce
    nombre de temps : il se recale au tempo réel.
+
+## Barres LED photoréalistes et 50 im/s (0.11.0)
+- **Ajouter des barres LED** (panneau 5) : barres pixel-mappées, profilé alu en U et
+  embouts, en style « Diffusée » (diffuseur opale bombé, cœur qui vire au blanc quand la
+  barre est forte) ou « Pixels visibles » (LED apparentes). Dispositions : lignes de fuite
+  le long des arêtes (plafond, sol ou les quatre), portiques face au public, traverses au
+  plafond. Réglages : longueur d'une barre, pixels par mètre, puissance (W/m), couleur.
+- Chaque barre éclaire la prolongation par des lampes réparties sur sa longueur, qui
+  suivent le motif des pixels. Les drivers sont des expressions simples : rien à autoriser
+  à l'ouverture du fichier.
+- Effets de pixels au BPM : **chenillard pixels** (longueur du segment réglable),
+  **remplissage**, **scintillement**. « Continu sur toute la rangée » : une seule comète,
+  ou un seul remplissage, parcourt toute la ligne de fuite, du premier plan vers le fond.
+  Les barres d'un même portique ou d'une même tranche de profondeur forment un groupe :
+  le chase classique les allume ensemble.
+- **Halo des LED** : glare (Bloom) au compositing, seuil 1 : seules les LED brillent, la
+  photo n'est pas touchée. En rendu sans interface (ligne de commande), régler le
+  compositing sur CPU.
+- **Cadence** de la boucle : 50 im/s par défaut (25, 30, 60 au choix), appliquée à la scène
+  (120 BPM, 8 temps à 50 im/s = 200 images). Refaire les effets après un changement.
