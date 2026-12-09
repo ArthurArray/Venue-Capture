@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "ledwall_extension"
-version = "0.9.1"
+version = "0.11.0"
 name = "LED Wall - Agrandissement d'espace"
 tagline = "Trompe-l'oeil LED : prolonger une salle derriere le mur du fond"
 maintainer = "Outil Ledwall (prototype)"

@@ -50,6 +50,11 @@ class LEDWALL_PG_surface_tex(bpy.types.PropertyGroup):
     v: FloatVectorProperty(name="Axe V", size=3, unit="LENGTH")
 
 
+def _apply_fps(scene):
+    from . import lighting
+    lighting.set_fps(scene)
+
+
 class LEDWALL_PG_settings(bpy.types.PropertyGroup):
     # --- 1. Salle -----------------------------------------------------------
     photo: PointerProperty(
@@ -247,6 +252,63 @@ class LEDWALL_PG_settings(bpy.types.PropertyGroup):
     audience_stats: StringProperty(default="")
     audience_depths: StringProperty(default="")
     audience_advice: StringProperty(default="")
+
+    # --- Éclairages animés (BPM) -------------------------------------------
+    light_gain: FloatProperty(
+        name="Réponse à la lumière", default=1.0, min=0.0, max=5.0,
+        description="Force avec laquelle la prolongation renvoie la lumière des projecteurs",
+    )
+    bpm: FloatProperty(name="BPM de base", default=120.0, min=20.0, max=300.0, precision=1,
+                       description="Tempo de travail ; Resolume recale ensuite au BPM réel")
+    loop_beats: IntProperty(name="Boucle (temps)", default=8, min=1, max=128,
+                            description="Longueur de la boucle en temps (8 = 2 mesures en 4/4)")
+    loop_active: BoolProperty(default=False)
+    fx_scope: EnumProperty(
+        name="Projecteurs",
+        items=[("TOUS", "Tous", "Tous les projecteurs"),
+               ("SELECTION", "Sélection", "Les projecteurs sélectionnés")],
+        default="TOUS")
+    fx_effect: EnumProperty(
+        name="Effet",
+        items=[("PULSE", "Pulse", "Flash à chaque division, qui retombe"),
+               ("CHASE", "Chase", "Un projecteur après l'autre, dans l'ordre"),
+               ("STROBE", "Strobe", "Éclair d'une image à chaque division"),
+               ("FONDU", "Respiration", "Montée et descente douces sur la période"),
+               ("BALAYAGE", "Balayage", "Mouvement gauche-droite en huit (lyres)"),
+               ("COULEUR", "Couleur", "Tour du cercle des couleurs sur la période"),
+               ("FIXE", "Fixe", "Allumé en continu"),
+               ("PIX_CHASE", "Chenillard pixels", "Barres LED : un segment de pixels court "
+                "le long des barres"),
+               ("PIX_FILL", "Remplissage", "Barres LED : les pixels s'allument du début à la fin"),
+               ("PIX_SCINT", "Scintillement", "Barres LED : pixels au hasard, nouveau tirage "
+                "à chaque division")],
+        default="PULSE")
+    fx_rate: EnumProperty(
+        name="Division",
+        items=[("0.25", "1/4 temps", ""), ("0.5", "1/2 temps", ""), ("1", "1 temps", ""),
+               ("2", "2 temps", ""), ("4", "4 temps", ""), ("8", "8 temps", ""),
+               ("16", "16 temps", "")],
+        default="1",
+        description="Pas de l'effet (pulse, chase, strobe) ou période (respiration, "
+        "balayage, couleur)")
+    fx_offset: BoolProperty(name="Décaler entre projecteurs", default=True,
+                            description="Respiration, balayage, couleur : décalés le long "
+                            "de la rangée (vague)")
+    fx_amplitude: FloatProperty(name="Amplitude (°)", default=25.0, min=1.0, max=90.0)
+    fx_pix_width: FloatProperty(name="Longueur du segment", default=0.25, min=0.02, max=2.0,
+                                description="Chenillard pixels : longueur allumée, en barres")
+    loop_fps: EnumProperty(
+        name="Cadence",
+        items=[("25", "25 im/s", ""), ("30", "30 im/s", ""), ("50", "50 im/s", ""),
+               ("60", "60 im/s", "")],
+        default="50",
+        description="Cadence de travail, appliquée à la scène (refaire les effets après un "
+        "changement)",
+        update=lambda self, context: _apply_fps(context.scene))
+    halo: BoolProperty(name="Halo des LED", default=True,
+                       description="Halo (glare) autour des LED au compositing ; la photo, "
+                       "plus sombre que le seuil, n'est pas touchée")
+    halo_strength: FloatProperty(name="Force du halo", default=1.0, min=0.0, max=4.0)
 
     # --- Objets gérés -------------------------------------------------------
     room_empty: PointerProperty(name="Salle", type=bpy.types.Object, poll=_is_empty)
