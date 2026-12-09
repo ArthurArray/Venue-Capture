@@ -848,11 +848,20 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     func startRig() {
         let kind = rigKind
         let p = RigPoint(id: UUID().uuidString, name: store.nextPointName(kind), kind: kind, zone: store.zone,
-                         ends: Array(repeating: RigEnd(), count: kind == .point ? 1 : 2))
+                         ends: Array(repeating: RigEnd(), count: kind.endsCount))
         rigDraft = p
         rigEnd = 0
         store.upsert(p)
         refreshRigNodes()
+        if kind.isCote { message = kind.aide }
+    }
+
+    /// Valeur lue au télémètre pour la cote en cours (m).
+    func setRigValue(_ v: Double?) {
+        guard var p = rigDraft else { return }
+        p.valeur_m = v
+        rigDraft = p
+        store.upsert(p)
     }
 
     private func addSighting(origin: SIMD3<Float>, dir: SIMD3<Float>, hit: SIMD3<Float>?, photo: String) {
@@ -919,6 +928,10 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
 
     func finishRig() {
         guard let p = rigDraft else { return }
+        if p.kind.isCote && p.valeur_m == nil {
+            message = "Tapez la valeur lue au télémètre avant de valider \(p.name)."
+            return
+        }
         let ok = p.ends.allSatisfy { $0.ar_point != nil }
         message = ok ? "\(p.name) enregistré." : "\(p.name) enregistré, mais incomplet : ledcap tentera de le situer."
         rigDraft = nil
@@ -948,7 +961,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
                 return SIMD3(Float(a[0]), Float(a[1]), Float(a[2]))
             }
             let draft = p.id == rigDraft?.id
-            let color: UIColor = draft ? .systemYellow : .systemTeal
+            let color: UIColor = draft ? .systemYellow : (p.kind.isCote ? .systemPink : .systemTeal)
             for q in pts.compactMap({ $0 }) {
                 let dist = max(1, simd_length(q - cameraPosition))
                 let sphere = SCNSphere(radius: CGFloat(0.02 * dist))

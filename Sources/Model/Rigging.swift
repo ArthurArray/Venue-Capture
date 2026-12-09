@@ -24,11 +24,52 @@ struct RigEnd: Codable {
     var angle_deg: Double?
 }
 
-/// Point d'accroche ou IPN (poutre : deux extrémités).
+/// Point d'accroche ou IPN (poutre : deux extrémités), ou cote prise au télémètre (≥ 0.7.0) :
+/// visée(s) pour situer la cote, valeur lue au télémètre tapée à la main.
 struct RigPoint: Codable, Identifiable {
     enum Kind: String, Codable, CaseIterable {
         case point, poutre
-        var label: String { self == .point ? "Point" : "Poutre IPN" }
+        case cote_distance, cote_giron, cote_contremarche, cote_hauteur
+
+        static let reperes: [Kind] = [.point, .poutre]
+        static let cotes: [Kind] = [.cote_distance, .cote_hauteur, .cote_giron, .cote_contremarche]
+
+        var label: String {
+            switch self {
+            case .point: return "Point"
+            case .poutre: return "Poutre IPN"
+            case .cote_distance: return "Distance"
+            case .cote_giron: return "Giron"
+            case .cote_contremarche: return "Contremarche"
+            case .cote_hauteur: return "Hauteur"
+            }
+        }
+        var isCote: Bool { rawValue.hasPrefix("cote_") }
+        var endsCount: Int { (self == .poutre || self == .cote_distance) ? 2 : 1 }
+        var prefix: String {
+            switch self {
+            case .point: return "P"
+            case .poutre: return "IPN"
+            case .cote_distance: return "D"
+            case .cote_giron: return "G"
+            case .cote_contremarche: return "CM"
+            case .cote_hauteur: return "H"
+            }
+        }
+        /// Ce qu'il faut viser, puis taper.
+        var aide: String {
+            switch self {
+            case .point, .poutre: return ""
+            case .cote_distance:
+                return "Visez les deux bouts mesurés au télémètre (lignes du terrain, angles de murs…), puis tapez la distance lue."
+            case .cote_giron:
+                return "Visez le nez d'une marche du gradin mesuré, puis tapez le giron (profondeur d'un rang)."
+            case .cote_contremarche:
+                return "Visez le nez d'une marche du gradin mesuré, puis tapez la contremarche (hauteur d'un rang)."
+            case .cote_hauteur:
+                return "Visez le point mesuré (dessous de poutre, dessus de coursive…), puis tapez sa hauteur au-dessus du sol."
+            }
+        }
     }
 
     var id: String
@@ -37,6 +78,8 @@ struct RigPoint: Codable, Identifiable {
     var zone: Int
     var ends: [RigEnd]
     var note: String = ""
+    /// Valeur lue au télémètre (m), pour une cote.
+    var valeur_m: Double?
 }
 
 /// Résultat de la triangulation d'une extrémité.

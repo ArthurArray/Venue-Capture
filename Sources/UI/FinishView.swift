@@ -81,10 +81,21 @@ struct FinishView: View {
             out.append(Check(ok: true, text: "Zones : " + store.zones.map(\.name).joined(separator: ", ")
                              + (frames > 1 ? " (\(frames) repères AR, à relier par mires ou liaison)" : "")))
         }
-        if !store.points.isEmpty {
-            let complete = store.points.filter { p in p.ends.allSatisfy { $0.sightings.count >= 2 || $0.ar_point != nil } }
-            out.append(Check(ok: complete.count == store.points.count,
-                             text: "Points d'accroche : \(complete.count) / \(store.points.count) bien visés"))
+        let reps = store.points.filter { !$0.kind.isCote }
+        if !reps.isEmpty {
+            let complete = reps.filter { p in p.ends.allSatisfy { $0.sightings.count >= 2 || $0.ar_point != nil } }
+            out.append(Check(ok: complete.count == reps.count,
+                             text: "Points d'accroche : \(complete.count) / \(reps.count) bien visés"))
+        }
+        let cotes = store.points.filter { $0.kind.isCote }
+        if !cotes.isEmpty {
+            let ok = cotes.filter { p in p.valeur_m != nil && p.ends.allSatisfy { $0.sightings.count >= 1 } }
+            out.append(Check(ok: ok.count == cotes.count,
+                             text: "Cotes au télémètre : \(ok.count) / \(cotes.count) visées et saisies"))
+        } else {
+            out.append(Check(ok: true, text: "Aucune cote au télémètre : prenez-en au moins une longue (terrain, salle) "
+                             + "et le giron et la contremarche de chaque gradin, pour un modèle Depence vérifié.",
+                             info: true))
         }
         return out
     }

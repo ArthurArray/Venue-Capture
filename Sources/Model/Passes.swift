@@ -37,7 +37,7 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
         case .marche: return "Marche dans la salle"
         case .tour: return "Tour d'objet"
         case .completer: return "Compléter le lieu"
-        case .accroches: return "Points d'accroche et IPN"
+        case .accroches: return "Accroches, IPN et cotes"
         }
     }
 
@@ -77,7 +77,7 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
         case .completer:
             return "À faire en dernier, et à refaire autant de fois qu'il le faut. Les points colorés montrent ce qui est déjà modélisé : vert = modélisé, orange = à compléter (vu sous un seul angle ou de trop loin), violet = caché derrière un objet, sombre = jamais photographié. Suivez la flèche vers la zone à compléter, déplacez-vous de côté face à elle : l'app déclenche seule, seulement quand la photo apporte quelque chose. Continuez jusqu'à ce que « Lieu modélisé » atteigne l'objectif."
         case .accroches:
-            return "Visez un point d'accroche (ou une extrémité d'IPN) avec la croix et déclenchez. Déplacez-vous d'au moins 1 m sur le côté, visez le même point et déclenchez encore. Validez quand l'écart est vert."
+            return "Visez un point d'accroche (ou une extrémité d'IPN) avec la croix et déclenchez. Déplacez-vous d'au moins 1 m sur le côté, visez le même point et déclenchez encore. Validez quand l'écart est vert. Cotes au télémètre : choisissez Distance, Hauteur, Giron ou Contremarche, visez de la même façon ce que vous avez mesuré, et tapez la valeur lue ; le traitement la compare au modèle et l'impose aux gradins."
         }
     }
 

@@ -315,11 +315,17 @@ struct Crosshair: View {
     }
 }
 
-/// Visée des points d'accroche et des IPN.
+/// Visée des points d'accroche et des IPN, et des cotes prises au télémètre.
 struct RigPanel: View {
     @ObservedObject var store: CaptureStore
     @ObservedObject var controller: ARCaptureController
     @State private var name = ""
+    @State private var valeur = ""
+    @FocusState private var saisie: Bool
+
+    private func lireValeur(_ t: String) -> Double? {
+        Double(t.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -333,31 +339,71 @@ struct RigPanel: View {
                     Spacer()
                     Button("Abandonner", role: .destructive) { controller.cancelRig() }.font(.caption)
                 }
+                if p.kind.isCote {
+                    Text(p.kind.aide).font(.caption2).fixedSize(horizontal: false, vertical: true)
+                }
                 ForEach(p.ends.indices, id: \.self) { i in
                     endRow(p, i)
                 }
+                if p.kind.isCote {
+                    HStack {
+                        Text("Télémètre").font(.caption)
+                        TextField("valeur en m (ex. 28,02)", text: $valeur)
+                            .keyboardType(.decimalPad)
+                            .focused($saisie)
+                            .textFieldStyle(.roundedBorder).foregroundStyle(.primary)
+                            .frame(maxWidth: 150)
+                            .onChange(of: valeur) { t in controller.setRigValue(lireValeur(t)) }
+                            .onAppear { valeur = p.valeur_m.map { String(format: "%.3f", $0) } ?? "" }
+                        Text("m").font(.caption)
+                    }
+                }
                 HStack {
-                    if p.kind == .poutre && controller.rigEnd == 0 {
-                        Button("Extrémité B") { controller.nextRigEnd() }.buttonStyle(.bordered)
+                    if p.kind.endsCount == 2 && controller.rigEnd == 0 {
+                        Button(p.kind == .poutre ? "Extrémité B" : "2e point") { controller.nextRigEnd() }
+                            .buttonStyle(.bordered)
                     }
                     Spacer()
                     Button("Valider") {
+                        saisie = false
                         controller.renameRig(name)
                         controller.finishRig()
                     }
                     .buttonStyle(.borderedProminent)
+                    .disabled(p.kind.isCote && lireValeur(valeur) == nil)
                 }
             } else {
                 HStack {
                     Picker("Type", selection: $controller.rigKind) {
-                        ForEach(RigPoint.Kind.allCases, id: \.self) { Text($0.label).tag($0) }
+                        ForEach(RigPoint.Kind.reperes, id: \.self) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.segmented)
-                    Button("Nouveau") { controller.startRig(); name = controller.rigDraft?.name ?? "" }
-                        .buttonStyle(.borderedProminent)
+                    Button("Nouveau") {
+                        if controller.rigKind.isCote { controller.rigKind = .point }
+                        controller.startRig(); name = controller.rigDraft?.name ?? ""; valeur = ""
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
-                Text("\(store.points.count) repères : " + store.points.map(\.name).joined(separator: ", "))
+                HStack {
+                    Text("Cote au télémètre").font(.caption)
+                    ForEach(RigPoint.Kind.cotes, id: \.self) { k in
+                        Button(k.label) {
+                            controller.rigKind = k
+                            controller.startRig(); name = controller.rigDraft?.name ?? ""; valeur = ""
+                        }
+                        .buttonStyle(.bordered).font(.caption)
+                    }
+                }
+                let reps = store.points.filter { !$0.kind.isCote }
+                let cotes = store.points.filter { $0.kind.isCote }
+                Text("\(reps.count) repères : " + reps.map(\.name).joined(separator: ", "))
                     .font(.caption).lineLimit(2)
+                if !cotes.isEmpty {
+                    Text("\(cotes.count) cotes : " + cotes.map { c in
+                        c.name + (c.valeur_m.map { String(format: " %.3f m", $0) } ?? " ?")
+                    }.joined(separator: ", "))
+                    .font(.caption).lineLimit(2)
+                }
             }
         }
         .foregroundStyle(.white)
@@ -366,7 +412,8 @@ struct RigPanel: View {
     }
 
     @ViewBuilder private func endRow(_ p: RigPoint, _ i: Int) -> some View {
-        let label = p.kind == .point ? "Point" : (i == 0 ? "Extrémité A" : "Extrémité B")
+        let label = p.kind.endsCount == 1 ? (p.kind.isCote ? "Point visé" : "Point")
+            : (p.kind == .poutre ? (i == 0 ? "Extrémité A" : "Extrémité B") : (i == 0 ? "1er point" : "2e point"))
         let n = p.ends[i].sightings.count
         let t = controller.rigTriangulation(i)
         HStack {

@@ -204,7 +204,7 @@ final class CaptureStore: ObservableObject {
     }
 
     func nextPointName(_ kind: RigPoint.Kind) -> String {
-        let prefix = kind == .point ? "P" : "IPN"
+        let prefix = kind.prefix
         var n = points.filter { $0.kind == kind }.count + 1
         while points.contains(where: { $0.name == "\(prefix)\(n)" }) { n += 1 }
         return "\(prefix)\(n)"

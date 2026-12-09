@@ -1,4 +1,4 @@
-# Venue Capture — app iPhone 0.6.0
+# Venue Capture — app iPhone 0.7.0
 
 Venue Capture regroupe l'app iPhone (ce dépôt) et le traitement sur le media server
 (`ledcap`, commande `python -m ledcap`). Le paquet produit garde l'extension `.ledcap`,
@@ -7,6 +7,19 @@ lue par l'add-on Blender LED Wall. Jusqu'à la 0.2.0, l'app s'appelait « Captur
 App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
 `images/` + `capture.json` (format de capture 2), lu tel quel par `python -m ledcap`
 (ledcap-build ≥ 0.3.0 ; le format 1 de l'app 0.1 reste lu).
+
+## Nouveautés de la 0.7 (cotes au télémètre, modèle propre pour Depence)
+
+- **Cotes au télémètre**, dans la passe « Accroches, IPN et cotes » : Distance (deux points
+  visés, ex. longueur du terrain), Hauteur (un point visé : dessous de poutre, dessus de
+  coursive), Giron et Contremarche (nez d'une marche du gradin mesuré). Visez comme un point
+  d'accroche, puis tapez la valeur lue (« 28,02 »). Écrites dans `capture.json` (`points`,
+  `kind` = `cote_…`, `valeur_m`). Le bilan de fin les compte.
+- Le traitement ≥ 0.7.0 en tire le **modèle propre** (OBJ à objets nommés pour Depence :
+  murs, sol, plafond en plans, gradins en marches, allées, scène, coursives, poutres, le reste
+  en scan) et compare chaque cote au modèle : distance et hauteur à ±2 cm, giron et
+  contremarche à ±1 cm (imposés ensuite au gradin visé), écart d'échelle si plusieurs grandes
+  distances concordent. Voir `traitement/README.md`, section « Modèle propre pour Depence ».
 
 ## Nouveautés de la 0.6 (confiance : savoir dès le scan si le modèle sera fidèle)
 
