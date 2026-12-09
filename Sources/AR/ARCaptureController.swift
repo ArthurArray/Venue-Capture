@@ -1616,8 +1616,8 @@ extension ARCaptureController {
                     : String(format: "Tour %d, coursive à +%.1f m", i + 2, lv.h)
                 rows.append(row("t\(i)", label) { abs($0.position.y - eye - fy - lv.h) <= tol })
             }
-            if found.isEmpty {
-                rows.append(RingRow(id: "monter", label: "Puis montez sur une coursive (tour suivant)",
+            if found.isEmpty && levels.count == 1 && top == nil {
+                rows.append(RingRow(id: "monter", label: "Puis un tour depuis chaque coursive, s'il y en a",
                                     done: Array(repeating: false, count: n), active: active))
             }
             if let top = top, !rows.isEmpty {

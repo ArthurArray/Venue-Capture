@@ -19,10 +19,12 @@ Les documents (fiche, mires) prennent une lettre de révision (rév. A, B, C…)
 ### 2026-12-09 (lieux complexes : arène, Zénith)
 - Demande d'Arthur : un lieu n'est pas toujours une boîte (Zénith : plus de 4 murs, gradin,
   partie en arc de cercle). App iPhone 0.8.0 build 14 : type de lieu « Salle » ou
-  « Lieu complexe / arène » à la création. En lieu complexe : passes **Tours par niveau** (un tour
-  en crabe face aux tribunes depuis le bas des gradins, puis un depuis chaque coursive, et des tours
+  « Lieu complexe / arène », choisi **automatiquement** par défaut (lieu complexe sauf si la
+  préparation ne montre qu'une salle à 4 murs à angle droit). En lieu complexe : passes **Tours par
+  niveau** (en crabe face aux tribunes : un tour sur le terrain, un au bas des gradins, puis un
+  depuis chaque coursive, et des tours
   conseillés en plus quand les tribunes montent de plus de `tours_ecart_max_m` = 8 m au-dessus du
-  dernier tour : 2 tours pour l'arène de synthèse, 3 pour le Zénith), Escaliers (montée en visant
+  dernier tour : 3 tours pour l'arène de synthèse, 4 pour le Zénith), Escaliers (montée en visant
   le long des rangs), Charpente ;
   mires 6 A3 terrain + 2 A4 coursives ; bouton « Centre ici » ; couverture **par zone** (Terrain,
   Bloc n · niveau, Charpente et plafond) au lieu des faces de la boîte ; normales locales par cube
