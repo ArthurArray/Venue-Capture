@@ -65,8 +65,8 @@ final class CaptureLibrary: ObservableObject {
         captures = urls.filter { $0.hasDirectoryPath }.sorted { $0.lastPathComponent > $1.lastPathComponent }
     }
 
-    func newCapture(name: String, lidar: Bool) -> CaptureStore {
-        let store = CaptureStore(venue: name, lidar: lidar, settings: settings, sources: settingsSources)
+    func newCapture(name: String, lidar: Bool, kind: VenueKind = .salle) -> CaptureStore {
+        let store = CaptureStore(venue: name, lidar: lidar, settings: settings, sources: settingsSources, kind: kind)
         refresh()
         return store
     }
@@ -87,6 +87,12 @@ final class CaptureStore: ObservableObject {
     let sources: [String]
     let created: Date
     let resumed: Bool
+    /// Type de lieu (app ≥ 0.8.0) : salle « boîte » ou lieu complexe (arène, Zénith).
+    let venueKind: VenueKind
+    /// Lieu complexe : centre du terrain (x, z), azimut du bloc 1, repère AR, posé à la main ou non.
+    var layoutCenter: (center: SIMD2<Float>, originAz: Float, frame: Int, manual: Bool)?
+    /// Lieu complexe : zones et coursives, écrites dans capture.json (information).
+    var layoutInfo: [String: Any]?
 
     @Published private(set) var photos: [PhotoRecord] = []
     @Published var zones: [CaptureZone] = [CaptureZone(id: 0, name: "Salle")]
@@ -106,9 +112,10 @@ final class CaptureStore: ObservableObject {
     private let ioQueue = DispatchQueue(label: "capture.io")
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
-    init(venue: String, lidar: Bool, settings: CaptureSettings, sources: [String]) {
+    init(venue: String, lidar: Bool, settings: CaptureSettings, sources: [String], kind: VenueKind = .salle) {
         self.venue = venue
         self.lidar = lidar
+        self.venueKind = kind
         self.settings = settings
         self.sources = sources
         self.created = Date()
@@ -134,6 +141,12 @@ final class CaptureStore: ObservableObject {
         self.resumed = true
         venue = dict["venue"] as? String ?? folder.lastPathComponent
         lidar = dict["lidar"] as? Bool ?? false
+        let lieu = dict["lieu"] as? [String: Any]
+        venueKind = (lieu?["type"] as? String).flatMap { VenueKind(rawValue: $0) } ?? .salle
+        if let c = lieu?["centre_ar"] as? [Double], c.count == 2 {
+            layoutCenter = (SIMD2(Float(c[0]), Float(c[1])), Float(lieu?["bloc1_azimut_rad"] as? Double ?? 0),
+                            lieu?["ar_frame"] as? Int ?? 0, lieu?["centre_manuel"] as? Bool ?? false)
+        }
         created = (dict["created"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) } ?? Date()
         let dec = JSONDecoder()
         func decode<T: Decodable>(_ type: T.Type, _ obj: Any?) -> T? {
@@ -362,12 +375,26 @@ final class CaptureStore: ObservableObject {
             "current_zone": zone,
             "current_ar_frame": arFrame,
             "venue_coverage": venueCoverage ?? [String: Any](),
+            "lieu": lieuDict(),
             "ar_frames": "Chaque photo porte ar_frame : les poses d'un même repère sont cohérentes entre elles. "
                 + "Un nouveau repère commence quand le suivi est redémarré (ascenseur, reprise sans relocalisation).",
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted, .sortedKeys])
         else { return }
         try? data.write(to: folder.appendingPathComponent("capture.json"), options: .atomic)
+    }
+
+    /// Type de lieu et plan des zones (lieu complexe), pour capture.json.
+    private func lieuDict() -> [String: Any] {
+        var d: [String: Any] = ["type": venueKind.rawValue]
+        if let c = layoutCenter {
+            d["centre_ar"] = [Double(c.center.x), Double(c.center.y)]
+            d["bloc1_azimut_rad"] = Double(c.originAz)
+            d["ar_frame"] = c.frame
+            d["centre_manuel"] = c.manual
+        }
+        if let i = layoutInfo { for (k, v) in i { d[k] = v } }
+        return d
     }
 
     /// Zip du dossier de capture, pour AirDrop ou l'app Fichiers.

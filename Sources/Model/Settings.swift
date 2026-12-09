@@ -142,6 +142,29 @@ struct CaptureSettings: Codable {
     var volumes: Volumes
     var modele: Modele
     var niveaux: Niveaux
+    var lieu_complexe: LieuComplexe
+
+    /// Lieu complexe (arène, Zénith) : couverture par bloc et par niveau, passes du protocole (app ≥ 0.8.0).
+    struct LieuComplexe: Codable {
+        var secteurs: Int
+        var noms_secteurs: [String]
+        var zone_cubes_min: Int
+        var coursive_hauteur_min_m: Double
+        var coursive_surface_min_m2: Double
+        var coursive_largeur_min_m: Double
+        var niveaux_regroupement_m: Double
+        var charpente_epaisseur_m: Double
+        var charpente_au_dessus_coursive_m: Double
+        var enveloppe_marge_m: Double
+        var enveloppe_secteur_deg: Double
+        var normales_points_min: Int
+        var normales_planeite_max: Double
+        var terrain_visee_haute_deg: Double
+        var face_cos_min: Double
+        var escalier_denivele_min_m: Double
+        var long_des_rangs_cos_max: Double
+        var charpente_visee_min_deg: Double
+    }
 
     /// Lieux sur plusieurs hauteurs : escaliers, gradins, fosse, balcons (app ≥ 0.6.0).
     struct Niveaux: Codable {

@@ -47,6 +47,18 @@ struct FinishView: View {
                 + ". Passe « Compléter le lieu »."
         }
         out.append(Check(ok: vs.progress >= goal, text: venueText))
+        // lieu complexe : zones en retard (terrain, blocs × niveaux, charpente)
+        if store.venueKind == .complexe {
+            let lateZones = controller.zoneStats.filter { $0.progress < goal }
+            out.append(Check(ok: lateZones.isEmpty && !controller.zoneStats.isEmpty,
+                             text: controller.zoneStats.isEmpty ? "Zones : aucune encore (centre du terrain non situé)"
+                                : lateZones.isEmpty ? "Toutes les zones (\(controller.zoneStats.count)) atteignent l'objectif"
+                                : "Zones à compléter : " + lateZones.map { "\($0.name) \(Int($0.progress * 100)) %" }
+                                    .joined(separator: ", ")))
+            for p in [CapturePass.terrain, .escaliers, .coursives, .charpente] where store.count(p) == 0 {
+                out.append(Check(ok: false, text: "Passe « \(p.title) » : aucune photo"))
+            }
+        }
         // confiance : ce que le traitement pourra vraiment mesurer
         let target = s.modele.precision_cible_mm
         if let m = vs.sigmaMedianMm {

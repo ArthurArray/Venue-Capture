@@ -67,6 +67,19 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     @Published var aimGain = 0
     @Published var photosLeftEstimate: Int?
     @Published var floorShots = 0
+    // Lieu complexe (arène, Zénith), app ≥ 0.8.0
+    let venueKind: VenueKind
+    /// Avancement par zone : terrain, blocs × niveaux, charpente.
+    @Published var zoneStats: [VenueZoneStat] = []
+    /// Zone choisie par l'opérateur : la flèche ne vise qu'elle (nil : la plus intéressante).
+    @Published var focusZone: VenueZoneKey?
+    /// Lignes d'avancement des passes Terrain, Escaliers, Coursives, Charpente.
+    @Published var ringRows: [RingRow] = []
+    /// Plan courant (centre, blocs, niveaux), pour la carte.
+    @Published var layout: VenueLayout?
+    /// Photos des passes du protocole « lieu complexe » dans le repère courant.
+    private var complexShots: [ComplexShot] = []
+    private var lastReclassify: TimeInterval = 0
 
     private var coverages: [UUID: SurfaceCoverage] = [:]
     private var overlays: [UUID: SCNNode] = [:]
@@ -116,7 +129,9 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         self.rules = CoverageRules(store.settings)
         self.autoCapture = store.settings.declenchement.auto_par_defaut
         self.venue = VenueCoverage(rules: VenueRules(store.settings))
+        self.venueKind = store.venueKind
         super.init()
+        if venueKind == .complexe { venue.complexRules = store.settings.lieu_complexe }
         store.room = room
         sceneView.session.delegate = self
         sceneView.automaticallyUpdatesLighting = false
@@ -239,6 +254,10 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         surfacesFound = 0
         tourObject = nil
         venue.reset()
+        layout = nil
+        venue.layout = nil
+        zoneStats = []
+        focusZone = nil
         trackingJumps = 0
         detailByFile = [:]
         repriseZones = 0
@@ -494,7 +513,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         // après un saut du suivi, attendre qu'il se stabilise
         guard now - lastJumpTime > settings.niveaux.pause_apres_saut_s else { return false }
         // raccord entre niveaux : une photo à chaque changement de hauteur (escalier, gradins)
-        if [.liaison, .marche, .completer].contains(pass), let last = lastShotTransform,
+        if [.liaison, .marche, .completer].contains(pass) || pass.isComplexWalk, let last = lastShotTransform,
            abs(camera.transform.columns.3.y - last.columns.3.y) >= Float(settings.niveaux.raccord_vertical_m) {
             return true
         }
@@ -524,7 +543,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
                 || Self.angleDeg(last, camera.transform) >= Float(m.angle_min_deg)
         }
         guard let last = lastShotTransform else { return true }
-        if pass == .marche {
+        if pass == .marche || pass.isComplexWalk {
             let v = settings.volumes
             let t = camera.transform
             if Self.angleDeg(last, t) >= Float(v.marche_angle_deg) { return true }
@@ -740,7 +759,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             tourSector = nil
             tourAimOK = false
         }
-        if pass == .marche {
+        if pass == .marche || pass.isComplexWalk {
             walkPosition = SIMD2(c.x, c.z)
             walkHeading = atan2(-t.columns.2.x, -t.columns.2.z)
         }
@@ -758,7 +777,11 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
                 message = "\(o.name) : tour complet. Touchez l'objet suivant."
             }
         }
-        if pass == .marche || pass == .liaison || pass == .tour {
+        if pass.isComplexWalk {
+            let fwd = -SIMD3(t.columns.2.x, t.columns.2.y, t.columns.2.z)
+            complexShots.append(ComplexShot(pass: pass, position: c, forward: fwd, pitchDeg: pitch))
+        }
+        if pass == .marche || pass == .liaison || pass == .tour || pass.isComplexWalk {
             let cell = Float(max(0.2, settings.volumes.marche_cellule_m))
             walkCells.insert(SIMD2(Int32(floor(c.x / cell)), Int32(floor(c.z / cell))))
             if pitch >= Float(settings.volumes.marche_plafond_deg) { ceilingShots += 1 }
@@ -771,6 +794,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         walkCells = []
         ceilingShots = 0
         floorShots = 0
+        complexShots = []
         if var o = tourObject { o.filled = []; tourObject = o }
         for r in store.photos(inFrame: store.arFrame) {
             guard let pass = CapturePass(rawValue: r.pass), r.ar_transform.count == 4 else { continue }
@@ -847,7 +871,14 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
 
     func startRig() {
         let kind = rigKind
-        let p = RigPoint(id: UUID().uuidString, name: store.nextPointName(kind), kind: kind, zone: store.zone,
+        var name = store.nextPointName(kind)
+        // lieu complexe : la cote porte le bloc visé (« Bloc 3 · niveau bas · G1 »)
+        if kind.isCote, let l = layout {
+            let p = centerHit() ?? cameraPosition
+            let z = l.zone(of: p, part: venue.classify(p))
+            name = "\(l.name(z)) · \(name)"
+        }
+        let p = RigPoint(id: UUID().uuidString, name: name, kind: kind, zone: store.zone,
                          ends: Array(repeating: RigEnd(), count: kind.endsCount))
         rigDraft = p
         rigEnd = 0
@@ -1039,14 +1070,26 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
                 .map { $0.centerWorld.y }.max()
             venue.walls = coverages.values.filter { $0.isVertical && $0.extentW * $0.extentH > 2 }
                 .map { ($0.centerWorld, $0.normalWorld) }
+            updateLayout()
             venue.reclassify()
+            lastReclassify = lastVenueTime
+        } else if venueKind == .complexe, lastVenueTime - lastReclassify > 5 {
+            // pourtour et niveaux bougent au fil de la découverte du lieu
+            updateLayout()
+            venue.reclassify()
+            lastReclassify = lastVenueTime
         }
         let s = venue.summary()
         venueSummary = s
         let m = settings.modele
         venueMap = venue.topMap(cell: Float(max(0.25, m.carte_cellule_m)))
         cameraXZ = SIMD2(cameraPosition.x, cameraPosition.z)
-        if let target = venue.nextTarget(from: cameraPosition, cell: Float(max(0.5, m.cible_cellule_m))),
+        if venueKind == .complexe {
+            zoneStats = venue.zoneStats()
+            if let f = focusZone, !zoneStats.contains(where: { $0.key == f }) { focusZone = nil }
+            ringRows = computeRingRows()
+        }
+        if let target = venue.nextTarget(from: cameraPosition, cell: Float(max(0.5, m.cible_cellule_m)), zone: focusZone),
            let cam = latestCamera {
             let p = target.0
             targetXZ = SIMD2(p.x, p.z)
@@ -1091,6 +1134,10 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             "precision_atteinte_pct": (s.precisionOkPct * 1000).rounded() / 10,
             "precision_cible_mm": settings.modele.precision_cible_mm,
             "reprise": ["zones": repriseZones, "cubes": s.redoTotal, "cubes_faits": s.redoOk],
+            "lieu_type": venueKind.rawValue,
+            "par_zone": zoneStats.map { z -> [String: Any] in
+                ["nom": z.name, "cubes": z.total, "pct": (z.progress * 1000).rounded() / 10]
+            },
         ]
         refreshCloud()
     }
@@ -1099,6 +1146,10 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     var venueAdvice: String {
         let s = venueSummary
         let goal = settings.modele.objectif_pct / 100
+        if venueKind == .complexe, s.total >= 200, s.redoOk >= s.redoTotal, s.progress < goal,
+           let a = complexAdvice(goal: goal) {
+            return a
+        }
         if s.total < 200 {
             return "Balayez lentement le lieu entier (sol, murs, plafond, gradins) pour que l'app découvre la matière."
         }
@@ -1135,7 +1186,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     /// Nuage de points coloré : l'état de chaque voxel, dans l'image.
     private func refreshCloud() {
         let m = settings.modele
-        let shown: [CapturePass] = [.liaison, .entree, .marche, .tour, .completer]
+        let shown: [CapturePass] = [.liaison, .entree, .marche, .tour, .completer, .terrain, .escaliers, .coursives, .charpente]
         let show = m.afficher_nuage && shown.contains(pass)
         guard show else {
             cloudRoot.childNodes.forEach { $0.removeFromParentNode() }
@@ -1338,5 +1389,188 @@ struct TourObject {
     /// Part des secteurs remplis pour le tour bas (0) ou haut (1).
     func progress(_ tier: Int) -> Double {
         Double(filled.filter { $0 / sectors == tier }.count) / Double(sectors)
+    }
+}
+
+/// Photo d'une passe du protocole « lieu complexe » (repère AR courant).
+struct ComplexShot {
+    let pass: CapturePass
+    let position: SIMD3<Float>
+    let forward: SIMD3<Float>
+    let pitchDeg: Float
+}
+
+/// Ligne d'avancement d'une passe du lieu complexe : une case par bloc.
+struct RingRow: Identifiable {
+    let id: String
+    let label: String
+    /// Bloc fait, pour chaque secteur.
+    let done: [Bool]
+    /// Secteur où il y a des tribunes (les autres sont grisés).
+    let active: [Bool]
+    var doneCount: Int { zip(done, active).filter { $0.0 && $0.1 }.count }
+    var activeCount: Int { active.filter { $0 }.count }
+}
+
+// MARK: Lieu complexe (arène, Zénith), app ≥ 0.8.0
+
+extension ARCaptureController {
+    /// Centre, blocs et niveaux du lieu, d'après ce que l'AR a vu et les photos des passes.
+    fileprivate func updateLayout() {
+        guard venueKind == .complexe else { return }
+        let lc = settings.lieu_complexe
+        var l = layout ?? VenueLayout(center: SIMD2(0, 0), sectors: max(3, lc.secteurs))
+        l.sectors = max(3, lc.secteurs)
+        l.names = lc.noms_secteurs
+        l.floorY = venue.floorY
+        l.ceilingY = venue.ceilingY
+        l.charpenteDepth = Float(lc.charpente_epaisseur_m)
+        l.charpenteAboveWalkway = Float(lc.charpente_au_dessus_coursive_m)
+        if let c = store.layoutCenter, c.frame == store.arFrame, c.manual {
+            l.center = c.center
+            l.originAz = c.originAz
+            l.manualCenter = true
+        } else {
+            // centre du terrain : milieu du sol principal vu par l'AR, sinon le plus grand plan
+            // horizontal, sinon le milieu des prises de vue
+            l.manualCenter = false
+            if let c = venue.floorCenter(minVoxels: 40) {
+                l.center = c
+            } else if let f = coverages.values.filter({ !$0.isVertical && $0.facingDown != true })
+                        .max(by: { $0.extentW * $0.extentH < $1.extentW * $1.extentH }), f.extentW * f.extentH >= 4 {
+                l.center = SIMD2(f.centerWorld.x, f.centerWorld.z)
+            } else if !frameCameras.isEmpty {
+                let sum = frameCameras.reduce(SIMD2<Float>(0, 0)) { $0 + SIMD2($1.position.x, $1.position.z) }
+                l.center = sum / Float(frameCameras.count)
+            } else {
+                return
+            }
+            store.layoutCenter = (l.center, l.originAz, store.arFrame, false)
+        }
+        // coursives : grands plans horizontaux larges (pas une marche de gradin) au-dessus du sol,
+        // et hauteur du sol sous les photos de la passe Coursives
+        if let fy = venue.floorY {
+            let hMin = fy + Float(lc.coursive_hauteur_min_m)
+            var ys: [Float] = []
+            for c in coverages.values where !c.isVertical && c.facingDown != true {
+                guard c.extentW * c.extentH >= Float(lc.coursive_surface_min_m2),
+                      min(c.extentW, c.extentH) >= Float(lc.coursive_largeur_min_m),
+                      c.centerWorld.y > hMin else { continue }
+                ys.append(c.centerWorld.y)
+            }
+            let eye = Float(settings.passes.hauteur_oeil_m)
+            for sh in complexShots where sh.pass == .coursives && sh.position.y - eye > hMin {
+                ys.append(sh.position.y - eye)
+            }
+            l.walkwaysY = VenueLayout.clusterHeights(ys, tolerance: Float(lc.niveaux_regroupement_m))
+        }
+        layout = l
+        venue.layout = l
+        store.layoutInfo = [
+            "secteurs": l.sectors,
+            "noms_secteurs": l.names,
+            "coursives_y_ar": l.walkwaysY.map { Double($0) },
+            "sol_y_ar": l.floorY.map { Double($0) as Any } ?? NSNull(),
+            "zones": zoneStats.map { z -> [String: Any] in
+                let c = z.centroid
+                return ["nom": z.name, "cubes": z.total, "modelises": z.ok,
+                        "centre_ar": [Double(c.x), Double(c.y), Double(c.z)]]
+            },
+        ]
+    }
+
+    /// « Centre ici » : le centre du terrain est sous le téléphone, le bloc 1 droit devant.
+    func setCenterHere() {
+        guard let t = latestCamera?.transform else { return }
+        let fwd = -SIMD3(t.columns.2.x, 0, t.columns.2.z)
+        let az: Float = simd_length(fwd) > 1e-3 ? atan2(fwd.x, -fwd.z) : 0
+        store.layoutCenter = (SIMD2(cameraPosition.x, cameraPosition.z), az, store.arFrame, true)
+        updateLayout()
+        venue.reclassify()
+        refreshVenue()
+        store.writeJSON()
+        message = "Centre posé. Bloc 1 : droit devant vous ; les numéros tournent vers la droite, vu de dessus."
+    }
+
+    /// Avancement de la passe en cours (Terrain, Escaliers, Coursives, Charpente), bloc par bloc.
+    fileprivate func computeRingRows() -> [RingRow] {
+        guard pass.isComplexWalk, let l = layout else { return [] }
+        let lc = settings.lieu_complexe
+        let n = l.sectors
+        let blocs = Set(zoneStats.filter { $0.key.kind == .bloc }.map { $0.key.sector })
+        let active = (0..<n).map { blocs.isEmpty || blocs.contains($0) }
+        let shots = complexShots.filter { $0.pass == pass }
+        func horiz(_ v: SIMD3<Float>) -> SIMD2<Float>? {
+            let h = SIMD2(v.x, v.z)
+            return simd_length(h) > 1e-3 ? simd_normalize(h) : nil
+        }
+        func row(_ id: String, _ label: String, _ pick: (ComplexShot) -> Bool) -> RingRow {
+            var done = Array(repeating: false, count: n)
+            for s in shots where pick(s) { done[l.sector(s.position)] = true }
+            return RingRow(id: id, label: label, done: done, active: active)
+        }
+        let faceCos = Float(lc.face_cos_min)
+        switch pass {
+        case .terrain:
+            let outward: (ComplexShot) -> Bool = { s in
+                guard let r = l.radial(s.position), let f = horiz(s.forward) else { return false }
+                return simd_dot(r, f) >= faceCos
+            }
+            let high = Float(lc.terrain_visee_haute_deg)
+            return [row("bas", "Visée basse (1ers rangs)") { outward($0) && $0.pitchDeg < high },
+                    row("haut", "Visée haute (haut des tribunes)") { outward($0) && $0.pitchDeg >= high }]
+        case .escaliers:
+            var lo = Array(repeating: Float.infinity, count: n), hi = Array(repeating: -Float.infinity, count: n)
+            for s in shots {
+                let k = l.sector(s.position)
+                lo[k] = min(lo[k], s.position.y)
+                hi[k] = max(hi[k], s.position.y)
+            }
+            let climb = (0..<n).map { hi[$0] - lo[$0] >= Float(lc.escalier_denivele_min_m) }
+            let along = row("rangs", "Visées le long des rangs") { s in
+                guard let r = l.radial(s.position), let f = horiz(s.forward) else { return false }
+                return abs(simd_dot(r, f)) <= Float(lc.long_des_rangs_cos_max) && abs(s.pitchDeg) < 35
+            }
+            return [RingRow(id: "montee", label: "Escalier monté (≥ \(String(format: "%.0f", lc.escalier_denivele_min_m)) m)",
+                            done: climb, active: active), along]
+        case .coursives:
+            let eye = Float(settings.passes.hauteur_oeil_m)
+            let fy = l.floorY ?? (shots.map { $0.position.y }.min() ?? 0) - eye
+            let levels = VenueLayout.clusterHeights(shots.map { $0.position.y - eye }
+                                                        .filter { $0 > fy + Float(lc.coursive_hauteur_min_m) },
+                                                    tolerance: Float(lc.niveaux_regroupement_m))
+            if levels.isEmpty {
+                return [RingRow(id: "c0", label: "Montez sur une coursive", done: Array(repeating: false, count: n),
+                                active: active)]
+            }
+            return levels.enumerated().map { (i, y) -> RingRow in
+                row("c\(i)", String(format: "Coursive à +%.1f m", y - fy)) {
+                    abs($0.position.y - eye - y) <= Float(lc.niveaux_regroupement_m)
+                }
+            }
+        case .charpente:
+            return [row("charpente", "Charpente vue d'en dessous") { $0.pitchDeg >= Float(lc.charpente_visee_min_deg) }]
+        default:
+            return []
+        }
+    }
+
+    /// Conseil par zone : la zone la plus en retard, et comment la compléter.
+    fileprivate func complexAdvice(goal: Double) -> String? {
+        let late = zoneStats.filter { $0.progress < goal && $0.total >= 30 }
+        let z = focusZone.flatMap { f in zoneStats.first { $0.key == f } } ?? late.min { $0.progress < $1.progress }
+        guard let z = z else { return nil }
+        let pct = "\(z.name) : \(Int(z.progress * 100)) %."
+        switch z.key.kind {
+        case .terrain:
+            return "\(pct) Longez les lignes en crabe en visant le sol, puis le pied des tribunes (passe Terrain)."
+        case .charpente:
+            return "\(pct) Depuis la coursive la plus haute, visez vers le haut en faisant un pas de côté entre deux photos (passe Charpente)."
+        case .bloc:
+            if z.key.level == 0 {
+                return "\(pct) Faites face à ce bloc depuis le terrain (visée basse puis haute), puis montez son escalier en visant le long des rangs. Touchez une zone pour que la flèche la vise."
+            }
+            return "\(pct) Longez la coursive de ce niveau face au bloc, puis montez son escalier en visant le long des rangs. Touchez une zone pour que la flèche la vise."
+        }
     }
 }
