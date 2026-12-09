@@ -1,11 +1,13 @@
-# Venue Capture — traitement (ledcap-build 0.5.0)
+# Venue Capture — traitement (moteur vcap 0.8.0)
 
-Transforme les photos d'un lieu en paquet `.ledcap` pour l'add-on Blender LED Wall (≥ 0.2.0),
+Transforme les photos d'un lieu en paquet `.vcap` pour l'add-on Blender LED Wall,
 et en maillage du lieu entier (OBJ, glTF ; FBX via Blender) pour le stage design.
 
 Venue Capture = l'app iPhone (dépôt GitHub de l'app) + ce traitement. Le module Python
-garde le nom `ledcap` et le paquet produit l'extension `.ledcap`, lue par l'add-on Blender ;
-`python -m venuecapture` est un alias de `python -m ledcap`.
+s'appelle `vcap` et le paquet produit a l'extension `.vcap`, lue par l'add-on Blender (≥ 0.9.1) ;
+`python -m venuecapture` est un alias de `python -m vcap`. Jusqu'à la 0.7.0, le moteur s'appelait
+« ledcap » : les anciens paquets `.ledcap`, l'ancien `ledcap.toml` d'un lieu et la variable
+`LEDCAP_GARDER_CONTROLE` restent lus.
 
 ## Application bureau (Mac Apple Silicon, Windows)
 Exécutables autonomes, sans Python : zips produits par le workflow « Build bureau » (onglet
@@ -16,7 +18,7 @@ Compiler soi-même : `pip install -r requirements-build.txt` puis `pyinstaller p
 
 GPU sous Windows : pycolmap n'a pas CUDA sous Windows ; la version Windows embarque donc COLMAP
 CUDA officiel (`colmap/bin/colmap.exe`, même version que pycolmap) pour l'extraction et
-l'appariement sur la carte NVIDIA (`ledcap/colmap_exe.py`). Sans carte NVIDIA, ou si colmap.exe
+l'appariement sur la carte NVIDIA (`vcap/colmap_exe.py`). Sans carte NVIDIA, ou si colmap.exe
 échoue, tout repasse sur le processeur. Depuis les sources : `VENUECAPTURE_COLMAP=chemin\colmap.exe`
 ou `[alignement] colmap_exe = "…"`.
 
@@ -24,8 +26,8 @@ ou `[alignement] colmap_exe = "…"`.
     python -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 ## Utilisation
-    python -m ledcap <dossier_du_lieu> -o lieu.ledcap [--config atelier.toml] [--work travail/]
-    python -m ledcap <dossier_du_lieu> -o x --afficher-reglages     # réglages retenus
+    python -m vcap <dossier_du_lieu> -o lieu.vcap [--config atelier.toml] [--work travail/]
+    python -m vcap <dossier_du_lieu> -o x --afficher-reglages     # réglages retenus
     python tools/mires_pdf.py sortie/ --format A3                   # mires à imprimer
 
 `--work` garde l'alignement : relancer avec d'autres réglages de textures ne refait pas COLMAP.
@@ -47,7 +49,7 @@ trouvé par les plans dominants du nuage (sol, plafond, murs) et le paquet conti
 entier (`content: "lieu"`, `led_wall: null`, pas de textures de bandes).
 
 Pour choisir le mur plus tard, sans refaire de capture : `--photo-maitresse img_042.jpg`
-(ou `[lieu] photo_maitresse` dans `ledcap.toml`). La photo choisie, prise de niveau et face
+(ou `[lieu] photo_maitresse` dans `vcap.toml`). La photo choisie, prise de niveau et face
 au futur mur, devient la photo maîtresse ; les textures des murs sont calculées avec toutes
 les photos alignées. On peut aussi reprendre la capture dans l'app et faire la photo
 maîtresse une fois le mur connu.
@@ -109,9 +111,9 @@ attendue) est comparé au modèle : part de la surface des cubes verts réelleme
 Réglages : `[controle_fidelite]` de `defaults.toml`.
 
 ## Contrôle rapide sur place (0.6)
-Avant de quitter le lieu, sur le MacBook : `python -m ledcap <dossier> -o controle.ledcap --rapide`
+Avant de quitter le lieu, sur le MacBook : `python -m vcap <dossier> -o controle.vcap --rapide`
 (appli bureau : bouton « Contrôle rapide sur place »). Même chaîne que le traitement complet,
-allégée (`ledcap/rapide.toml` : appariement guidé par les poses AR dès 60 photos, modèle détaillé
+allégée (`vcap/rapide.toml` : appariement guidé par les poses AR dès 60 photos, modèle détaillé
 grossier, pas de boîte texturée ni de photos témoins), dans `<travail>/rapide`. Le journal se
 termine par un bilan : photos alignées, zones ou repères AR non reliés, verdict, les plus grandes
 zones à reprendre (position en mètres depuis le mur d'entrée) et `controle_reprise.json` à
@@ -148,7 +150,7 @@ distances de plus de 5 m concordent, l'écart d'échelle du modèle est annoncé
 Refaire le modèle propre d'un paquet existant, par exemple avec des cotes prises au télémètre :
 
 ```
-python -m ledcap --modele-propre lieu.ledcap --config cotes.toml [--dans-paquet] [-o dossier]
+python -m vcap --modele-propre lieu.vcap --config cotes.toml [--dans-paquet] [-o dossier]
 ```
 
 avec, dans `cotes.toml` :
@@ -164,7 +166,7 @@ Essai : `python tests/propre_test.py` (arène d'essai construite sans rendu, vé
 
 ## Plan coté (facultatif)
 Un plan vu de dessus (PDF, PNG ou JPG ; un DWG s'exporte d'abord en PDF) recale l'échelle sur
-ses cotes et se retrouve posé au sol dans Blender. Dans le `ledcap.toml` du lieu :
+ses cotes et se retrouve posé au sol dans Blender. Dans le `vcap.toml` du lieu :
 
     [plan]
     fichier = "plan.pdf"
@@ -182,24 +184,24 @@ Les masques de personnes de l'app (0.2) sont appliqués : zones ignorées par l'
 par les textures (`[personnes]`). Le rapport prévient si la photo maîtresse en contient.
 
 ## Réglages
-Tous les seuils sont dans `ledcap/defaults.toml`, commentés. Ne pas modifier ce fichier :
-mettre les valeurs à changer dans `ledcap.toml` à la racine du dossier du lieu, ou dans un
+Tous les seuils sont dans `vcap/defaults.toml`, commentés. Ne pas modifier ce fichier :
+mettre les valeurs à changer dans `vcap.toml` à la racine du dossier du lieu, ou dans un
 fichier passé par `--config`. Les réglages utilisés sont recopiés dans le manifeste du paquet.
 
 ## Organisation du code
 | Fichier | Rôle |
 | --- | --- |
-| `ledcap/__init__.py` | numéros de version (logiciel, format) |
-| `ledcap/defaults.toml` | tous les réglages par défaut |
-| `ledcap/config.py` | fusion des réglages |
-| `ledcap/dossier.py` | lecture de la capture (mode app ou mode dossiers), préparation des photos |
-| `ledcap/plan.py` | plan coté : échelle, pose au sol |
-| `ledcap/ar.py` | poses AR de l'app : recalage, paires guidées, points d'accroche |
-| `ledcap/colmap_exe.py` | calcul GPU par COLMAP CUDA (colmap.exe) quand pycolmap n'a pas CUDA |
-| `ledcap/pipeline.py` | alignement, échelle, repère, géométrie, textures, export, rapport |
-| `ledcap/confiance.py` | contrôle de fidélité (0.6) : confiance des sommets, trous, points de contrôle, photos témoins, verdict, reprise |
-| `ledcap/dense.py` | modèle détaillé : profondeurs, fusion, maillage, plans, texture, versions |
-| `ledcap/propre.py` | modèle propre (0.7) : enveloppe, gradins paramétriques, plateformes, accroches, écarts au scan, export Depence |
+| `vcap/__init__.py` | numéros de version (logiciel, format) |
+| `vcap/defaults.toml` | tous les réglages par défaut |
+| `vcap/config.py` | fusion des réglages |
+| `vcap/dossier.py` | lecture de la capture (mode app ou mode dossiers), préparation des photos |
+| `vcap/plan.py` | plan coté : échelle, pose au sol |
+| `vcap/ar.py` | poses AR de l'app : recalage, paires guidées, points d'accroche |
+| `vcap/colmap_exe.py` | calcul GPU par COLMAP CUDA (colmap.exe) quand pycolmap n'a pas CUDA |
+| `vcap/pipeline.py` | alignement, échelle, repère, géométrie, textures, export, rapport |
+| `vcap/confiance.py` | contrôle de fidélité (0.6) : confiance des sommets, trous, points de contrôle, photos témoins, verdict, reprise |
+| `vcap/dense.py` | modèle détaillé : profondeurs, fusion, maillage, plans, texture, versions |
+| `vcap/propre.py` | modèle propre (0.7) : enveloppe, gradins paramétriques, plateformes, accroches, écarts au scan, export Depence |
 | `tools/mires_pdf.py` | mires ChArUco à imprimer |
 | `tests/` | salle de synthèse (volumes et LiDAR simulé : `SYNTH_VOLUMES=1 SYNTH_LIDAR=1`), poses AR simulées (`ajout_ar.py`), fidélité géométrique (`fidelite.py`), confiance annoncée contre erreur réelle (`confiance_verite.py`), règles de couverture de l'app rejouées (`simu_app_confiance.py`), arène d'essai du modèle propre (`synth_propre.py`, `propre_test.py`), tests de bout en bout |
 

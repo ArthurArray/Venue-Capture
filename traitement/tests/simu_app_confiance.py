@@ -1,6 +1,6 @@
 """Ce que l'app iPhone 0.6.0 aurait affiché, comparé à ce que le traitement a réellement obtenu.
 
-Usage : python simu_app_confiance.py <dossier_synthese> <maillage_reconstruit.obj | paquet.ledcap>
+Usage : python simu_app_confiance.py <dossier_synthese> <maillage_reconstruit.obj | paquet.vcap>
 
 Reproduit les règles de la couverture 3D de l'app (VenueCoverage.swift : cubes de 25 cm,
 bonnes vues ≤ 8 mm/px, 2 vues écartées de 10°, précision attendue ≤ 2 cm, détail de l'image
@@ -59,7 +59,7 @@ def detail_grid(gray, cols=32, rows=24, avg=12):
 
 
 def mesh_of(path):
-    if path.endswith(".ledcap"):
+    if path.endswith(".vcap"):
         d = tempfile.mkdtemp()
         with zipfile.ZipFile(path) as z:
             z.extractall(d)

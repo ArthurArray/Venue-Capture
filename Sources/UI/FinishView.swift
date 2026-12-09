@@ -21,7 +21,7 @@ struct FinishView: View {
         var out: [Check] = []
         let led = controller.room.isDefined
         out.append(led ? Check(ok: true, text: "Mur LED désigné")
-                       : Check(ok: true, text: "Mur LED : à choisir plus tard (photo face au futur mur, puis ledcap --photo-maitresse). Sans lui : lieu entier seulement.", info: true))
+                       : Check(ok: true, text: "Mur LED : à choisir plus tard (photo face au futur mur, puis champ « Photo maîtresse » de Venue Capture sur le Mac). Sans lui : lieu entier seulement.", info: true))
         let minScale = s.mires.photos_min_par_mire * s.mires.mires.count
         out.append(Check(ok: store.count(.echelle) >= minScale,
                          text: "Échelle : \(store.count(.echelle)) / \(minScale) photos de mires"))
@@ -126,7 +126,7 @@ struct FinishView: View {
                         }
                         .disabled(zipping)
                     }
-                    Text("Sur le Mac ou le media server : python -m ledcap <dossier> -o lieu.ledcap")
+                    Text("Sur le Mac ou le media server : application Venue Capture, ou python -m vcap <dossier> -o lieu.vcap")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

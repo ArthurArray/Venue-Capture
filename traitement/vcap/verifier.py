@@ -90,7 +90,7 @@ def verifier():
     from . import FORMAT_VERSION, __version__
 
     t0 = time.time()
-    print(f"[verif] ledcap-build {__version__}, format .ledcap {FORMAT_VERSION}", flush=True)
+    print(f"[verif] vcap {__version__}, format .vcap {FORMAT_VERSION}", flush=True)
     print(f"[verif] {platform.system()} {platform.release()} {platform.machine()}, "
           f"Python {platform.python_version()}, "
           f"{'exécutable autonome' if getattr(sys, 'frozen', False) else 'environnement Python'}", flush=True)

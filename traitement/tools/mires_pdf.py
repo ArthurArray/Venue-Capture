@@ -2,7 +2,7 @@
 
 Usage : python mires_pdf.py <dossier_sortie> [--format A3|A4]
 Les valeurs par défaut correspondent à defaults.toml (section [echelle]).
-Après impression, mesurer un carré à la règle et reporter la valeur dans ledcap.toml.
+Après impression, mesurer un carré à la règle et reporter la valeur dans vcap.toml.
 """
 import argparse
 import io
@@ -51,7 +51,7 @@ def make(out_dir, fmt="A3", firsts=(0, 17), squares=(5, 7)):
         c.drawString(x0, ph - 20 * mm, f"Carré {sq:g} mm, marqueur {sq * 0.75:g} mm. Imprimer à 100 % "
                                        f"(sans « ajuster à la page »), sur papier mat, coller sur carton rigide.")
         c.drawString(x0, 10 * mm, f"{REVISION}  ·  Si le carré mesuré diffère, reporter la valeur dans "
-                                  f"ledcap.toml : [echelle] carre_m = ...")
+                                  f"vcap.toml : [echelle] carre_m = ...")
         c.showPage()
     c.save()
     return path

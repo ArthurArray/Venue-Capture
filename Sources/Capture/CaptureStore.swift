@@ -9,7 +9,7 @@ struct PhotoRecord: Codable {
     var role: String
     var pass: String
     var surface: String?
-    /// Gravité dans le repère caméra COLMAP (x droite, y bas, z avant), comme ledcap-build l'attend.
+    /// Gravité dans le repère caméra COLMAP (x droite, y bas, z avant), comme vcap l'attend.
     var gravity_cam: [Double]
     /// Pose ARKit caméra -> monde, 4 × 4, lignes. Monde ARKit : Y vers le haut, mètres.
     var ar_transform: [[Double]]
@@ -341,7 +341,7 @@ final class CaptureStore: ObservableObject {
             return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         }
         let dict: [String: Any] = [
-            "format": "ledcap-capture",
+            "format": "vcap-capture",
             "version": AppVersion.captureFormat,
             "app": "\(AppVersion.name) \(AppVersion.app)",
             "device": UIDevice.current.model + " " + UIDevice.current.systemVersion,

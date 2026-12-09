@@ -1,6 +1,6 @@
 import Foundation
 
-/// Surfaces, avec les mêmes clés que l'add-on Blender et ledcap-build.
+/// Surfaces, avec les mêmes clés que l'add-on Blender et vcap.
 enum SurfaceKey: String, Codable, CaseIterable {
     case sol, plafond, mur_gauche, mur_droit, mur_fond, mur_entree, autre
 
@@ -81,7 +81,7 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    /// Rôle écrit dans capture.json (vocabulaire de ledcap-build).
+    /// Rôle écrit dans capture.json (vocabulaire de vcap).
     var role: String {
         switch self {
         case .maitresse: return "hero"

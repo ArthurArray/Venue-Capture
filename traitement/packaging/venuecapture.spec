@@ -11,11 +11,11 @@ ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 sys.path.insert(0, ROOT)
 from venuecapture.packaging_info import APP_VERSION  # noqa: E402
 
-datas = [(os.path.join(ROOT, "ledcap", "defaults.toml"), "ledcap"),
-         (os.path.join(ROOT, "ledcap", "rapide.toml"), "ledcap"),
+datas = [(os.path.join(ROOT, "vcap", "defaults.toml"), "vcap"),
+         (os.path.join(ROOT, "vcap", "rapide.toml"), "vcap"),
          (os.path.join(ROOT, "impression", "*.pdf"), "impression")]
-binaries, hidden = [], ["ledcap.pipeline", "ledcap.verifier", "ledcap.plan", "ledcap.ar", "ledcap.dossier",
-                     "ledcap.dense", "ledcap.confiance", "ledcap.propre"]
+binaries, hidden = [], ["vcap.pipeline", "vcap.verifier", "vcap.plan", "vcap.ar", "vcap.dossier",
+                     "vcap.dense", "vcap.confiance", "vcap.propre"]
 for pkg in ("pycolmap", "cv2", "pillow_heif", "pypdfium2", "pypdfium2_raw", "trimesh", "reportlab", "certifi", "xatlas"):
     d, b, h = collect_all(pkg)
     datas += d

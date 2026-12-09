@@ -1,4 +1,4 @@
-"""Modèle propre du lieu pour Depence (ledcap-build ≥ 0.7.0).
+"""Modèle propre du lieu pour Depence (vcap ≥ 0.7.0).
 
 Le modèle détaillé est un maillage scanné : fidèle mais bruité, lourd, et sans objets
 nommés. Le modèle propre en tire une maquette « de bureau d'études » :
@@ -43,7 +43,7 @@ TOL_CAT = {"enveloppe": "tolerance_enveloppe_m", "accroches": "tolerance_accroch
 
 
 def _log(*a):
-    print("[ledcap] modèle propre :", *a, flush=True)
+    print("[vcap] modèle propre :", *a, flush=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1427,7 +1427,7 @@ def exporter(objets, resume, out_dir, formats=("obj", "glb")):
             for cat, (r, g, b) in COULEURS.items():
                 f.write(f"newmtl {cat}\nKd {r / 255:.3f} {g / 255:.3f} {b / 255:.3f}\nKa 0 0 0\n\n")
         with open(os.path.join(out_dir, "modele_propre.obj"), "w", encoding="utf-8") as f:
-            f.write("# ledcap : modèle propre du lieu (Depence / Blender), mètres, Z vers le haut\n"
+            f.write("# vcap : modèle propre du lieu (Depence / Blender), mètres, Z vers le haut\n"
                     "mtllib modele_propre.mtl\n")
             base = 1
             for o in objets:
@@ -1587,20 +1587,28 @@ def lire_obj(path):
 
 
 def depuis_paquet(paquet, sortie, cfg, dans_paquet=False):
-    """Refait le modèle propre d'un paquet .ledcap existant (ex. avec des cotes prises au
-    télémètre dans un ledcap.toml), sans refaire tout le traitement."""
+    """Refait le modèle propre d'un paquet .vcap existant (ex. avec des cotes prises au
+    télémètre dans un vcap.toml), sans refaire tout le traitement."""
     import shutil
     import tempfile
     import zipfile
     with zipfile.ZipFile(paquet) as z:
         m = json.loads(z.read("manifest.json"))
-        det = ((m.get("venue") or {}).get("detailed") or {}).get("obj")
+        d = (m.get("venue") or {}).get("detailed") or {}
+        det = d.get("obj") or d.get("glb")  # contrôle rapide : glb seulement
         if not det:
             raise SystemExit("ce paquet n'a pas de modèle détaillé (venue/lieu_detaille) : rien à ajuster")
-        tmp = tempfile.mkdtemp(prefix="ledcap_propre_")
+        tmp = tempfile.mkdtemp(prefix="vcap_propre_")
         try:
             z.extract(det, tmp)
-            V, F = lire_obj(os.path.join(tmp, det))
+            if det.endswith(".obj"):
+                V, F = lire_obj(os.path.join(tmp, det))
+            else:
+                import trimesh
+                g = trimesh.load(os.path.join(tmp, det), force="mesh", process=False)
+                G = np.asarray(g.vertices, float)
+                V = np.c_[G[:, 0], -G[:, 2], G[:, 1]]  # glTF (Y haut) -> salle (Z haut)
+                F = np.asarray(g.faces, np.int64)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     dims = {k: m["room"][k] for k in ("width", "height", "depth")}

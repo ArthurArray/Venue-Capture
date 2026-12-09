@@ -49,7 +49,7 @@ jobs:
           python -c "import tkinter, platform; print('Tk', tkinter.TkVersion, platform.machine())"
 
       - name: Vérification depuis les sources
-        run: python -m ledcap --verifier
+        run: python -m vcap --verifier
 
       - name: PyInstaller
         run: pyinstaller --noconfirm --clean packaging/venuecapture.spec

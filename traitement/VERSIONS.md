@@ -6,15 +6,31 @@ Les documents (fiche, mires) prennent une lettre de révision (rév. A, B, C…)
 
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
-| Add-on Blender `ledwall_extension` | 0.8.0 | format .ledcap 1, paquets « mur_led » et « lieu » (points d'accroche, plan coté et modèle détaillé lus) |
-| Venue Capture, traitement (`ledcap-build`) | 0.7.0 | lit les formats de capture 1 et 2, produit le format .ledcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence) |
-| Format de paquet `.ledcap` | 1 (champs ajoutés : zones, rigging, plan, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.2.0 ; points d'accroche : add-on ≥ 0.3.0 |
-| Fiche de prise de vue | P1 rév. A | ledcap-build ≥ 0.2.0 (mode dossiers) |
+| Add-on Blender `ledwall_extension` | 0.9.1 | format .vcap 1 (et ancien .ledcap), paquets « mur_led » et « lieu » (points d'accroche, plan coté et modèle détaillé lus) ; extension depuis le scan détaillé |
+| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.8.0 | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence) ; lit encore les anciens .ledcap et ledcap.toml |
+| Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
+| Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M1 rév. A | réglages par défaut : carré 50 mm (A3) |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.5.0 | embarque ledcap-build 0.7.0 ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
-| Venue Capture, app iPhone (ex « Capture LED Wall ») | 0.7.0 (compilée, pas encore essayée sur iPhone) | écrit le format de capture 2 (champs LiDAR ajoutés), lu par ledcap-build ≥ 0.3.0 ; confiance et pose LiDAR utilisées par ≥ 0.5.0 ; couverture_lieu.json lue et reprise.json écrit par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0 |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.6.0 | embarque le moteur vcap 0.8.0 ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+| Venue Capture, app iPhone (ex « Capture LED Wall ») | 0.7.1 (compilée, pas encore essayée sur iPhone) | écrit le format de capture 2 (champs LiDAR ajoutés), lu par le moteur ≥ 0.3.0 ; confiance et pose LiDAR utilisées par ≥ 0.5.0 ; couverture_lieu.json lue et reprise.json écrit par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0 |
 
 ## Historique
+
+### 2026-12-09 (nom « Venue Capture » partout, paquets .vcap)
+- Décision d'Arthur : abandon du nom « ledcap ». Moteur de traitement 0.8.0 (sur la 0.7.0, même
+  calcul) : module `vcap` (`python -m vcap`, alias `python -m venuecapture`), journal `[vcap]`,
+  paquets **`.vcap`** (manifeste `format = "vcap"`, FORMAT_VERSION 1 inchangé), réglages du lieu
+  `vcap.toml`, capture.json `format = "vcap-capture"`, variable `VCAP_GARDER_CONTROLE`, cache
+  `~/.cache/vcap`. Toujours lus : anciens paquets `.ledcap`, `ledcap.toml`, `LEDCAP_GARDER_CONTROLE`,
+  cache `~/.cache/ledcap`, capture.json « ledcap-capture ».
+- Application bureau 0.6.0 (moteur 0.8.0) ; app iPhone 0.7.1 build 11 (textes et capture.json
+  renommés, rien d'autre). Zip du moteur : `venue-capture-traitement-0.8.0.zip`.
+- Dossier de capture de test « salle de synthèse 0.7 » rév. A (`test/`), au format de l'app 0.7.
+- Les entrées ci-dessous gardent les noms de l'époque (ledcap-build, .ledcap).
+
+### 2026-12-09 (add-on)
+- Add-on 0.9.0 (2026-12-07, sur la 0.8.0) : extension « depuis le scan détaillé » (tranche du maillage répétée en miroir ou à la travée, fond repoussé, boîte en secours, éléments loin des parois exclus) ; écart à une vraie salle longue 0,25 % contre 1,49 % avec la boîte.
+- Add-on 0.9.1 : paquets `.vcap` (manifeste format = "vcap") acceptés, anciens `.ledcap` toujours lus ; sélecteur *.vcap;*.ledcap ; libellés « .vcap ».
 
 ### 2026-12-09 (modèle propre pour Depence)
 - ledcap-build 0.7.0 (sur la 0.6.0) : **modèle propre** (`ledcap/propre.py`, réglages

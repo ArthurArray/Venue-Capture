@@ -1,4 +1,4 @@
-"""Contrôle de fidélité du modèle détaillé (ledcap-build ≥ 0.6.0).
+"""Contrôle de fidélité du modèle détaillé (vcap ≥ 0.6.0).
 
 Sur un vrai lieu, il n'y a pas de vérité terrain : ce module dit, partie par partie, ce
 qui a été réellement mesuré et ce qui a été deviné, avec trois contrôles indépendants.
@@ -33,7 +33,7 @@ COULEURS = {"mesure": (40, 190, 80), "peu_sur": (255, 160, 0), "invente": (220, 
 
 
 def _log(*a):
-    print("[ledcap] confiance :", *a, flush=True)
+    print("[vcap] confiance :", *a, flush=True)
 
 
 # ---------------------------------------------------------------------------

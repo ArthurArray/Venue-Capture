@@ -16,7 +16,7 @@ for i, e in enumerate(cap["images"]):
     os.makedirs(os.path.join(dst, d), exist_ok=True)
     shutil.copy(os.path.join(src, "images", e["file"]), os.path.join(dst, d, e["file"]))
 sc = cap["scale"]["charuco"]
-open(os.path.join(dst, "ledcap.toml"), "w").write(f"""# Réglages propres à ce lieu (salle de synthèse)
+open(os.path.join(dst, "vcap.toml"), "w").write(f"""# Réglages propres à ce lieu (salle de synthèse)
 [echelle]
 carre_m = {sc['square_m']}
 marqueur_m = {sc['marker_m']}

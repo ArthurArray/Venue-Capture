@@ -1,4 +1,4 @@
-"""`python -m venuecapture …` équivaut à `python -m ledcap …`."""
-from ledcap.__main__ import main
+"""`python -m venuecapture …` équivaut à `python -m vcap …`."""
+from vcap.__main__ import main
 
 main()

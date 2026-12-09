@@ -9,7 +9,7 @@ Deux formes sont acceptées :
    par passe, comme dans la fiche de prise de vue P1 :
 
        ma_salle/
-         ledcap.toml              réglages propres au lieu (optionnel)
+         vcap.toml              réglages propres au lieu (optionnel)
          1_echelle/               mires de près
          2_photo_maitresse/       point de vue du public (la 1re = photo maîtresse)
          3_bandes/sol/            bandes à prolonger, de face
@@ -188,7 +188,7 @@ def load_capture(cap_dir, work, cfg, log=print):
     if not any(e["role"] == "hero" for e in images):
         raise SystemExit("Il manque la photo maîtresse (dossier 2_photo_maitresse)")
     sc = cfg["echelle"]
-    cap = dict(format="ledcap-capture", version=1, mode="dossiers", led_wall=cfg["lieu"]["mur_led"],
+    cap = dict(format="vcap-capture", version=1, mode="dossiers", led_wall=cfg["lieu"]["mur_led"],
                scale=dict(charuco=dict(squares=sc["carres"], square_m=sc["carre_m"],
                                        marker_m=sc["marqueur_m"], dictionary=sc["dictionnaire"],
                                        boards=sc["mires"])),

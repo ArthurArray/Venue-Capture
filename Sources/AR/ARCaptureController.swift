@@ -933,7 +933,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             return
         }
         let ok = p.ends.allSatisfy { $0.ar_point != nil }
-        message = ok ? "\(p.name) enregistré." : "\(p.name) enregistré, mais incomplet : ledcap tentera de le situer."
+        message = ok ? "\(p.name) enregistré." : "\(p.name) enregistré, mais incomplet : le traitement tentera de le situer."
         rigDraft = nil
         rigEnd = 0
         refreshRigNodes()

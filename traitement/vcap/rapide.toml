@@ -1,4 +1,4 @@
-# Contrôle rapide sur place (ledcap-build ≥ 0.6.0, option --rapide) : avant de quitter le lieu,
+# Contrôle rapide sur place (vcap ≥ 0.6.0, option --rapide) : avant de quitter le lieu,
 # sur le MacBook, savoir si la capture suffit. Même chaîne que le traitement complet, en plus
 # léger : alignement avec moins de points, modèle détaillé grossier (stéréo à 800 px, maillage
 # de 150 000 faces, texture à 12 mm/px), pas de photos témoins ni de version allégée.

@@ -1,12 +1,18 @@
-# Venue Capture — app iPhone 0.7.0
+# Venue Capture — app iPhone 0.7.1
 
 Venue Capture regroupe l'app iPhone (ce dépôt) et le traitement sur le media server
-(`ledcap`, commande `python -m ledcap`). Le paquet produit garde l'extension `.ledcap`,
-lue par l'add-on Blender LED Wall. Jusqu'à la 0.2.0, l'app s'appelait « Capture LED Wall ».
+(moteur `vcap`, commande `python -m vcap` ou `python -m venuecapture`). Le paquet produit a
+l'extension `.vcap`, lue par l'add-on Blender LED Wall (≥ 0.9.1). Jusqu'à la 0.2.0, l'app
+s'appelait « Capture LED Wall » ; jusqu'au moteur 0.7.0, le moteur s'appelait « ledcap » et ses
+paquets « .ledcap » (toujours lus).
 
 App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
-`images/` + `capture.json` (format de capture 2), lu tel quel par `python -m ledcap`
-(ledcap-build ≥ 0.3.0 ; le format 1 de l'app 0.1 reste lu).
+`images/` + `capture.json` (format de capture 2), lu tel quel par `python -m vcap`
+(vcap ≥ 0.3.0 ; le format 1 de l'app 0.1 reste lu).
+
+## 0.7.1 (build 11)
+Renommage seulement : capture.json porte `format = "vcap-capture"` et les textes de l'app
+parlent de Venue Capture et des paquets `.vcap`. Rien d'autre ne change.
 
 ## Nouveautés de la 0.7 (cotes au télémètre, modèle propre pour Depence)
 
@@ -89,14 +95,14 @@ App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
   déplacer d'un pas entre deux photos d'une même zone, pas seulement tourner sur place.
 - **Mode LiDAR** : la carte de confiance ARKit (`<photo>_conf.u8`) et la pose de la trame de
   profondeur (`depth_ar_transform`) sont enregistrées avec chaque photo ; le traitement
-  (ledcap-build ≥ 0.5.0) fusionne cette profondeur dans le modèle détaillé, utile sur les murs unis.
+  (vcap ≥ 0.5.0) fusionne cette profondeur dans le modèle détaillé, utile sur les murs unis.
 - Qualité JPEG réglable (`qualite.qualite_jpeg`, 0,95 par défaut au lieu de 0,92).
 
 ## Nouveautés de la 0.2
 - **Mur LED facultatif** : on peut scanner un lieu avant l'installation du mur LED, ou seulement
   pour Depence. Sans mur désigné, la passe « Bandes » devient « Détail du lieu » : toutes les
   surfaces sont jugées avec les critères de détail, et le déclenchement automatique fonctionne.
-  Le mur LED se choisit ensuite au traitement : `python -m ledcap <dossier> -o lieu.ledcap
+  Le mur LED se choisit ensuite au traitement : `python -m vcap <dossier> -o lieu.vcap
   --photo-maitresse <photo face au futur mur>` (une photo de niveau, prise à hauteur d'œil).
   Sans photo maîtresse, le paquet ne contient que le lieu entier.
 - **Reprise d'une capture interrompue** : bouton ▶︎ à côté d'une capture enregistrée. L'app

@@ -1,4 +1,4 @@
-"""Réglages : defaults.toml < ledcap.toml du dossier de capture < --config."""
+"""Réglages : defaults.toml < vcap.toml (ou ancien ledcap.toml) du dossier de capture < --config."""
 import copy
 import os
 import tomllib
@@ -19,12 +19,14 @@ def load(capture_dir=None, extra=None, overrides=None, rapide=False):
     with open(os.path.join(HERE, "defaults.toml"), "rb") as f:
         cfg = tomllib.load(f)
     sources = ["defaults.toml"]
-    if rapide:  # contrôle rapide sur place : avant le ledcap.toml du lieu, qui garde la main
+    if rapide:  # contrôle rapide sur place : avant le vcap.toml du lieu, qui garde la main
         with open(os.path.join(HERE, "rapide.toml"), "rb") as f:
             _merge(cfg, tomllib.load(f))
         sources.append("rapide.toml")
     if capture_dir:
-        p = os.path.join(capture_dir, "ledcap.toml")
+        p = os.path.join(capture_dir, "vcap.toml")
+        if not os.path.isfile(p):  # ancien nom (avant 0.8.0), encore lu
+            p = os.path.join(capture_dir, "ledcap.toml")
         if os.path.isfile(p):
             with open(p, "rb") as f:
                 _merge(cfg, tomllib.load(f))

@@ -1,6 +1,6 @@
-"""La confiance annoncée par ledcap correspond-elle à l'erreur réelle ? (salle de synthèse)
+"""La confiance annoncée par vcap correspond-elle à l'erreur réelle ? (salle de synthèse)
 
-Usage : python confiance_verite.py <dossier_synthese> <paquet.ledcap | dossier du paquet>
+Usage : python confiance_verite.py <dossier_synthese> <paquet.vcap | dossier du paquet>
 
 Lit le modèle coloré par la confiance (fidelite/confiance.glb : vert mesuré, orange peu sûr,
 rouge deviné) et mesure, pour chaque classe, l'écart réel de ses sommets à la vraie surface

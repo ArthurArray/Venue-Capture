@@ -9,7 +9,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
-from ledcap import config, propre  # noqa: E402
+from vcap import config, propre  # noqa: E402
 import synth_propre  # noqa: E402
 
 out = sys.argv[1] if len(sys.argv) > 1 else "/tmp/propre/arene"

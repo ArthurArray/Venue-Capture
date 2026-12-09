@@ -1,6 +1,6 @@
 """Contrôle des nouveautés 0.3 sur la salle de synthèse : recalage AR, échelle, points d'accroche.
 
-Usage : python controle_ar.py <paquet.ledcap> <gt_points.json>
+Usage : python controle_ar.py <paquet.vcap> <gt_points.json>
 """
 import json
 import math

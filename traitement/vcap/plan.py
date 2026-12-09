@@ -1,6 +1,6 @@
 """Plan coté vu de dessus (facultatif) : recalage de l'échelle et repère dans Blender.
 
-On décrit le plan dans ledcap.toml, section [plan] :
+On décrit le plan dans vcap.toml, section [plan] :
 
     [plan]
     fichier = "plan.pdf"            # PDF (1re page), PNG ou JPG ; un DWG s'exporte d'abord en PDF
@@ -14,7 +14,7 @@ On décrit le plan dans ledcap.toml, section [plan] :
     entree_gauche = [420, 1900]
     entree_droit = [2300, 1900]
 
-Les pixels se lisent dans l'image rendue par ledcap (plan_rendu.png dans le dossier de
+Les pixels se lisent dans l'image rendue par vcap (plan_rendu.png dans le dossier de
 travail), ou dans n'importe quel logiciel d'image pour un PNG/JPG.
 Avec au moins deux coins, le plan donne la largeur et/ou la profondeur réelles : l'échelle
 de la capture est recalée dessus (recaler_echelle), et le plan est posé au sol dans Blender.

@@ -5,7 +5,7 @@ Chaque photo de l'app porte sa pose ARKit (ar_transform) et le numéro de son re
 quelques centimètres près ; deux repères (ascenseur, reprise sans recalage) n'ont
 aucun lien direct entre eux.
 
-Usages dans ledcap-build :
+Usages dans vcap :
   - appariement guidé : chaque photo n'est comparée qu'à ses voisines (position et visée),
     plus des paires de raccord entre repères ; indispensable au-delà de quelques
     centaines de photos (arène) ;

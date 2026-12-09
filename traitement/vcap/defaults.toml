@@ -1,9 +1,9 @@
-# Réglages par défaut de ledcap-build.
+# Réglages par défaut de vcap.
 #
 # Ne modifiez pas ce fichier : copiez les lignes à changer dans un fichier
-# ledcap.toml placé dans le dossier de capture (réglages propres à un lieu),
+# vcap.toml placé dans le dossier de capture (réglages propres à un lieu),
 # ou passez --config mon_reglage.toml (réglages d'atelier).
-# Ordre de priorité : ce fichier < ledcap.toml du dossier < --config.
+# Ordre de priorité : ce fichier < vcap.toml du dossier < --config.
 # Les réglages effectivement utilisés sont recopiés dans le manifeste du paquet.
 
 [lieu]
@@ -60,7 +60,7 @@ voisins_ar = 20
 angle_voisins_ar_deg = 100.0
 raccord_photos = 15
 # Raccord entre repères AR (zones, reprise sans recalage) par recherche d'images semblables
-# (arbre de vocabulaire COLMAP, ~10 Mo, téléchargé une fois dans ~/.cache/ledcap).
+# (arbre de vocabulaire COLMAP, ~10 Mo, téléchargé une fois dans ~/.cache/vcap).
 # Nombre d'images semblables comparées à chaque photo ; 0 = désactivé.
 raccord_images_semblables = 25
 arbre_vocabulaire = "https://github.com/colmap/colmap/releases/download/3.11.1/vocab_tree_faiss_flickr100K_words32K.bin"
@@ -203,7 +203,7 @@ marge_pct = 2.0
 alerte_photo_maitresse_pct = 0.5
 
 [plan]
-# Plan coté vu de dessus, facultatif (voir ledcap/plan.py pour la description complète).
+# Plan coté vu de dessus, facultatif (voir vcap/plan.py pour la description complète).
 # fichier = "plan.pdf" ; reference = [[x1, y1], [x2, y2], distance_m] ou echelle_1_sur = 100 ;
 # coins en pixels : entree_gauche, entree_droit, fond_gauche, fond_droit (face au mur LED).
 fichier = ""
@@ -223,7 +223,7 @@ hauteur_m = 0.0
 profondeur_m = 0.0
 
 [controle_fidelite]
-# Contrôle de fidélité du modèle détaillé (ledcap-build ≥ 0.6.0) : sans vérité terrain, dit
+# Contrôle de fidélité du modèle détaillé (vcap ≥ 0.6.0) : sans vérité terrain, dit
 # ce qui a été mesuré et ce qui a été deviné, partie par partie, et donne un verdict.
 exporter = true
 # 1. Confiance des sommets : « mesuré » si un point dense est à moins de mesure_max_cm et
@@ -283,7 +283,7 @@ reprise_poids_point_m2 = 0.02
 reprise_max = 60
 
 [modele_propre]
-# Modèle propre pour Depence (ledcap ≥ 0.7.0) : enveloppe en plans, gradins en marches
+# Modèle propre pour Depence (vcap ≥ 0.7.0) : enveloppe en plans, gradins en marches
 # paramétriques, plateformes, accroches, et le reste en maillage scanné. Sortie
 # venue/modele_propre/ (OBJ à objets nommés, glb, modele_propre.json, vue de dessus).
 exporter = true

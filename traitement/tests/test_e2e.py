@@ -1,6 +1,6 @@
-"""Test de bout en bout : .ledcap -> add-on 0.2 -> contenu LED, comparé à la vérité terrain.
+"""Test de bout en bout : .vcap -> add-on 0.2 -> contenu LED, comparé à la vérité terrain.
 
-Usage : python test_e2e.py <addon_parent_dir> <paquet.ledcap> <sortie> <gt.json>
+Usage : python test_e2e.py <addon_parent_dir> <paquet.vcap> <sortie> <gt.json>
 Rend le contenu LED en mode v0.1 (bande de la photo maîtresse, 0,5 m, miroir)
 et en mode Texture dédiée, puis la vraie salle prolongée (vérité terrain)
 depuis la même caméra hors-axe.
@@ -11,7 +11,7 @@ import os
 import subprocess
 import sys
 
-ADDON_DIR, LEDCAP, OUT, GT_JSON = sys.argv[1:5]
+ADDON_DIR, PAQUET, OUT, GT_JSON = sys.argv[1:5]
 os.makedirs(OUT, exist_ok=True)
 
 import bpy  # noqa: E402
@@ -30,7 +30,7 @@ scene.cycles.device = "CPU"
 p = scene.ledwall
 gt = json.load(open(GT_JSON))
 
-res = bpy.ops.ledwall.import_capture(filepath=LEDCAP, import_venue=True)
+res = bpy.ops.ledwall.import_capture(filepath=PAQUET, import_venue=True)
 print("[e2e] import:", res, p.capture_info)
 print("[e2e] W H D =", round(p.room_width, 3), round(p.room_height, 3), round(p.room_depth, 3))
 hero_gt = gt["shots"][0]["matrix_world"]

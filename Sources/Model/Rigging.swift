@@ -17,7 +17,7 @@ struct Sighting: Codable {
 /// Une extrémité (point repéré par plusieurs visées).
 struct RigEnd: Codable {
     var sightings: [Sighting] = []
-    /// Point estimé dans le repère AR (pour l'affichage) ; ledcap recalcule dans le repère de la salle.
+    /// Point estimé dans le repère AR (pour l'affichage) ; vcap recalcule dans le repère de la salle.
     var ar_point: [Double]?
     var ar_frame: Int?
     var miss_m: Double?

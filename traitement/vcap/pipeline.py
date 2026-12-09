@@ -1,10 +1,10 @@
-"""Pipeline ledcap-build : capture guidée -> paquet .ledcap pour l'add-on LED Wall.
+"""Pipeline vcap : capture guidée -> paquet .vcap pour l'add-on LED Wall.
 
 Étapes : préparation des photos, alignement (COLMAP), échelle (mires ChArUco),
 repère de l'add-on (gravité + normale du mur du fond), W/H/D par ajustement de
 plans, photo maîtresse sans distorsion, textures orthogonales des bandes à
 prolonger, raccord colorimétrique, lieu entier, rapport.
-Tous les seuils viennent des réglages (defaults.toml, ledcap.toml, --config).
+Tous les seuils viennent des réglages (defaults.toml, vcap.toml, --config).
 """
 import json
 import math
@@ -29,7 +29,7 @@ SURFACES = ("sol", "plafond", "mur_gauche", "mur_droit", "mur_fond")
 
 
 def log(*a):
-    print("[ledcap]", *a, flush=True)
+    print("[vcap]", *a, flush=True)
 
 
 # ---------------------------------------------------------------------------
@@ -61,8 +61,11 @@ def vocab_tree(src):
         return None
     if os.path.isfile(src):
         return src
-    cache = os.path.join(os.path.expanduser("~"), ".cache", "ledcap")
+    cache = os.path.join(os.path.expanduser("~"), ".cache", "vcap")
     dst = os.path.join(cache, os.path.basename(src))
+    ancien = os.path.join(os.path.expanduser("~"), ".cache", "ledcap", os.path.basename(src))
+    if not os.path.isfile(dst) and os.path.isfile(ancien):  # déjà téléchargé avant 0.8.0
+        return ancien
     if not os.path.isfile(dst):
         import urllib.request
         os.makedirs(cache, exist_ok=True)
@@ -644,7 +647,7 @@ def save_png16(path, lin_bgr, bits=16):
 
 def write_venue(out_dir, surfaces, tex_files, formats=("obj", "glb")):
     os.makedirs(out_dir, exist_ok=True)
-    obj = ["# ledcap : lieu entier, mètres, Z vers le haut", "mtllib lieu.mtl"]
+    obj = ["# vcap : lieu entier, mètres, Z vers le haut", "mtllib lieu.mtl"]
     mtl = []
     vi = 1
     for key, (o, u, v, _n) in surfaces.items():
@@ -695,8 +698,8 @@ def build(cap_dir, out_path, cfg, work=None):
     venue_mm = vcfg["mm_par_px"]
     bits = cfg["sortie"]["bits"]
     power = tx["poids_nettete"]
-    log(f"ledcap-build {__version__}, réglages : {', '.join(cfg['_sources'])}")
-    work = work or tempfile.mkdtemp(prefix="ledcap_")
+    log(f"vcap {__version__}, réglages : {', '.join(cfg['_sources'])}")
+    work = work or tempfile.mkdtemp(prefix="vcap_")
     os.makedirs(work, exist_ok=True)
     image_dir, cap = load_capture(cap_dir, work, cfg, log)
     chosen = cfg["lieu"].get("photo_maitresse") or ""
@@ -1021,8 +1024,8 @@ def build(cap_dir, out_path, cfg, work=None):
         status="ok" if scale_resid <= ec["residu_max_pct"] and not warnings else "à vérifier",
     )
     manifest = dict(
-        format="ledcap", version=FORMAT_VERSION, format_version=FORMAT_VERSION,
-        generator=f"ledcap-build {__version__}", capture_mode=cap.get("mode", "application"),
+        format="vcap", version=FORMAT_VERSION, format_version=FORMAT_VERSION,
+        generator=f"vcap {__version__}", capture_mode=cap.get("mode", "application"),
         settings={k: v for k, v in cfg.items() if not k.startswith("_")},
         settings_sources=cfg["_sources"], units="m",
         axes="X largeur centrée, Y profondeur (0 = mur d'entrée), Z haut",
@@ -1054,7 +1057,7 @@ def build(cap_dir, out_path, cfg, work=None):
 
 
 def _report_fidelite(f):
-    """Section « Fidélité du modèle » du rapport (ledcap-build ≥ 0.6.0)."""
+    """Section « Fidélité du modèle » du rapport (vcap ≥ 0.6.0)."""
     if not f or "surface" not in f:
         return []
     coul = {"fiable": "#1e8e3e", "réserves": "#e37400", "à reprendre": "#c5221f"}[f["verdict"]]
@@ -1108,7 +1111,7 @@ def _report_fidelite(f):
 
 
 def _report_propre(p, fichiers):
-    """Section « Modèle propre pour Depence » du rapport (ledcap-build ≥ 0.7.0)."""
+    """Section « Modèle propre pour Depence » du rapport (vcap ≥ 0.7.0)."""
     if not p:
         return []
     e = p["etats"]
@@ -1173,7 +1176,7 @@ def write_report(path, m):
     for k, t in q["textures"].items():
         rows.append((f"Texture {k}", f"couverture {t['coverage_pct']:.0f} %, prise de vue "
                      f"{t['capture_mm_per_px_median']:.2f} mm/px" if t["capture_mm_per_px_median"] else "-"))
-    html = ["<!doctype html><meta charset='utf-8'><title>Rapport ledcap</title>",
+    html = ["<!doctype html><meta charset='utf-8'><title>Rapport vcap</title>",
             "<style>body{font:15px system-ui;margin:2em}td{padding:4px 12px;border-bottom:1px solid #ddd}</style>",
             "<h1>Rapport de capture</h1><table>"]
     for r in m.get("rigging", []):

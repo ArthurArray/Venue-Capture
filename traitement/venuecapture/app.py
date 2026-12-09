@@ -1,7 +1,7 @@
 """Fenêtre de Venue Capture (traitement) : choisir la capture, lancer, suivre, ouvrir le résultat.
 
 Le traitement tourne dans un processus séparé (la ligne de commande `venuecapture-cli`,
-ou `python -m ledcap` hors exécutable) : la fenêtre reste réactive, « Arrêter » coupe net,
+ou `python -m vcap` hors exécutable) : la fenêtre reste réactive, « Arrêter » coupe net,
 et tout le journal (y compris celui de COLMAP) est recopié dans journal.txt du dossier de travail.
 """
 import json
@@ -16,7 +16,7 @@ import tkinter as tk
 import zipfile
 from tkinter import filedialog, messagebox, ttk
 
-from ledcap import FORMAT_VERSION, __version__
+from vcap import FORMAT_VERSION, __version__
 
 from .packaging_info import APP_VERSION
 
@@ -36,7 +36,7 @@ def commande_cli():
         d = os.path.dirname(sys.executable)
         exe = "venuecapture-cli.exe" if os.name == "nt" else "venuecapture-cli"
         return [os.path.join(d, exe)]
-    return [sys.executable, "-u", "-m", "ledcap"]
+    return [sys.executable, "-u", "-m", "vcap"]
 
 
 def ouvrir(path):
@@ -67,7 +67,7 @@ class App:
         f.columnconfigure(1, weight=1)
         lignes = [
             ("Dossier de capture", "capture", self.choisir_capture, "Parcourir…"),
-            ("Paquet .ledcap à écrire", "sortie", self.choisir_sortie, "Enregistrer sous…"),
+            ("Paquet .vcap à écrire", "sortie", self.choisir_sortie, "Enregistrer sous…"),
             ("Dossier de travail", "travail", self.choisir_travail, "Parcourir…"),
             ("Réglages .toml (facultatif)", "config", self.choisir_config, "Parcourir…"),
             ("Photo maîtresse (facultatif)", "maitresse", self.choisir_maitresse, "Choisir…"),
@@ -114,7 +114,7 @@ class App:
         bas.grid(row=r + 4, column=0, columnspan=3, sticky="ew", pady=(6, 0))
         ttk.Checkbutton(bas, text="Journal détaillé de COLMAP", variable=self.detail).pack(side="right")
         ttk.Label(bas, textvariable=self.etat).pack(side="left")
-        self.ecrire(f"Venue Capture {APP_VERSION} — ledcap-build {__version__}, format .ledcap {FORMAT_VERSION}\n")
+        self.ecrire(f"Venue Capture {APP_VERSION} — vcap {__version__}, format .vcap {FORMAT_VERSION}\n")
         root.protocol("WM_DELETE_WINDOW", self.fermer)
         root.after(100, self.pomper)
 
@@ -146,12 +146,12 @@ class App:
         self.v["capture"].set(d)
         self.v["maitresse"].set("")
         nom = os.path.basename(d)
-        self.v["sortie"].set(os.path.join(os.path.dirname(d), nom + ".ledcap"))
+        self.v["sortie"].set(os.path.join(os.path.dirname(d), nom + ".vcap"))
         self.v["travail"].set(os.path.join(os.path.dirname(d), nom + "_travail"))
 
     def choisir_sortie(self):
-        p = filedialog.asksaveasfilename(title="Paquet .ledcap", defaultextension=".ledcap",
-                                         filetypes=[("Paquet Venue Capture", "*.ledcap")])
+        p = filedialog.asksaveasfilename(title="Paquet .vcap", defaultextension=".vcap",
+                                         filetypes=[("Paquet Venue Capture", "*.vcap"), ("Ancien paquet", "*.ledcap")])
         if p:
             self.v["sortie"].set(os.path.normpath(p))
 
@@ -193,7 +193,7 @@ class App:
                     tag = "err" if ("ÉCHEC" in s or "Error" in s or "Traceback" in s) else (
                         "ok" if ("TOUT EST OK" in s or "paquet écrit" in s) else None)
                     self.ecrire(s, tag)
-                    if s.startswith("[ledcap]"):
+                    if s.startswith("[vcap]"):
                         self.etat.set(s[9:].strip()[:110])
                 elif kind == "fin":
                     self.fin(s)
@@ -278,7 +278,7 @@ class App:
             return
         out = self.v["sortie"].get().strip()
         if not out:
-            messagebox.showerror("Venue Capture", "Indiquez le paquet .ledcap à écrire.")
+            messagebox.showerror("Venue Capture", "Indiquez le paquet .vcap à écrire.")
             return
         work = self.v["travail"].get().strip()
         journal = None
@@ -297,9 +297,9 @@ class App:
             return
         out = self.v["sortie"].get().strip()
         if out:
-            out = os.path.splitext(out)[0] + "_controle.ledcap"
+            out = os.path.splitext(out)[0] + "_controle.vcap"
         else:
-            out = os.path.join(self.v["capture"].get().strip(), "controle_sur_place.ledcap")
+            out = os.path.join(self.v["capture"].get().strip(), "controle_sur_place.vcap")
         work = self.v["travail"].get().strip()
         if work:
             os.makedirs(work, exist_ok=True)

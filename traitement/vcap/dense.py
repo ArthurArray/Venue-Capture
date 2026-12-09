@@ -31,7 +31,7 @@ import pycolmap
 
 
 def _log(*a):
-    print("[ledcap]", *a, flush=True)
+    print("[vcap]", *a, flush=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1023,7 +1023,7 @@ def write_textured(out_dir, stem, V, F, vmap, idx, uv, tex_srgb8, formats):
         with open(os.path.join(out_dir, stem + ".mtl"), "w", encoding="utf-8") as f:
             f.write(f"newmtl {stem}\nKa 1 1 1\nKd 1 1 1\nmap_Kd {tex_name}\n")
         with open(os.path.join(out_dir, stem + ".obj"), "w", encoding="utf-8") as f:
-            f.write(f"# ledcap : modèle détaillé, mètres, Z vers le haut\nmtllib {stem}.mtl\no {stem}\n")
+            f.write(f"# vcap : modèle détaillé, mètres, Z vers le haut\nmtllib {stem}.mtl\no {stem}\n")
             f.write("".join("v %.5f %.5f %.5f\n" % tuple(p) for p in Vt))
             f.write("".join("vt %.6f %.6f\n" % (a, 1 - b) for a, b in uv))
             f.write(f"usemtl {stem}\n")
@@ -1169,7 +1169,7 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
                             md["formats"])
         files.update({"leger_" + k: f"lieu_leger/{v}" for k, v in lf.items()})
         stats["faces_version_legere"] = int(len(Fl))
-    if os.environ.get("LEDCAP_GARDER_CONTROLE"):  # mise au point : entrées du contrôle gardées
+    if os.environ.get("VCAP_GARDER_CONTROLE") or os.environ.get("LEDCAP_GARDER_CONTROLE"):  # mise au point : entrées du contrôle gardées
         np.savez(os.path.join(work, "controle_entrees.npz"), V=V, F=F,
                  P=P_dense if P_dense is not None else np.zeros((0, 3)),
                  cnt=cnt_dense if cnt_dense is not None else np.zeros(0),

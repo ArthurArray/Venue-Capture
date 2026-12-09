@@ -496,7 +496,7 @@ def main(out):
         gt.append(dict(file=name, matrix_world=[list(r) for r in co.matrix_world]))
         print(f"[synth] {i + 1}/{len(shots)} {name} {s['role']}", flush=True)
     capture = dict(
-        format="ledcap-capture", version=1, device="synthetique",
+        format="vcap-capture", version=1, device="synthetique",
         led_wall="mur_fond",
         scale=dict(charuco=dict(squares=[5, 7], square_m=SQUARE, marker_m=MARKER,
                                 dictionary="DICT_5X5_100", boards=[0, 17]),

@@ -1,4 +1,4 @@
-"""Salle d'essai type arène pour le modèle propre (ledcap ≥ 0.7.0), sans rendu photo.
+"""Salle d'essai type arène pour le modèle propre (vcap ≥ 0.7.0), sans rendu photo.
 
 Construit directement un maillage « comme scanné » (repère salle, Z haut, normales vers
 l'espace libre) avec sa vérité terrain : gradins droits avec sièges et allée à demi-marches,
