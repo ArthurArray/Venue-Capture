@@ -6,11 +6,37 @@ Sources de l'add-on (extension Blender ≥ 4.2), qui importe les paquets `.vcap`
 ## Zip installable
 Le workflow « Build add-on Blender » (onglet Actions) produit `ledwall_extension-<version>.zip`
 dans les artefacts du run, à chaque modification de `addon/`. Un tag `addon-v*` crée une release.
+Sur `main`, il publie aussi le dépôt d'extensions (voir ci-dessous).
 
-## Installation
-Blender › Édition › Préférences › Add-ons › menu ⌄ en haut à droite › « Install from Disk… »,
-choisir le zip (sans le dézipper). Puis vue 3D › touche N › onglet **LED Wall** › panneau
-« 1. Salle (photo) » › **Importer une capture (.vcap)**.
+## Installation (une seule fois) et mises à jour automatiques
+Chaque build de `main` publie l'add-on dans un dépôt d'extensions Blender : la branche
+`blender-extensions` du dépôt (fichier `index.json` + zip). Blender y vérifie lui-même les
+mises à jour : plus besoin de réinstaller un zip à chaque version.
+
+Le dépôt GitHub étant privé, Blender a besoin d'un jeton d'accès en lecture :
+1. GitHub › Settings › Developer settings › Personal access tokens › **Fine-grained tokens**
+   › Generate new token : « Only select repositories » = Venue-Capture,
+   permission **Contents : Read-only**, expiration au choix. Copier le jeton.
+2. Si l'add-on avait été installé depuis un zip : Préférences › Add-ons › LED Wall ›
+   ⌄ › **Uninstall** (sinon Blender voit deux fois la même extension).
+3. Blender › Édition › Préférences › **Get Extensions** › menu « Repositories » (⌄ en haut
+   à droite) › **+** › **Add Remote Repository** :
+   - URL : `https://raw.githubusercontent.com/ArthurArray/Venue-Capture/blender-extensions/index.json`
+   - cocher **Check for Updates on Startup**
+   - cocher **Requires Access Token** et coller le jeton.
+4. Toujours dans Get Extensions : chercher « LED Wall » › **Install**.
+
+Ensuite, à chaque ouverture de Blender, une nouvelle version est signalée dans
+Get Extensions (bouton **Update** / « Update All »), ou tout de suite avec ⌄ › Check for
+Updates. Blender ne propose la mise à jour que si `version` a augmenté dans
+`blender_manifest.toml` : toute modification de l'add-on doit donc monter la version.
+GitHub peut garder `index.json` en cache quelques minutes après un build.
+
+Puis vue 3D › touche N › onglet **LED Wall** › panneau « 1. Salle (photo) » ›
+**Importer une capture (.vcap)**.
+
+Installation manuelle (dépannage) : Préférences › Add-ons › ⌄ › « Install from Disk… »,
+choisir le zip des artefacts du workflow « Build add-on Blender » (sans le dézipper).
 
 ## Modèle propre (Depence) dans Blender
 L'add-on n'importe pas encore le modèle propre : Fichier › Importer › Wavefront (.obj),
