@@ -119,6 +119,49 @@ importer dans l'app. Salle de synthèse (145 photos) : mêmes trous et même ver
 traitement complet (sol 32 % / 35 %, plafond 23 % / 29 %, murs 10 % / 9 %), en 17 min sur
 4 cœurs sans carte graphique contre 26 min ; l'alignement en prend la moitié.
 
+## Modèle propre pour Depence (0.7)
+Le modèle détaillé est un scan : fidèle mais bruité, lourd, sans objets. Le modèle propre en
+tire une maquette à objets nommés, dans `venue/modele_propre/` du paquet (OBJ et glb, un
+matériau par catégorie, `modele_propre.json` avec toutes les cotes, vue de dessus) :
+
+| Objet | Ce qui est ajusté |
+| --- | --- |
+| Sol, plafond, murs | plans exacts recalés sur le scan, seulement si le scan les confirme |
+| Gradin A, B… | escalier paramétrique : giron, contremarche, hauteur du 1er rang, largeur de chaque rang, direction ; allées à demi-marches à part ; sièges gardés en scan sous le bloc |
+| Plateforme 1, 2… | scène, régie, coursive : hauteur du dessus, emprise (bords recalés sur les faces vues), épaisseur si le dessous est vu |
+| Accroche 1, 2… | poutres, IPN, ponts : position, longueur, hauteur sous poutre ; rapprochées des repères visés avec l'app |
+| Volumes (scan) | tout le reste, en maillage scanné (piliers, sièges, mobilier) |
+
+Chaque objet porte son écart au scan : part de sa surface que le scan voit, écart à 90 % (par
+plaques de 50 cm : le bruit du scan se moyenne), et un état : conforme (±2 cm enveloppe et
+accroches, ±5 cm volumes), à vérifier (peu vu : forme déduite), écart (hors tolérance). Le
+rapport en a une section, les objets à reprendre sont dans les avertissements.
+
+**Cotes au télémètre** (app ≥ 0.7.0, passe « Accroches, IPN et cotes ») : chaque cote est visée
+puis tapée dans l'app ; le manifeste les garde à part (`cotes`). Le modèle propre les compare :
+distance entre les deux points visés (posés sur la surface scannée) et hauteur d'un point à
+±2 cm (hauteur sous poutre si le point est sur une poutre trouvée), giron et contremarche du
+gradin visé à ±1 cm, d'après l'ajustement libre, puis imposés à ce gradin. Si plusieurs
+distances de plus de 5 m concordent, l'écart d'échelle du modèle est annoncé. Section
+« Cotes au télémètre » de `modele_propre.json`, avertissements pour les cotes hors tolérance.
+
+Refaire le modèle propre d'un paquet existant, par exemple avec des cotes prises au télémètre :
+
+```
+python -m ledcap --modele-propre lieu.ledcap --config cotes.toml [--dans-paquet] [-o dossier]
+```
+
+avec, dans `cotes.toml` :
+
+```
+[modele_propre]
+gradins_giron_impose_m = 0.80
+gradins_contremarche_impose_m = 0.40
+```
+
+(appli bureau : bouton « Modèle propre (Depence) »). Quelques secondes, sans refaire le scan.
+Essai : `python tests/propre_test.py` (arène d'essai construite sans rendu, vérité comparée).
+
 ## Plan coté (facultatif)
 Un plan vu de dessus (PDF, PNG ou JPG ; un DWG s'exporte d'abord en PDF) recale l'échelle sur
 ses cotes et se retrouve posé au sol dans Blender. Dans le `ledcap.toml` du lieu :
@@ -156,7 +199,8 @@ fichier passé par `--config`. Les réglages utilisés sont recopiés dans le ma
 | `ledcap/pipeline.py` | alignement, échelle, repère, géométrie, textures, export, rapport |
 | `ledcap/confiance.py` | contrôle de fidélité (0.6) : confiance des sommets, trous, points de contrôle, photos témoins, verdict, reprise |
 | `ledcap/dense.py` | modèle détaillé : profondeurs, fusion, maillage, plans, texture, versions |
+| `ledcap/propre.py` | modèle propre (0.7) : enveloppe, gradins paramétriques, plateformes, accroches, écarts au scan, export Depence |
 | `tools/mires_pdf.py` | mires ChArUco à imprimer |
-| `tests/` | salle de synthèse (volumes et LiDAR simulé : `SYNTH_VOLUMES=1 SYNTH_LIDAR=1`), poses AR simulées (`ajout_ar.py`), fidélité géométrique (`fidelite.py`), confiance annoncée contre erreur réelle (`confiance_verite.py`), règles de couverture de l'app rejouées (`simu_app_confiance.py`), tests de bout en bout |
+| `tests/` | salle de synthèse (volumes et LiDAR simulé : `SYNTH_VOLUMES=1 SYNTH_LIDAR=1`), poses AR simulées (`ajout_ar.py`), fidélité géométrique (`fidelite.py`), confiance annoncée contre erreur réelle (`confiance_verite.py`), règles de couverture de l'app rejouées (`simu_app_confiance.py`), arène d'essai du modèle propre (`synth_propre.py`, `propre_test.py`), tests de bout en bout |
 
 Voir `VERSIONS.md` pour la numérotation et l'historique.

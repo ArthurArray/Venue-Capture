@@ -7,14 +7,62 @@ Les documents (fiche, mires) prennent une lettre de révision (rév. A, B, C…)
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
 | Add-on Blender `ledwall_extension` | 0.8.0 | format .ledcap 1, paquets « mur_led » et « lieu » (points d'accroche, plan coté et modèle détaillé lus) |
-| Venue Capture, traitement (`ledcap-build`) | 0.6.0 | lit les formats de capture 1 et 2, produit le format .ledcap 1 (contrôle de fidélité, reprise.json) |
-| Format de paquet `.ledcap` | 1 (champs ajoutés : zones, rigging, plan, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json) | add-on ≥ 0.2.0 ; points d'accroche : add-on ≥ 0.3.0 |
+| Venue Capture, traitement (`ledcap-build`) | 0.7.0 | lit les formats de capture 1 et 2, produit le format .ledcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence) |
+| Format de paquet `.ledcap` | 1 (champs ajoutés : zones, rigging, plan, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.2.0 ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | ledcap-build ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M1 rév. A | réglages par défaut : carré 50 mm (A3) |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.4.0 | embarque ledcap-build 0.6.0 ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
-| Venue Capture, app iPhone (ex « Capture LED Wall ») | 0.6.0 (compilée, pas encore essayée sur iPhone) | écrit le format de capture 2 (champs LiDAR ajoutés), lu par ledcap-build ≥ 0.3.0 ; confiance et pose LiDAR utilisées par ≥ 0.5.0 ; couverture_lieu.json lue et reprise.json écrit par ≥ 0.6.0 |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.5.0 | embarque ledcap-build 0.7.0 ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+| Venue Capture, app iPhone (ex « Capture LED Wall ») | 0.7.0 (compilée, pas encore essayée sur iPhone) | écrit le format de capture 2 (champs LiDAR ajoutés), lu par ledcap-build ≥ 0.3.0 ; confiance et pose LiDAR utilisées par ≥ 0.5.0 ; couverture_lieu.json lue et reprise.json écrit par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0 |
 
 ## Historique
+
+### 2026-12-09 (modèle propre pour Depence)
+- ledcap-build 0.7.0 (sur la 0.6.0) : **modèle propre** (`ledcap/propre.py`, réglages
+  `[modele_propre]`), tiré du modèle détaillé, dans `venue/modele_propre/` (OBJ à objets et
+  matériaux nommés, glb, `modele_propre.json`, vue de dessus) et `venue.propre` du manifeste :
+  - enveloppe : sol, plafond, murs en plans exacts recalés sur le scan, seulement si le scan
+    les confirme (sinon la paroi reste scannée) ;
+  - gradins : blocs reconnus à leur pente régulière (direction calée sur les axes de la salle,
+    ou libre au quart de degré pour un bloc de coin), escalier paramétrique ajusté (giron,
+    contremarche, hauteur du 1er rang ; une mesure au-dessus du modèle, un siège, coûte peu),
+    morceaux d'un même bloc réunis, palier ou coursive devant le 1er rang reconnu, joues
+    recalées sur les faces vues, **allées à demi-marches** modélisées à part, sièges gardés en
+    maillage scanné sous le bloc (« Gradin A - sièges et objets (scan) ») ; deux passes : une
+    tribune en surplomb au-dessus d'une autre est trouvée ;
+  - plateformes (scène, régie, coursive) : dessus plat, emprise rectangle ou polygone, bords
+    recalés sur les faces verticales, épaisseur si le dessous est vu ;
+  - accroches : poutres, IPN et ponts sous le plafond (position, longueur, hauteur sous poutre),
+    prolongés jusqu'au mur ; les repères visés avec l'app y sont rapprochés (écart de hauteur) ;
+  - tout le reste en « Volumes (scan) » ;
+  - écart de chaque objet au scan (part vue, écart à 90 % par plaques de 50 cm, le bruit du scan
+    se moyenne) et état : conforme (±2 cm enveloppe et accroches, ±5 cm volumes), à vérifier
+    (peu vu), écart ; section du rapport et avertissements.
+  - `python -m ledcap --modele-propre paquet.ledcap [--config cotes.toml] [--dans-paquet]` refait
+    le modèle propre d'un paquet existant en quelques secondes ; `gradins_giron_impose_m` et
+    `gradins_contremarche_impose_m` imposent des cotes prises au télémètre.
+- App iPhone 0.7.0 (build 10) : **cotes au télémètre** dans la passe « Accroches, IPN et
+  cotes » (Distance, Hauteur, Giron, Contremarche : visée comme un point d'accroche, valeur
+  tapée), écrites dans `points` de `capture.json` (`kind` = `cote_distance`…, `valeur_m`) ;
+  bilan de fin. Format de capture inchangé (2). ledcap 0.7.0 les met à part dans le
+  manifeste (`cotes`, l'add-on ne lit que `rigging`), les compare au modèle propre (distance et
+  hauteur ±2 cm, giron et contremarche ±1 cm, réglages `cotes_*`), impose giron et
+  contremarche au gradin visé, et annonce un écart d'échelle si plusieurs distances de plus de
+  5 m concordent. Essai (arène, visées à 3 cm près) : terrain de 20 m à 2 mm, hauteur sous IPN
+  à 3 mm, une cote fausse de 3 cm signalée.
+- Application bureau 0.5.0 : embarque ledcap-build 0.7.0 ; bouton « Modèle propre (Depence) »
+  (sort le modèle à côté du paquet, ou le refait avec les réglages du moment).
+- Mesures : arène d'essai sans rendu photo (`tests/synth_propre.py`, `tests/propre_test.py` :
+  30 × 40 × 12 m, gradin de 10 rangs avec sièges et allée, bloc de coin tourné de 30°,
+  coursive en surplomb et tribune haute, scène, régie, 3 IPN, un pont). Bruit 5 mm, 40 trous :
+  tous les objets retrouvés, girons et contremarches au mm, emprises au cm, hauteurs sous poutre
+  à 3 mm, 17 objets conformes sur 17, 56 s. Bruit 15 mm, 120 trous : mêmes objets, rangs à
+  ±1 cm, bloc de coin à 0,9°, 17/17 conformes. Salle de synthèse scannée (LiDAR + photos) :
+  gradin (4 rangs 0,50 × 0,35) et régie retrouvés au mm. Photos seules, moteur intégré (CPU) :
+  gradin mal reconstruit par le moteur (1er rang manquant), signalé « écart » ; avec les cotes
+  imposées, rangs au bon pas, 1er rang toujours manquant (non mesuré par le scan).
+- Limites : gradins pleins jusqu'à leur appui (dessous non modélisé), allées repérées par
+  bandes de 20 cm, garde-corps et rambardes vitrées non reconnus (restent scannés s'ils le
+  sont), murs non plans gardés en maillage.
 
 ### 2026-12-07 (confiance du scan)
 - App iPhone 0.6.0 (build 8, sur la 0.5.0) : **précision attendue** de chaque cube (distance,

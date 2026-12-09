@@ -29,6 +29,11 @@ def main(argv=None):
     ap.add_argument("--rapide", action="store_true",
                     help="contrôle rapide sur place : traitement allégé pour savoir, avant de quitter "
                          "le lieu, si la capture suffit (verdict, trous, zones à reprendre)")
+    ap.add_argument("--modele-propre", metavar="PAQUET",
+                    help="refait seulement le modèle propre (Depence) d'un paquet .ledcap existant, par ex. "
+                         "avec des cotes prises au télémètre (--config) ; sortie dans -o (dossier) ou à côté du paquet")
+    ap.add_argument("--dans-paquet", action="store_true",
+                    help="avec --modele-propre : met aussi à jour le paquet (venue/modele_propre, manifeste)")
     ap.add_argument("--version", action="version", version=f"ledcap-build {__version__}")
     ap.add_argument("--afficher-reglages", action="store_true", help="affiche les réglages retenus et quitte")
     ap.add_argument("--verifier", action="store_true",
@@ -37,6 +42,17 @@ def main(argv=None):
     if a.verifier:
         from .verifier import verifier
         sys.exit(verifier())
+    if a.modele_propre:
+        import os
+        from .propre import depuis_paquet
+        cfg = config.load(None, a.config)
+        sortie = a.output or os.path.splitext(a.modele_propre)[0] + "_modele_propre"
+        files, res = depuis_paquet(a.modele_propre, sortie, cfg, a.dans_paquet)
+        print(json.dumps(dict(sortie=sortie, fichiers=files, etats=res["etats"],
+                              gradins=[{k: g[k] for k in ("nom", "rangs", "giron_m", "contremarche_m",
+                                                          "premier_rang_m")} for g in res["gradins"]]),
+                         indent=1, ensure_ascii=False))
+        return
     if not a.capture:
         ap.error("indiquez le dossier de capture")
     over = {}

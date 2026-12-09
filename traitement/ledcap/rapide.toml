@@ -35,3 +35,8 @@ formats = ["glb"]
 [controle_fidelite]
 temoins_pct = 0.0
 trous_cellule_m = 0.2
+
+[modele_propre]
+# sur place : gradins, plateformes et accroches déjà reconnus (rangs vus ou non), en plus léger
+echantillons_par_m2 = 200
+formats = ["glb"]

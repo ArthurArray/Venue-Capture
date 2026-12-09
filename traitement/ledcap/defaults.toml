@@ -281,3 +281,92 @@ reprise_cellule_m = 1.0
 reprise_surface_min_m2 = 0.3
 reprise_poids_point_m2 = 0.02
 reprise_max = 60
+
+[modele_propre]
+# Modèle propre pour Depence (ledcap ≥ 0.7.0) : enveloppe en plans, gradins en marches
+# paramétriques, plateformes, accroches, et le reste en maillage scanné. Sortie
+# venue/modele_propre/ (OBJ à objets nommés, glb, modele_propre.json, vue de dessus).
+exporter = true
+formats = ["obj", "glb"]
+# tolérances (écart au scan, à 90 %) : enveloppe et accroches ±2 cm, volumes ±5 cm
+tolerance_enveloppe_m = 0.02
+tolerance_accroches_m = 0.02
+tolerance_volumes_m = 0.05
+# un objet est « à vérifier » si le scan confirme moins que ce % de sa surface
+appui_min_pct = { enveloppe = 40, gradins = 25, allees = 20, plateformes = 40, accroches = 25 }
+ecart_appui_m = 0.10            # au-delà, le scan ne voit pas cette surface (pas un écart)
+ecart_densite_par_m2 = 100
+ecart_voisinage_m = 0.08       # voisins du scan pris en compte (distance point-plan)
+ecart_plaque_m = 0.5            # écart = médiane par plaque de 50 cm (le bruit du scan se moyenne)
+echantillons_par_m2 = 400       # points tirés sur le scan (réduit si > echantillons_max)
+echantillons_max = 4000000
+cellule_m = 0.05                # grille de la carte des hauteurs
+dessus_angle_deg = 25           # surface « tournée vers le haut » (ou le bas)
+passes = 2                      # 2 : gradins en surplomb au-dessus d'autres (tribune haute)
+trous_fermes_max_m2 = 3.0       # trous non vus au milieu d'un dessus, comblés sur la carte des hauteurs
+# enveloppe : paroi en plan exact si le scan la confirme, sinon elle reste scannée
+enveloppe_recherche_m = 0.30
+enveloppe_cellule_m = 0.25
+enveloppe_appui_min_pct = 25
+enveloppe_contradiction_max_pct = 10
+enveloppe_au_dela_m = 0.15
+# gradins
+gradins_pente_min_deg = 12
+gradins_pente_max_deg = 55
+gradins_fenetre_m = 1.8         # > 2 girons : la pente moyenne d'un escalier
+gradins_surface_min_m2 = 3.0
+gradins_direction_tol_deg = 25
+gradins_axes_deg = 8            # direction calée sur les axes de la salle si aussi proche
+gradins_marge_m = 0.6
+gradins_profil_pas_m = 0.01
+gradins_profil_quantile = 0.2   # bas : le dessus des marches sous les sièges
+gradins_poids_dessus = 0.15     # coût d'une mesure au-dessus du modèle (siège) / en dessous
+gradins_marge_nez_m = 0.03
+gradins_giron_min_m = 0.25
+gradins_giron_max_m = 1.5
+gradins_contremarche_min_m = 0.08
+gradins_contremarche_max_m = 0.70
+gradins_rangs_min = 2
+# cotes prises sur place au télémètre (0 = libre) : imposées à l'ajustement de tous les gradins
+gradins_giron_impose_m = 0.0
+gradins_contremarche_impose_m = 0.0
+gradins_rang_vu_pct = 8         # % du giron × largeur vu pour qu'un rang compte comme vu
+gradins_alignement_m = 0.30     # extrémités de rang alignées si à moins de
+gradins_dernier_rang_max_m = 1.5
+gradins_sieges_max_m = 1.2      # au-dessus du rang : sièges et dossiers (restent scannés)
+allees_bande_m = 0.20
+allees_part_min = 0.35
+allees_largeur_min_m = 0.6
+# plateformes (scène, régie, coursives)
+plateformes_fenetre_m = 0.35
+plateformes_pente_max_deg = 4
+plateformes_saut_max_m = 0.04
+plateformes_surface_min_m2 = 0.8
+plateformes_rectangle_min = 0.90
+plateformes_epaisseur_max_m = 1.0
+plateformes_dessous_vu_pct = 20
+plateformes_objets_max_m = 2.5
+plateformes_saut_sol_m = 0.15    # pied de plateforme à moins de ça du sol : posée sur le sol
+# accroches (poutres, IPN, ponts) dans la zone sous le plafond
+accroches_zone_m = 3.0
+accroches_longueur_min_m = 2.0
+accroches_largeur_max_m = 0.6
+accroches_allongement_min = 6
+accroches_trou_max_m = 3.0       # trou (non vu) franchi le long d'une poutre
+accroches_colle_plafond_m = 0.10
+accroches_sous_plafond_min_m = 0.06   # plus près du plafond : c'est le plafond (bruit du scan)
+accroches_marge_murs_m = 0.20
+volumes_morceau_min_m2 = 0.05
+# repères visés avec l'app (points d'accroche, IPN nommés) : marqueurs, et contrôle croisé
+reperes_taille_m = 0.10
+reperes_rayon_m = 0.30
+# cotes prises au télémètre et visées avec l'app (≥ 0.7.0) : comparées au modèle ; giron et
+# contremarche visés sur un bloc lui sont imposés (l'ajustement libre reste dans le rapport)
+cotes_tolerance_distance_m = 0.02
+cotes_tolerance_distance_pct = 0.0   # tolérance relative en plus (ex. 0.1 % sur un terrain de 28 m)
+cotes_tolerance_hauteur_m = 0.02
+cotes_tolerance_marche_m = 0.01
+cotes_accroche_surface_m = 0.30      # point visé posé sur la surface scannée la plus proche
+cotes_rayon_bloc_m = 1.0
+cotes_echelle_longueur_min_m = 5.0   # distances qui servent au contrôle d'échelle
+cotes_echelle_concordance_pct = 0.10 # écart d'échelle annoncé si au moins 2 distances concordent à ce % près

@@ -97,6 +97,7 @@ class App:
         self.b_rapport = ttk.Button(b, text="Voir le rapport", command=self.rapport)
         self.b_rapport.pack(side="right")
         ttk.Button(b, text="Ouvrir le dossier du paquet", command=self.ouvrir_sortie).pack(side="right", padx=6)
+        ttk.Button(b, text="Modèle propre (Depence)", command=self.modele_propre).pack(side="right")
 
         j = ttk.Frame(f)
         j.grid(row=r + 3, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
@@ -336,9 +337,37 @@ class App:
             z.extract("rapport.html", dest)
             # images du contrôle de fidélité (cartes, photos témoins), lues par le rapport
             for n in z.namelist():
-                if n.startswith("fidelite/") and not n.endswith(".glb"):
+                if (n.startswith("fidelite/") and not n.endswith(".glb")) or n.endswith("modele_propre_dessus.png"):
                     z.extract(n, dest)
         ouvrir(os.path.join(dest, "rapport.html"))
+
+    def modele_propre(self):
+        """Sort le modèle propre (OBJ à objets nommés pour Depence) à côté du paquet ; le refait
+        s'il manque (paquet d'une version antérieure) ou avec les réglages du moment (cotes)."""
+        out = self.v["sortie"].get().strip()
+        if not os.path.isfile(out):
+            messagebox.showinfo("Venue Capture", "Pas encore de paquet : lancez d'abord le traitement.")
+            return
+        dest = os.path.splitext(out)[0] + "_modele_propre"
+        with zipfile.ZipFile(out) as z:
+            noms = [n for n in z.namelist() if n.startswith("venue/modele_propre/")]
+            if noms and not messagebox.askyesno(
+                    "Venue Capture", "Le paquet contient déjà un modèle propre.\n\nOui : l'ouvrir.\n"
+                    "Non : le refaire avec les réglages actuels (par ex. cotes prises au télémètre)."):
+                noms = []
+            if noms:
+                os.makedirs(dest, exist_ok=True)
+                for n in noms:
+                    with z.open(n) as src, open(os.path.join(dest, os.path.basename(n)), "wb") as dst:
+                        dst.write(src.read())
+                ouvrir(dest)
+                return
+        a = ["--modele-propre", out, "--dans-paquet", "-o", dest]
+        cfg = self.v["config"].get().strip() if "config" in self.v else ""
+        if cfg:
+            a += ["--config", cfg]
+        self.ecrire(f"\nModèle propre : calcul depuis le paquet, sortie dans {dest}\n")
+        self._demarrer(a)
 
     def fermer(self):
         if self.proc:

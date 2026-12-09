@@ -903,11 +903,12 @@ def build(cap_dir, out_path, cfg, work=None):
 
     # modèle détaillé : vrai maillage dense texturé
     detail_q = None
+    detail_VF = detail_cls = None
     mdc = cfg.get("modele_detaille", {})
     if mdc.get("exporter"):
         from . import dense
         try:
-            files, detail_q, _ = dense.build_detailed(
+            files, detail_q, detail_VF = dense.build_detailed(
                 rec, image_dir, work, cfg, frame, dims, cap, os.path.join(cap_dir, "images"),
                 {c.name: c for c in cams.values()}, gains, load_lin, lin_to_srgb, os.path.join(stage, "venue"),
                 sims=sims)
@@ -915,6 +916,7 @@ def build(cap_dir, out_path, cfg, work=None):
                 venue_json = {}
             venue_json["detailed"] = {k: f"venue/{v}" for k, v in files.items()}
             reprise = detail_q.pop("_reprise", None)
+            detail_cls = detail_q.pop("_cls", None)
             fid = detail_q.get("fidelite") or {}
             if fid.get("fichiers"):
                 venue_json["detailed"]["confiance"] = fid["fichiers"]["modele"]
@@ -967,10 +969,30 @@ def build(cap_dir, out_path, cfg, work=None):
     # points d'accroche et IPN visés avec l'app
     rigging, rig_warn = arm.rig_points(cap, sims, frame, cfg["accroches"]["angle_min_deg"])
     warnings += rig_warn
+    # cotes prises au télémètre (app ≥ 0.7.0) : à part, l'add-on ne lit que les accroches
+    cotes = [r for r in rigging if str(r.get("kind", "")).startswith("cote_")]
+    rigging = [r for r in rigging if not str(r.get("kind", "")).startswith("cote_")]
     for r in rigging:
         pos = [e.get("position") for e in r["ends"]]
         log(f"repère {r['name']} ({r['kind']}) :", " -> ".join(
             "?" if p is None else "(%.2f, %.2f, %.2f)" % tuple(p) for p in pos))
+    # modèle propre (Depence) : plans, gradins en marches, plateformes, accroches, écarts au scan
+    pmc = cfg.get("modele_propre", {})
+    if pmc.get("exporter") and detail_VF is not None:
+        from . import propre
+        try:
+            pfiles, pres = propre.traiter(detail_VF[0], detail_VF[1], dims, pmc,
+                                          os.path.join(stage, "venue", "modele_propre"),
+                                          cls=detail_cls, reperes=rigging, cotes=cotes)
+            venue_json["propre"] = {k: f"venue/modele_propre/{v}" for k, v in pfiles.items()}
+            if detail_q is not None:
+                detail_q["modele_propre"] = propre.resume_court(pres)
+            warnings += propre.avertissements(pres)
+        except Exception as e:  # le modèle propre ne doit pas empêcher le paquet
+            import traceback
+            traceback.print_exc()
+            log("modèle propre non produit :", e)
+            warnings.append(f"Modèle propre non produit : {e}")
     zones = cap.get("zones") or []
     zone_stats = []
     for z in zones:
@@ -1011,6 +1033,7 @@ def build(cap_dir, out_path, cfg, work=None):
         scale=dict(method=scale_method, residual_pct=round(scale_resid, 3)),
         zones=zones,
         rigging=rigging,
+        cotes=cotes,
         heroes=heroes, surfaces=surf_json,
         venue=venue_json,
         plan=plan_json,
@@ -1084,6 +1107,58 @@ def _report_fidelite(f):
     return h
 
 
+def _report_propre(p, fichiers):
+    """Section « Modèle propre pour Depence » du rapport (ledcap-build ≥ 0.7.0)."""
+    if not p:
+        return []
+    e = p["etats"]
+    h = ["<h2>Modèle propre pour Depence</h2>",
+         f"<p>Maquette à objets nommés (OBJ, glb) : {e.get('conforme', 0)} objets conformes, "
+         f"{e.get('à vérifier', 0)} à vérifier (peu vus), {e.get('écart', 0)} hors tolérance. "
+         f"{p['volumes_scan_pct']} % de la surface scannée reste en maillage (sièges, piliers, mobilier).</p>"]
+    if fichiers.get("dessus"):
+        h.append(f"<p><img src='{fichiers['dessus']}' style='max-width:100%'></p>")
+    if p.get("gradins"):
+        h.append("<h3>Gradins</h3><table><tr><th>Bloc</th><th>Rangs (vus)</th><th>Giron</th><th>Contremarche</th>"
+                 "<th>1er rang</th><th>Hauteur du 1er rang</th><th>Largeur</th><th>Allées</th></tr>")
+        for g in p["gradins"]:
+            h.append(f"<tr><td>{g['nom']}</td><td>{g['rangs']} ({g['rangs_vus']})</td><td>{g['giron_m']:.3f} m</td>"
+                     f"<td>{g['contremarche_m']:.3f} m</td><td>{g['premier_rang_m']:.3f} m</td>"
+                     f"<td>{g['hauteur_premier_rang_m']:.3f} m</td><td>{g['largeur_m']:.2f} m</td><td>{g['allees']}</td></tr>")
+        h.append("</table>")
+    if p.get("accroches"):
+        h.append("<h3>Accroches trouvées dans le scan</h3><table><tr><th>Objet</th><th>Hauteur sous poutre</th>"
+                 "<th>Longueur</th><th>Repère de l'app</th></tr>")
+        for a in p["accroches"]:
+            h.append(f"<tr><td>{a['nom']}</td><td>{a['dessous_m']:.3f} m</td><td>{a['longueur_m']:.2f} m</td>"
+                     f"<td>{a.get('repere') or ''}</td></tr>")
+        h.append("</table>")
+    if p.get("cotes"):
+        h.append("<h3>Cotes au télémètre</h3><table><tr><th>Cote</th><th>Mesurée</th><th>Modèle</th>"
+                 "<th>Écart</th><th>Tolérance</th><th>État</th></tr>")
+        for c in p["cotes"]:
+            mod = f"{c['modele_m']:.3f} m" if "modele_m" in c else ""
+            ec = f"{c['ecart_cm']:+.1f} cm" if "ecart_cm" in c else ""
+            tol = f"±{c['tolerance_cm']} cm" if "tolerance_cm" in c else ""
+            obj = f" ({c['objet']})" if c.get("objet") else ""
+            h.append(f"<tr><td>{c['nom']} : {c['genre']}{obj}</td><td>{c['mesure_m']:.3f} m</td><td>{mod}</td>"
+                     f"<td>{ec}</td><td>{tol}</td><td>{c.get('etat', '')}</td></tr>")
+        h.append("</table>")
+        if p.get("echelle_ecart_pct") is not None:
+            h.append(f"<p>Échelle du modèle d'après les grandes distances : {p['echelle_ecart_pct']:+.2f} %.</p>")
+    h.append("<h3>Écart de chaque objet au scan</h3><table><tr><th>Objet</th><th>État</th><th>Vu par le scan</th>"
+             "<th>Écart (90 %)</th><th>Tolérance</th></tr>")
+    coul = {"conforme": "#1e8e3e", "à vérifier": "#e37400", "écart": "#c5221f"}
+    for o in p["objets"]:
+        h.append(f"<tr><td>{o['nom']}</td><td style='color:{coul.get(o.get('etat'), '#000')}'>{o.get('etat') or ''}</td>"
+                 f"<td>{o.get('appui_pct', 0)} %</td><td>{'' if o.get('ecart_90_cm') is None else str(o['ecart_90_cm']) + ' cm'}</td>"
+                 f"<td>±{o.get('tolerance_cm', '')} cm</td></tr>")
+    h.append("</table><p>Vu par le scan : part de la surface de l'objet que le scan confirme. Écart : "
+             "par plaques de 50 cm (le bruit du scan se moyenne). Un objet peu vu (sous les sièges, "
+             "derrière une rambarde) garde la forme déduite : à confirmer au télémètre.</p>")
+    return h
+
+
 def write_report(path, m):
     q = m["quality"]
     rows = [("Photos alignées", f"{q['images_aligned']} / {q['images_total']}"),
@@ -1134,6 +1209,8 @@ def write_report(path, m):
     html += [f"<tr><td>{a}</td><td>{b}</td></tr>" for a, b in rows]
     html.append("</table>")
     html += _report_fidelite((q.get("detailed_model") or {}).get("fidelite"))
+    html += _report_propre((q.get("detailed_model") or {}).get("modele_propre"),
+                           {k: v for k, v in ((m.get("venue") or {}).get("propre") or {}).items()})
     if q.get("warnings"):
         html.append("<h2>À vérifier</h2><ul>" + "".join(f"<li>{w}</li>" for w in q["warnings"]) + "</ul>")
     open(path, "w", encoding="utf-8").write("\n".join(html))

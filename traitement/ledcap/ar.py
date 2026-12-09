@@ -256,6 +256,9 @@ def rig_points(cap, sims, frame, angle_min_deg=3.0):
                 warnings.append(f"{p.get('name', '?')} : extrémité {k + 1} non située "
                                 f"({len(O)} visée(s) exploitable(s))")
             ends.append(res)
-        out.append(dict(name=p.get("name"), kind=p.get("kind", "point"), zone=p.get("zone"),
-                        note=p.get("note", ""), ends=ends))
+        r = dict(name=p.get("name"), kind=p.get("kind", "point"), zone=p.get("zone"),
+                 note=p.get("note", ""), ends=ends)
+        if p.get("valeur_m") is not None:      # cote prise au télémètre (app ≥ 0.7.0)
+            r["valeur_m"] = float(p["valeur_m"])
+        out.append(r)
     return out, warnings
