@@ -1,5 +1,7 @@
 # Zip installable de l'add-on Blender (extension ≥ 4.2), dans les artefacts du run ;
 # un tag addon-v* crée une release.
+# Sur main, le zip est aussi publié dans un dépôt d'extensions Blender (branche
+# blender-extensions : index.json + zip) : Blender propose alors la mise à jour tout seul.
 name: Build add-on Blender
 
 on:
@@ -12,10 +14,16 @@ on:
       - "addon-v*"
   workflow_dispatch:
 
+concurrency:
+  group: build-addon-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   addon:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -38,6 +46,31 @@ jobs:
           mkdir -p livraison
           (cd addon/ledwall_extension && zip -r -X "../../livraison/ledwall_extension-${{ steps.v.outputs.version }}.zip" . -x "__pycache__/*" "*.pyc")
           unzip -l livraison/*.zip
+
+      - name: Index du dépôt d'extensions (server-generate)
+        run: |
+          mkdir -p depot
+          cp livraison/*.zip depot/
+          ./blender-4.2.9-linux-x64/blender --command extension server-generate --repo-dir=depot
+          python3 -m json.tool depot/index.json
+
+      - name: Publication du dépôt d'extensions (main uniquement)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd depot
+          cat > LISEZMOI.md <<'TXT'
+          # Dépôt d'extensions Blender (généré automatiquement)
+          Branche écrasée à chaque build de main par le workflow « Build add-on Blender ».
+          Ne pas modifier à la main. Mode d'emploi : addon/LISEZMOI.md sur main.
+          TXT
+          git init -q -b blender-extensions
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Add-on ${{ steps.v.outputs.version }} (${GITHUB_SHA::7})"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" blender-extensions
 
       - uses: actions/upload-artifact@v4
         with:
