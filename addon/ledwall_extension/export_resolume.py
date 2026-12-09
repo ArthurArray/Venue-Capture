@@ -232,6 +232,10 @@ class LEDWALL_OT_export_resolume(bpy.types.Operator):
             return {"CANCELLED"}
         folder, name = os.path.split(base)
         name = name or "contenu_led"
+        from . import lighting
+        if p.loop_active and lighting.fixtures():
+            lighting.refresh_lightable(context)
+            name += f"_{p.bpm:g}bpm_{p.loop_beats}temps"
         rx, ry = int(p.led_object["res_x"]), int(p.led_object["res_y"])
 
         if p.export_format == "H264":

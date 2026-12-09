@@ -10,7 +10,7 @@ bl_info = {
     "name": "LED Wall - Agrandissement d'espace",
     "description": "Trompe-l'œil LED : prolonger une salle derrière le mur du fond",
     "author": "Outil Ledwall (prototype)",
-    "version": (0, 9, 1),
+    "version": (0, 10, 0),
     "blender": (4, 2, 0),
     "location": "Vue 3D > Barre latérale (N) > LED Wall",
     "category": "Render",
@@ -24,13 +24,14 @@ if "bpy" in locals():
     importlib.reload(operators)  # noqa: F821
     importlib.reload(export_resolume)  # noqa: F821
     importlib.reload(audience)  # noqa: F821
+    importlib.reload(lighting)  # noqa: F821
     importlib.reload(panels)  # noqa: F821
 else:
-    from . import audience, export_resolume, geometry, operators, panels, properties
+    from . import audience, export_resolume, geometry, lighting, operators, panels, properties
 
 import bpy  # noqa: E402,F401
 
-_modules = (properties, operators, export_resolume, audience, panels)
+_modules = (properties, operators, export_resolume, audience, lighting, panels)
 
 
 def register():
