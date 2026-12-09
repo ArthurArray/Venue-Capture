@@ -7,14 +7,22 @@ Les documents (fiche, mires) prennent une lettre de révision (rév. A, B, C…)
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
 | Add-on Blender `ledwall_extension` | 0.9.1 | format .vcap 1 (et ancien .ledcap), paquets « mur_led » et « lieu » (points d'accroche, plan coté et modèle détaillé lus) ; extension depuis le scan détaillé |
-| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.8.2 | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence) ; lit encore les anciens .ledcap et ledcap.toml |
+| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.8.3 | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence) ; lit encore les anciens .ledcap et ledcap.toml |
 | Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M2 rév. A (8 mires : n° 1-6 A3 carré 50 mm, n° 7-8 A4 carré 35 mm) | moteur ≥ 0.8.2 ; n° 1-2 = mires A3 de M1 rév. A ; M1 A4 retirée |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.6.2 | embarque le moteur vcap 0.8.2 ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.6.3 | embarque le moteur vcap 0.8.3 ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
 | Venue Capture, app iPhone (ex « Capture LED Wall ») | 0.7.1 (compilée, pas encore essayée sur iPhone) | écrit le format de capture 2 (champs LiDAR ajoutés), lu par le moteur ≥ 0.3.0 ; confiance et pose LiDAR utilisées par ≥ 0.5.0 ; couverture_lieu.json lue et reprise.json écrit par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0 |
 
 ## Historique
+
+### 2026-12-09 (cause de l'échec de Poisson sur Mac)
+- Moteur vcap 0.8.3 / application bureau 0.6.3 : cause trouvée. PoissonRecon (dans COLMAP /
+  pycolmap 4.2.1) a une course de données dans l'extraction parallèle de la surface, que les
+  processeurs x86 masquent et que les ARM (Apple Silicon) révèlent : « Failed to close loop »
+  (colmap/colmap#4335, mkazhdan/PoissonRecon#332). Réglage `poisson_fils = "auto"` : un seul
+  fil sur ARM, tous ailleurs ; essais suivants à 1 fil, maillage de secours en dernier recours.
+  Diagnostic sur Mac ARM : workflow « Diagnostic Poisson (Mac ARM) », `tests/poisson_arm64.py`.
 
 ### 2026-12-09 (maillage sans Poisson, mires M2)
 - Moteur vcap 0.8.2 / application bureau 0.6.2 :

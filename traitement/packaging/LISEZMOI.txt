@@ -1,4 +1,4 @@
-VENUE CAPTURE — application bureau 0.6.2 (moteur vcap 0.8.2, paquets .vcap format 1)
+VENUE CAPTURE — application bureau 0.6.3 (moteur vcap 0.8.3, paquets .vcap format 1)
 ==========================================================================================
 
 Transforme une capture (export de l'app iPhone, ou mode dossiers) en paquet .vcap pour

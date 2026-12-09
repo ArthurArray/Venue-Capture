@@ -566,7 +566,7 @@ def write_ply(path, P, N=None, C=None, F=None):
             f.write(fa.tobytes())
 
 
-def _poisson_enfant(pin, pout, depth, trim, point_weight, essai):
+def _poisson_enfant(pin, pout, depth, trim, point_weight, essai, fils="-1"):
     """Poisson dans un processus à part : PoissonRecon peut s'arrêter net (abort C++,
     « Failed to close loop »), ce qui tuerait tout le traitement s'il tournait ici."""
     essai = int(essai)
@@ -576,6 +576,7 @@ def _poisson_enfant(pin, pout, depth, trim, point_weight, essai):
     po.depth = int(depth)
     po.trim = float(trim)
     po.point_weight = float(point_weight)
+    po.num_threads = int(fils)
     pycolmap.poisson_meshing(pin, pout, po)
 
 
@@ -602,8 +603,17 @@ def poisson(P, N, C, work, md, s):
     pout = os.path.join(work, "maillage_poisson.ply")
     depth = int(md["poisson_profondeur"])
     pas = float(md.get("poisson_pas_nettoyage_m", 0.004))
-    essais = [(depth, 0.0)]  # (profondeur, pas de nettoyage) ; le 1er essai = comportement d'origine
-    essais += [(depth, pas), (depth - 1, pas * 2), (depth - 2, pas * 4)]
+    # Fils de calcul : sur processeur ARM (Mac Apple Silicon), l'extraction parallèle de la
+    # surface de PoissonRecon a une course de données (« Failed to close loop », signalée
+    # chez COLMAP et PoissonRecon) que les x86 masquent : un seul fil l'évite.
+    import platform
+    arm = platform.machine().lower() in ("arm64", "aarch64")
+    f = str(md.get("poisson_fils", "auto"))
+    fils = (1 if arm else -1) if f == "auto" else int(f)
+    essais = [(depth, 0.0, fils)]  # (profondeur, pas de nettoyage, fils)
+    if fils != 1:
+        essais.append((depth, 0.0, 1))
+    essais += [(depth, pas, 1), (depth - 1, pas * 2, 1)]
     essais = essais[:max(1, int(md.get("poisson_essais", 3)))]
     if md.get("maillage", "auto") == "secours":  # Poisson jamais tenté
         essais = []
@@ -614,17 +624,18 @@ def poisson(P, N, C, work, md, s):
     env = dict(os.environ)
     racine = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     env["PYTHONPATH"] = racine + os.pathsep + env.get("PYTHONPATH", "")
-    for k, (d, ps) in enumerate(essais):
+    for k, (d, ps, nf) in enumerate(essais):
         Pk, Nk, Ck = (P, N, C) if ps <= 0 else _nettoyer_points(P, N, C, ps / s)  # m -> unités du modèle
         write_ply(pin, Pk, Nk, Ck)
         if os.path.exists(pout):
             os.remove(pout)
-        cmd = base + ["--poisson-enfant", pin, pout, str(d), str(md["poisson_rognage"]), "1.0", str(k)]
+        cmd = base + ["--poisson-enfant", pin, pout, str(d), str(md["poisson_rognage"]), "1.0", str(k), str(nf)]
+        t1 = time.time()
         r = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                            encoding="utf-8", errors="replace")
         if r.returncode == 0 and os.path.isfile(pout) and os.path.getsize(pout) > 0:
-            if k:
-                _log(f"Poisson réussi à l'essai {k + 1} (profondeur {d}, {len(Pk)} points)")
+            _log(f"Poisson : profondeur {d}, {'1 fil' if nf == 1 else 'tous les fils'}, "
+                 f"{time.time() - t1:.0f} s" + (f" (essai {k + 1})" if k else ""))
             import trimesh
             m = trimesh.load(pout, process=False)
             poisson.dernier = "poisson"
@@ -632,7 +643,8 @@ def poisson(P, N, C, work, md, s):
         cles = ("exception", "failed", "error", "erreur")
         fin = [l for l in r.stdout.splitlines() if any(c in l.lower() for c in cles)][:3]
         suite = "nouvel essai" if k + 1 < len(essais) else "maillage de secours"
-        _log(f"Poisson s'est arrêté (essai {k + 1}, profondeur {d}, code {r.returncode}) : {suite}")
+        _log(f"Poisson s'est arrêté (essai {k + 1}, profondeur {d}, {'1 fil' if nf == 1 else 'tous les fils'}, "
+             f"code {r.returncode}) : {suite}")
         for l in fin:
             _log("   ", l[:200])
     vox = float(md.get("secours_voxel_m", 0.02))

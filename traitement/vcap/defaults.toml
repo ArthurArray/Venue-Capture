@@ -167,10 +167,14 @@ lidar_sans_confirmation = true
 # et rognage des surfaces inventées loin des points (0 = aucun ; 5 à 8 conseillé).
 poisson_profondeur = 11
 poisson_rognage = 7.0
-# Si PoissonRecon s'arrête net (« Failed to close loop », vu sur Mac), on réessaie : points
-# nettoyés (un par cube de ce pas, normales unitaires), puis profondeur -1 (et -2 si 4 essais).
-# Si tous échouent : maillage de secours (distance signée aux points + tétraèdres, sans
-# PoissonRecon), voxel secours_voxel_m. maillage = "auto" (Poisson puis secours) | "secours".
+# Fils de calcul de Poisson : "auto" = 1 seul fil sur processeur ARM (Mac Apple Silicon : la
+# version parallèle de PoissonRecon y a une course de données, « Failed to close loop »),
+# tous les fils ailleurs ; ou un nombre (-1 = tous).
+poisson_fils = "auto"
+# Si PoissonRecon s'arrête quand même : nouvel essai à 1 fil, puis points nettoyés (un par
+# cube de poisson_pas_nettoyage_m), puis profondeur -1. Si tous échouent : maillage de secours
+# (distance signée aux points + tétraèdres, sans PoissonRecon), voxel secours_voxel_m.
+# maillage = "auto" (Poisson puis secours) | "secours".
 poisson_essais = 3
 poisson_pas_nettoyage_m = 0.004
 maillage = "auto"

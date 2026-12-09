@@ -1,4 +1,4 @@
-# Venue Capture — traitement (moteur vcap 0.8.2)
+# Venue Capture — traitement (moteur vcap 0.8.3)
 
 Transforme les photos d'un lieu en paquet `.vcap` pour l'add-on Blender LED Wall,
 et en maillage du lieu entier (OBJ, glTF ; FBX via Blender) pour le stage design.
@@ -19,8 +19,10 @@ détection des marqueurs), et chaque mire a son côté de carré (`[echelle] car
 à corriger après mesure à la règle). Essai : `python tests/mires_m2_test.py` (8 mires
 retrouvées, échelle à 0,002 % près, chaque carré à 0,01 mm près sur vues de synthèse).
 
-## Maillage sans Poisson (0.8.2)
-Si PoissonRecon s'arrête (vu sur Mac : « Failed to close loop »), après `poisson_essais`
+## Poisson sur Mac Apple Silicon (0.8.3) et maillage sans Poisson (0.8.2)
+PoissonRecon a une course de données dans son calcul parallèle que révèlent les processeurs
+ARM (« Failed to close loop ») : sur ARM, Poisson tourne sur un seul fil (`poisson_fils`).
+Si PoissonRecon s'arrête quand même, après `poisson_essais`
 essais le traitement maille autrement : distance signée aux points orientés sur une grille
 de `secours_voxel_m` (2 cm), surface par tétraèdres, en numpy seul. `maillage = "secours"`
 saute Poisson. Le bilan sur place distingue un échec du logiciel d'un défaut de capture.
