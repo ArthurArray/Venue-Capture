@@ -841,33 +841,50 @@ def build(cap_dir, out_path, cfg, work=None):
             warnings.append(f"Échelle des mires et des poses AR en désaccord ({scale_ar_diff:+.1f} %) : "
                             "vérifier la taille imprimée des mires (carre_m).")
     A, t, dims, geo_q = room_frame(rec, cams, cap, s, cfg)
-    # plan coté (facultatif) : recalage de l'échelle sur ses cotes
+    # plan coté (facultatif, vcap ≥ 0.9.0) : lu en traits, calé automatiquement sur le scan
+    # (surfaces verticales du nuage SfM vues de dessus) ; s'il fait foi, l'échelle de la capture
+    # est recalée sur lui AVANT tout export (paquet Blender, modèle propre Depence)
     pc = cfg.get("plan", {})
-    plan_info, plan_img, mpp = None, None, None
+    plan_info, plan_lu, plan_p = None, None, None
     if pc.get("fichier"):
-        src = pc["fichier"] if os.path.isabs(pc["fichier"]) else os.path.join(cap_dir, pc["fichier"])
-        if not os.path.isfile(src):
-            raise SystemExit(f"Plan introuvable : {src}")
-        plan_img = planm.render(src, pc["dpi"], os.path.join(work, "plan_rendu.png"))
-        mpp = planm.metres_per_px(pc)
-        if mpp is None:
-            warnings.append("Plan : échelle non renseignée (reference ou echelle_1_sur), plan ignoré.")
-        else:
-            f, details = planm.scale_factor(pc, mpp, dims["width"], dims["depth"])
-            plan_info = dict(fichier=os.path.basename(src), metres_par_pixel=mpp, cotes=details)
-            if f is not None:
-                gap = (f - 1) * 100
-                log(f"plan : la capture diffère de {-gap:+.2f} % des cotes du plan")
-                plan_info["ecart_echelle_pct"] = round(-gap, 3)
+        try:
+            plan_lu = planm.lire(pc, cap_dir, work)
+        except SystemExit as e:
+            warnings.append(f"Plan coté non utilisé : {e}")
+            log("plan :", e)
+        if plan_lu is not None:
+            log(f"plan : {plan_lu['fichier']} ({plan_lu['type']}), {len(plan_lu['segments'])} traits")
+            Psp = np.array([p_.xyz for p_ in rec.points3D.values()])
+
+            def nuage(s_, A_, t_):
+                return planm.structure_scan(Frame(s_, A_, t_).to_room(Psp), None, 0.0, pc)
+
+            init = planm.init_coins(pc, dims["width"], dims["depth"])
+            plan_p, st = planm.caler(plan_lu, nuage(s, A, t), pc, init=init, log=log)
+            gap = (plan_p[1] - 1) * 100          # > 0 : la capture est plus grande que le plan
+            plan_info = dict(fichier=plan_lu["fichier"], source=plan_lu["type"], traits=len(plan_lu["segments"]),
+                             ecart_echelle_pct=round(gap, 3), calage=st)
+            if st["scan_sur_plan_10cm_pct"] < pc["accord_min_pct"]:
+                warnings.append(f"Plan coté : calage incertain ({st['scan_sur_plan_10cm_pct']:.0f} % des murs du "
+                                "scan sur un trait du plan) : plan ignoré. Vérifier qu'il s'agit du bon plan / niveau.")
+                plan_info["etat"] = "calage incertain, plan ignoré"
+                plan_lu = None
+            else:
+                log(f"plan : la capture diffère de {gap:+.2f} % du plan")
                 if pc["recaler_echelle"] and abs(gap) <= pc["ecart_max_pct"]:
-                    s *= f
-                    scale_method += " recalée sur le plan"
+                    s /= plan_p[1]
+                    scale_method += " recalée sur le plan coté"
                     plan_info["echelle_recalee"] = True
                     A, t, dims, geo_q = room_frame(rec, cams, cap, s, cfg)
-                    log(f"échelle recalée sur le plan (× {f:.4f})")
+                    plan_p, st = planm.caler(plan_lu, nuage(s, A, t), pc, init=None, echelle_libre=False, log=log)
+                    plan_info["calage"] = st
+                    log(f"échelle recalée sur le plan (× {1 / (1 + gap / 100):.4f})")
                 elif abs(gap) > pc["ecart_max_pct"]:
-                    warnings.append(f"Plan et capture diffèrent de {gap:+.1f} % : coins ou échelle du plan "
-                                    "à vérifier, échelle non recalée.")
+                    warnings.append(f"Plan et capture diffèrent de {gap:+.1f} % : échelle du plan à vérifier, "
+                                    "échelle de la capture gardée.")
+                plan_info["etat"] = "calé"
+                plan_info["correction"] = dict(rotation_deg=round(math.degrees(plan_p[0]) % 360, 3),
+                                               echelle=round(float(plan_p[1]), 5))
     frame = Frame(s, A, t)
     W, H, D = dims["width"], dims["height"], dims["depth"]
     log(f"salle W={W:.3f} H={H:.3f} D={D:.3f} m")
@@ -1037,22 +1054,6 @@ def build(cap_dir, out_path, cfg, work=None):
             detail_q = dict(erreur=str(e))
 
     # cotes de contrôle mesurées sur place (facultatives) : écart affiché dans le rapport
-    plan_json = None
-    if plan_info is not None:
-        from PIL import Image
-        with Image.open(plan_img) as im:
-            size = im.size
-            im.convert("RGB").save(os.path.join(stage, "plan.png"))
-        placed = planm.place(pc, mpp, W, D, size)
-        plan_json = dict(plan_info, image="plan.png")
-        if placed:
-            o, u, v, res = placed
-            plan_json.update(origin=o, u=u, v=v, residus_coins_m=res)
-            worst = max(res.values())
-            log(f"plan posé au sol, écart maximal aux coins {worst * 100:.1f} cm")
-            if worst > pc["residu_coin_max_m"]:
-                warnings.append(f"Plan : un coin s'écarte de {worst * 100:.0f} cm de la capture "
-                                "(plan ancien, travaux, ou coin mal repéré).")
     checks = {}
     for k, dim in (("largeur_m", "width"), ("hauteur_m", "height"), ("profondeur_m", "depth")):
         ref = cfg.get("controle", {}).get(k)
@@ -1081,7 +1082,13 @@ def build(cap_dir, out_path, cfg, work=None):
             pfiles, pres = propre.traiter(detail_VF[0], detail_VF[1],
                                           dict(dims, lieu=cfg["lieu"].get("type_effectif", "salle")), pmc,
                                           os.path.join(stage, "venue", "modele_propre"),
-                                          cls=detail_cls, reperes=rigging, cotes=cotes)
+                                          cls=detail_cls, reperes=rigging, cotes=cotes,
+                                          plan=None if plan_lu is None else dict(
+                                              segments=planm.segments_salle(plan_lu, plan_p), reglages=pc,
+                                              calage="verifier"))
+            sim_p = (pres.get("plan") or {}).get("similitude")
+            if plan_lu is not None and sim_p is not None and (pres["plan"].get("etat") == "calé"):
+                plan_p = planm.composer(np.array(sim_p), plan_p)   # calage du scan dense, plus sûr
             venue_json["propre"] = {k: f"venue/modele_propre/{v}" for k, v in pfiles.items()}
             if detail_q is not None:
                 detail_q["modele_propre"] = propre.resume_court(pres)
@@ -1091,6 +1098,21 @@ def build(cap_dir, out_path, cfg, work=None):
             traceback.print_exc()
             log("modèle propre non produit :", e)
             warnings.append(f"Modèle propre non produit : {e}")
+
+    plan_json = None
+    if plan_info is not None:
+        plan_json = dict(plan_info)
+        if plan_lu is not None:
+            from PIL import Image
+            with Image.open(plan_lu["image"]) as im:
+                im.convert("RGB").save(os.path.join(stage, "plan.png"))
+            o, u, v = planm.placement_image(plan_lu, plan_p)
+            Sr = planm.segments_salle(plan_lu, plan_p)
+            with open(os.path.join(stage, "plan_lignes.json"), "w", encoding="utf-8") as f:
+                json.dump(dict(version=1, repere="salle (m)", segments=Sr.round(4).tolist(),
+                               calques=plan_lu["calques"]), f)
+            plan_json.update(image="plan.png", origin=o, u=u, v=v, lignes="plan_lignes.json")
+            log("plan posé au sol (paquet : plan.png, plan_lignes.json)")
     zones = cap.get("zones") or []
     zone_stats = []
     for z in zones:
@@ -1227,6 +1249,28 @@ def _report_propre(p, fichiers):
                      f"<td>{g['contremarche_m']:.3f} m</td><td>{g['premier_rang_m']:.3f} m</td>"
                      f"<td>{g['hauteur_premier_rang_m']:.3f} m</td><td>{g['largeur_m']:.2f} m</td><td>{g['allees']}</td></tr>")
         h.append("</table>")
+    pl = p.get("plan")
+    if pl:
+        h.append("<h3>Plan coté</h3>")
+        h.append(f"<p>{pl.get('etat', '')}" + (f" : résidu médian {pl['residu_median_cm']} cm, "
+                 f"{pl.get('scan_sur_plan_10cm_pct', '?')} % des surfaces verticales du scan à moins de 10 cm "
+                 "d'un trait." if "residu_median_cm" in pl else ".") + "</p>")
+        if pl.get("parois"):
+            h.append("<table><tr><th>Mur</th><th>Scan</th><th>Plan</th><th>Écart</th><th>Retenu</th></tr>")
+            for x in pl["parois"]:
+                h.append(f"<tr><td>{x['nom']}</td><td>{x['scan_m']:.3f} m</td><td>"
+                         f"{'' if 'plan_m' not in x else format(x['plan_m'], '.3f') + ' m'}</td><td>"
+                         f"{'' if 'ecart_cm' not in x else format(x['ecart_cm'], '+.1f') + ' cm'}</td><td>{x['etat']}</td></tr>")
+            h.append("</table>")
+        gs = [g for g in pl.get("gradins", []) if g.get("cale")]
+        if gs:
+            h.append("<p>Gradins calés sur le plan : " + ", ".join(
+                f"{g['nom']} ({g.get('nez_cales', 0)} nez, nez déplacés de {g.get('decalage_nez_cm', 0):+.1f} cm, "
+                f"{g.get('joues_calees', 0)} joue(s))" for g in gs) + ".</p>")
+        ps = [x for x in pl.get("plateformes", []) if x["cotes_cales"]]
+        if ps:
+            h.append("<p>Plateformes calées : " + ", ".join(f"{x['nom']} ({x['cotes_cales']}/{x['cotes']} côtés)"
+                                                           for x in ps) + ".</p>")
     if p.get("accroches"):
         h.append("<h3>Accroches trouvées dans le scan</h3><table><tr><th>Objet</th><th>Hauteur sous poutre</th>"
                  "<th>Longueur</th><th>Repère de l'app</th></tr>")
@@ -1288,9 +1332,14 @@ def write_report(path, m):
             rows.append(("Échelle AR / mires", f"{q['ar']['scale_diff_pct']:+.2f} %"))
     if m.get("plan"):
         pl = m["plan"]
-        rows.append(("Plan coté", pl["fichier"] + (" — échelle recalée" if pl.get("echelle_recalee") else "")))
-        for k, c in pl.get("cotes", {}).items():
-            rows.append((f"Plan : {k}", f"plan {c['plan_m']} m, capture {c['capture_m']} m ({c['ecart_pct']:+} %)"))
+        rows.append(("Plan coté", f"{pl['fichier']} ({pl.get('source', '?')}, {pl.get('traits', '?')} traits) — "
+                     f"{pl.get('etat', '')}" + (" — échelle de la capture recalée" if pl.get("echelle_recalee") else "")))
+        if pl.get("ecart_echelle_pct") is not None:
+            rows.append(("Plan : échelle", f"capture {pl['ecart_echelle_pct']:+.2f} % par rapport au plan avant recalage"))
+        ca = pl.get("calage") or {}
+        if ca:
+            rows.append(("Plan : calage", f"résidu médian {ca.get('residu_median_cm', '?')} cm, "
+                         f"{ca.get('scan_sur_plan_10cm_pct', '?')} % des murs du scan à moins de 10 cm d'un trait"))
     dq = q.get("detailed_model")
     if dq and "faces" in dq:
         rows.append(("Modèle détaillé", f"moteur {dq['moteur']}, {dq['faces']} faces"

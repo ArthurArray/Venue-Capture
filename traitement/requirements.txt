@@ -8,3 +8,4 @@ pillow-heif>=0.16
 pypdfium2>=4
 xatlas>=0.0.9
 reportlab>=4
+ezdxf>=1.3

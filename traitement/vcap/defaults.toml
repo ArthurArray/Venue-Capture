@@ -230,17 +230,49 @@ marge_pct = 2.0
 alerte_photo_maitresse_pct = 0.5
 
 [plan]
-# Plan coté vu de dessus, facultatif (voir vcap/plan.py pour la description complète).
-# fichier = "plan.pdf" ; reference = [[x1, y1], [x2, y2], distance_m] ou echelle_1_sur = 100 ;
-# coins en pixels : entree_gauche, entree_droit, fond_gauche, fond_droit (face au mur LED).
+# Plan coté vu de dessus, facultatif (vcap/plan.py). Lu AVANT tout export : il corrige
+# l'échelle du scan et sert de référence au modèle propre (Depence) et au paquet (Blender).
+# fichier : DXF (le mieux : traits exacts, en mm ou m), PDF (1re page), PNG ou JPG.
+# Un DWG s'enregistre d'abord en DXF (AutoCAD, BricsCAD, DraftSight, ou ODA File Converter).
+# Ligne de commande : --plan FICHIER [--plan-echelle "x1,y1,x2,y2,metres"].
 fichier = ""
 dpi = 200
-# Recaler l'échelle de la capture sur les cotes du plan (sinon : simple contrôle).
+# Échelle d'un plan PDF ou image (inutile pour un DXF) : deux points (pixels de plan_rendu.png
+# dans le dossier de travail, ou de l'image) et leur distance réelle, ou l'échelle d'impression.
+# reference = [[x1, y1], [x2, y2], distance_m]
+# echelle_1_sur = 100
+# Coins de la salle en pixels (réglage d'avant 0.9.0, facultatif) : point de départ du calage.
+# entree_gauche, entree_droit, fond_gauche, fond_droit = [x, y]
+# Le plan fait foi pour l'échelle : la capture est recalée sur lui (sinon : simple contrôle).
 recaler_echelle = true
-# Au-delà de cet écart, on ne recale pas : le plan ou ses coins sont probablement faux.
+# Au-delà de cet écart, on ne recale pas : le plan ou son échelle sont probablement faux.
 ecart_max_pct = 5.0
-# Écart toléré entre un coin du plan et la capture une fois le plan posé (m).
+# Écart toléré entre un coin du plan et la capture une fois le plan posé (m, coins pointés).
 residu_coin_max_m = 0.15
+# DXF : unité ("auto" = celle du fichier ; sinon "mm", "cm", "m"), calques lus / ignorés
+# (motifs, majuscules indifférentes ; vide = tous), blocs (sièges, poteaux) éclatés.
+dxf_unite = "auto"
+calques = []
+calques_exclus = ["*COT*", "*DIM*", "*TEXT*", "*HACH*", "*AXE*", "DEFPOINTS", "*CARTOUCHE*"]
+dxf_blocs = true
+dxf_px_m = 0.02                 # image de contrôle du DXF (add-on, rapport)
+arc_fleche_m = 0.01             # arcs et cercles découpés en segments à 1 cm près
+segment_min_m = 0.2             # traits plus courts ignorés
+# Calage automatique sur le scan (surfaces verticales vues de dessus) : recherche globale
+# (rotation, échelle à 0,25 % près, translation), puis affinage point-droite.
+calage_cellule_m = 0.1
+calage_pas_echelle_pct = 0.25
+# Plusieurs échelles candidates (faces intérieure / extérieure d'un mur épais…) sont affinées ;
+# la meilleure l'emporte, et à `calage_egalite_pct` points près, la plus proche de 1.
+calage_candidats = 3
+calage_egalite_pct = 2.0
+calage_segment_min_m = 0.5
+calage_points_max = 40000
+calage_rayons_m = [0.6, 0.3, 0.15, 0.08, 0.05]
+coupe_min_m = 0.15              # surfaces verticales au-dessus du sol seulement
+# Le plan n'est pas utilisé si moins de ce % des surfaces verticales du scan tombe à moins de
+# 10 cm d'un de ses traits (mauvais plan, autre niveau, calage raté).
+accord_min_pct = 25
 
 [controle]
 # Cotes mesurées sur place (télémètre laser), facultatives : 0 = pas de contrôle.
@@ -364,6 +396,19 @@ enveloppe_appui_min_pct = 25
 enveloppe_appui_min_complexe_pct = 85
 enveloppe_contradiction_max_pct = 10
 enveloppe_au_dela_m = 0.15
+# plan coté (vcap ≥ 0.9.0, section [plan]) : murs, nez des rangs, joues des gradins et bords des
+# plateformes posés sur les traits du plan quand ils en sont assez près (le plan fait foi sur
+# les positions en plan ; les hauteurs restent celles du scan)
+plan_fait_foi = true
+plan_affiner = true             # calage affiné sur le scan dense avant d'aimanter
+plan_angle_deg = 2.0            # trait « parallèle » à un bord
+plan_recouvrement_min = 0.3     # part du bord couverte par le trait
+plan_aimant_m = 0.15            # un bord ne bouge pas de plus vers un trait du plan
+plan_parois_recherche_m = 0.30
+plan_parois_accord_m = 0.10     # au-delà : désaccord plan / scan signalé, mur du scan gardé
+plan_giron_ecart_max_m = 0.03   # giron tiré des nez du plan, s'il reste aussi proche du scan
+plan_traits_exporter = true     # traits du plan en rubans au sol (objet « Plan coté »)
+plan_traits_largeur_m = 0.02
 # gradins
 gradins_pente_min_deg = 12
 gradins_pente_max_deg = 55
@@ -395,7 +440,7 @@ allees_largeur_min_m = 0.6
 plateformes_fenetre_m = 0.35
 plateformes_pente_max_deg = 4
 plateformes_saut_max_m = 0.04
-plateformes_surface_min_m2 = 0.8
+plateformes_surface_min_m2 = 0.6   # emprise (bords compris) : régie, praticable
 plateformes_rectangle_min = 0.90
 plateformes_epaisseur_max_m = 1.0
 plateformes_dessous_vu_pct = 20

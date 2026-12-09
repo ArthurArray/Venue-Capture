@@ -212,20 +212,33 @@ gradins_contremarche_impose_m = 0.40
 (appli bureau : bouton « Modèle propre (Depence) »). Quelques secondes, sans refaire le scan.
 Essai : `python tests/propre_test.py` (arène d'essai construite sans rendu, vérité comparée).
 
-## Plan coté (facultatif)
-Un plan vu de dessus (PDF, PNG ou JPG ; un DWG s'exporte d'abord en PDF) recale l'échelle sur
-ses cotes et se retrouve posé au sol dans Blender. Dans le `vcap.toml` du lieu :
+## Plan coté vu de dessus (0.9, facultatif)
 
-    [plan]
-    fichier = "plan.pdf"
-    reference = [[412, 980], [2310, 980], 24.0]   # deux points du plan (pixels) et leur distance (m)
-    fond_gauche = [420, 300]                       # coins de la salle en pixels, face au mur LED
-    fond_droit = [2300, 300]
-    entree_gauche = [420, 1900]
-    entree_droit = [2300, 1900]
+Si vous avez le plan du lieu, donnez-le au traitement : il passe **avant tout export**, donc
+avant Blender et Depence.
 
-Les pixels se lisent sur `plan_rendu.png` (dossier de travail) pour un PDF. Deux coins suffisent.
-Au-delà de 5 % d'écart, le plan est jugé faux et l'échelle n'est pas recalée (rapport).
+    python -m vcap capture/ -o lieu.vcap --plan plan.dxf
+    python -m vcap capture/ -o lieu.vcap --plan plan.pdf --plan-echelle "412,980,2310,980,24.0"
+
+- **DXF** de préférence (un DWG s'enregistre en DXF depuis AutoCAD, BricsCAD, DraftSight, ou
+  avec ODA File Converter, gratuit) : traits exacts, unité lue dans le fichier, calques de
+  cotes, textes, hachures et axes ignorés (`calques_exclus`), blocs éclatés.
+- **PDF ou image** : traits trouvés par OpenCV ; il faut l'échelle, par deux points et leur
+  distance réelle (`--plan-echelle`, pixels du PDF rendu à 200 dpi ; l'application bureau les
+  fait pointer à la loupe) ou `echelle_1_sur = 100`. Précision : quelques cm.
+- **Calage automatique**, sans coins à pointer : le plan est superposé aux surfaces verticales
+  du scan vues de dessus (rotation, échelle, position), puis affiné au mm près. Il est ignoré
+  (avertissement) si moins de 25 % des murs du scan tombent sur ses traits.
+- **Le plan fait foi** : l'échelle de la capture est recalée sur lui (si l'écart est ≤ 5 %),
+  et le modèle propre pour Depence s'aimante à ses traits : murs (si plan et scan s'accordent à
+  10 cm, sinon le désaccord est signalé et le mur du scan est gardé), nez des rangs et giron,
+  fond du dernier rang, joues et allées des gradins, bords de la scène, de la régie et des
+  coursives. Les hauteurs restent celles du scan (et des cotes au télémètre). Les traits du plan
+  sont exportés au sol (objet « Plan coté ») ; l'add-on pose `plan.png` au sol comme avant.
+- Paquet existant : `python -m vcap --modele-propre lieu.vcap --plan plan.dxf --dans-paquet`
+  (calage complet sur le maillage ; l'échelle du scan n'est pas changée, l'écart est indiqué).
+- Réglages : sections `[plan]` et `[modele_propre] plan_*` de `vcap/defaults.toml`.
+- Les anciens réglages (coins `entree_gauche`… en pixels) servent encore de point de départ.
 
 ## Personnes
 Les masques de personnes de l'app (0.2) sont appliqués : zones ignorées par l'alignement et
@@ -243,7 +256,7 @@ fichier passé par `--config`. Les réglages utilisés sont recopiés dans le ma
 | `vcap/defaults.toml` | tous les réglages par défaut |
 | `vcap/config.py` | fusion des réglages |
 | `vcap/dossier.py` | lecture de la capture (mode app ou mode dossiers), préparation des photos |
-| `vcap/plan.py` | plan coté : échelle, pose au sol |
+| `vcap/plan.py` | plan coté : lecture DXF/PDF/image en traits, calage automatique, pose au sol |
 | `vcap/ar.py` | poses AR de l'app : recalage, paires guidées, points d'accroche |
 | `vcap/colmap_exe.py` | calcul GPU par COLMAP CUDA (colmap.exe) quand pycolmap n'a pas CUDA |
 | `vcap/pipeline.py` | alignement, échelle, repère, géométrie, textures, export, rapport |

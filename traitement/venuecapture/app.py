@@ -68,7 +68,8 @@ class App:
         self.journal = None
         root.title(f"Venue Capture {APP_VERSION} — traitement")
         root.minsize(760, 520)
-        self.v = {k: tk.StringVar() for k in ("capture", "sortie", "travail", "config", "bande", "maitresse")}
+        self.v = {k: tk.StringVar() for k in ("capture", "sortie", "travail", "config", "bande", "maitresse",
+                                              "plan", "plan_echelle")}
         self.detail = tk.BooleanVar(value=False)
         self.etat = tk.StringVar(value="Prêt.")
         self._prefs_lire()
@@ -82,6 +83,7 @@ class App:
             ("Dossier de travail", "travail", self.choisir_travail, "Parcourir…"),
             ("Réglages .toml (facultatif)", "config", self.choisir_config, "Parcourir…"),
             ("Photo maîtresse (facultatif)", "maitresse", self.choisir_maitresse, "Choisir…"),
+            ("Plan coté vu de dessus (facultatif)", "plan", self.choisir_plan, "Choisir…"),
         ]
         for i, (lab, key, cmd, txt) in enumerate(lignes):
             ttk.Label(f, text=lab).grid(row=i, column=0, sticky="w", pady=2)
@@ -89,7 +91,14 @@ class App:
             ttk.Button(f, text=txt, command=cmd).grid(row=i, column=2, sticky="ew")
         r = len(lignes)
         ttk.Label(f, text="Bande à prolonger (m, facultatif)").grid(row=r, column=0, sticky="w", pady=2)
-        ttk.Entry(f, textvariable=self.v["bande"], width=8).grid(row=r, column=1, sticky="w", padx=6)
+        bl = ttk.Frame(f)
+        bl.grid(row=r, column=1, columnspan=2, sticky="ew", padx=6)
+        ttk.Entry(bl, textvariable=self.v["bande"], width=8).pack(side="left")
+        self.plan_info = tk.StringVar(value="")
+        ttk.Label(bl, textvariable=self.plan_info, foreground="#666").pack(side="left", padx=(16, 6))
+        self.b_echelle = ttk.Button(bl, text="Pointer l'échelle du plan…", command=self.pointer_echelle)
+        self.b_echelle.pack(side="right")
+        self._plan_maj()
         ttk.Label(f, text="Le dossier de travail garde l'alignement : relancer avec d'autres réglages "
                           "ne refait pas COLMAP.", foreground="#666").grid(row=r + 1, column=0, columnspan=3,
                                                                           sticky="w", pady=(2, 8))
@@ -112,6 +121,8 @@ class App:
         ttk.Button(b2, text="Mires à imprimer", command=lambda: ouvrir(ressource("impression"))).pack(side="right")
         ttk.Button(b2, text="Vérifier l'installation", command=self.verifier).pack(side="right", padx=6)
         ttk.Button(b2, text="Afficher les réglages", command=self.reglages).pack(side="right")
+        if os.name == "nt" and FROZEN:
+            ttk.Button(b2, text="Associer les .vcap", command=self.associer_vcap).pack(side="right", padx=(0, 6))
 
         j = ttk.Frame(f)
         j.grid(row=r + 4, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
@@ -371,7 +382,79 @@ class App:
             a += ["--bande", bande]
         if self.v["maitresse"].get().strip():
             a += ["--photo-maitresse", self.v["maitresse"].get().strip()]
+        pa = self._args_plan()
+        if pa is None:
+            return None
+        return a + pa
+
+    # --- plan coté ---------------------------------------------------------
+    def _args_plan(self):
+        plan = self.v["plan"].get().strip()
+        if not plan:
+            return []
+        if not os.path.isfile(plan):
+            messagebox.showerror("Venue Capture", f"Plan introuvable :\n{plan}")
+            return None
+        a = ["--plan", plan]
+        if not plan.lower().endswith(".dxf"):
+            if not self.v["plan_echelle"].get().strip():
+                messagebox.showinfo("Venue Capture", "Plan en PDF ou en image : pointez d'abord son échelle "
+                                    "(deux points et leur distance réelle).")
+                self.pointer_echelle()
+                if not self.v["plan_echelle"].get().strip():
+                    return None
+            a += ["--plan-echelle", self.v["plan_echelle"].get().strip()]
         return a
+
+    def _plan_maj(self):
+        plan = self.v["plan"].get().strip()
+        dxf = plan.lower().endswith(".dxf")
+        if not plan:
+            self.plan_info.set("")
+        elif dxf:
+            self.plan_info.set("Plan DXF : échelle lue dans le fichier, calage automatique")
+        elif self.v["plan_echelle"].get().strip():
+            d = self.v["plan_echelle"].get().split(",")[-1]
+            self.plan_info.set(f"Échelle pointée ({d} m), calage automatique")
+        else:
+            self.plan_info.set("Échelle à pointer")
+        self.b_echelle.configure(state="normal" if plan and not dxf else "disabled")
+
+    def choisir_plan(self):
+        p = filedialog.askopenfilename(
+            title="Plan coté vu de dessus (DXF de préférence)",
+            filetypes=[("Plans", "*.dxf *.pdf *.png *.jpg *.jpeg *.dwg"), ("Tous", "*")])
+        if not p:
+            return
+        p = os.path.normpath(p)
+        if p.lower().endswith(".dwg"):
+            messagebox.showinfo("Venue Capture", "Un DWG ne se lit pas directement : enregistrez-le en DXF "
+                                "(AutoCAD, BricsCAD, DraftSight : « Enregistrer sous… DXF », ou ODA File "
+                                "Converter, gratuit), puis choisissez le .dxf.")
+            return
+        if p != self.v["plan"].get():
+            self.v["plan_echelle"].set("")
+        self.v["plan"].set(p)
+        self._plan_maj()
+        if not p.lower().endswith(".dxf") and not self.v["plan_echelle"].get():
+            self.pointer_echelle()
+
+    def pointer_echelle(self):
+        plan = self.v["plan"].get().strip()
+        if not plan:
+            return
+        try:
+            img = image_plan(plan)
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror("Venue Capture", f"Plan illisible : {e}")
+            return
+        PointerEchelle(self.root, img, self._echelle_pointee)
+
+    def _echelle_pointee(self, pts, d):
+        (x1, y1), (x2, y2) = pts
+        self.v["plan_echelle"].set(f"{x1:.1f},{y1:.1f},{x2:.1f},{y2:.1f},{d:g}")
+        self._plan_maj()
+        self._prefs_ecrire()
 
     def lancer(self):
         a = self._args_capture()
@@ -464,11 +547,43 @@ class App:
                 ouvrir(dest)
                 return
         a = ["--modele-propre", out, "--dans-paquet", "-o", dest]
+        pa = self._args_plan()
+        if pa is None:
+            return
+        a += pa
         cfg = self.v["config"].get().strip() if "config" in self.v else ""
         if cfg:
             a += ["--config", cfg]
         self.ecrire(f"\nModèle propre : calcul depuis le paquet, sortie dans {dest}\n")
         self._demarrer(a)
+
+    def associer_vcap(self):
+        """Windows : icône des paquets .vcap et ouverture par l'application (pour l'utilisateur courant,
+        sans droits administrateur ; aucune autre clé n'est touchée)."""
+        import winreg
+        exe = sys.executable
+        ico = ressource("icones", "vcap-document.ico")
+        try:
+            for ext in (".vcap", ".ledcap"):
+                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"Software\Classes\{ext}") as k:
+                    winreg.SetValue(k, "", winreg.REG_SZ, "VenueCapture.Paquet")
+            base = r"Software\Classes\VenueCapture.Paquet"
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, base) as k:
+                winreg.SetValue(k, "", winreg.REG_SZ, "Paquet Venue Capture")
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, base + r"\DefaultIcon") as k:
+                winreg.SetValue(k, "", winreg.REG_SZ, ico)
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, base + r"\shell\open\command") as k:
+                winreg.SetValue(k, "", winreg.REG_SZ, f'"{exe}" "%1"')
+            import ctypes
+            ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)
+            messagebox.showinfo("Venue Capture", "Les paquets .vcap s'ouvrent désormais avec Venue Capture.")
+        except OSError as e:
+            messagebox.showerror("Venue Capture", f"Association impossible : {e}")
+
+    def ouvrir_paquet(self, chemin):
+        self.v["sortie"].set(os.path.normpath(chemin))
+        self.ecrire(f"\nPaquet ouvert : {chemin}\n« Voir le rapport » ou « Modèle propre (Depence) » "
+                    "pour l'exploiter ; l'add-on Blender l'importe directement.\n", "ok")
 
     def fermer(self):
         if self.proc:
@@ -479,13 +594,98 @@ class App:
         self.root.destroy()
 
 
+PLAN_DPI = 200  # PDF rendu comme par vcap ([plan] dpi) : les pixels pointés valent pour lui
+
+
+def image_plan(path):
+    """Image du plan telle que vcap la lit (PDF : 1re page à PLAN_DPI)."""
+    from PIL import Image
+    if path.lower().endswith(".pdf"):
+        import pypdfium2 as pdfium
+        return pdfium.PdfDocument(path)[0].render(scale=PLAN_DPI / 72).to_pil().convert("RGB")
+    with Image.open(path) as im:
+        return im.convert("RGB")
+
+
+class PointerEchelle:
+    """Deux clics sur le plan (chacun affiné dans une loupe), puis la distance réelle."""
+
+    def __init__(self, root, img, fini):
+        from PIL import ImageTk
+        self.img, self.fini, self.pts = img, fini, []
+        self.w = tk.Toplevel(root)
+        self.w.title("Échelle du plan : cliquez deux points dont vous connaissez la distance")
+        W, H = img.size
+        self.f = min(1.0, 1100 / W, 720 / H)
+        self.tkimg = ImageTk.PhotoImage(img.resize((max(1, int(W * self.f)), max(1, int(H * self.f)))))
+        self.c = tk.Canvas(self.w, width=self.tkimg.width(), height=self.tkimg.height(), cursor="crosshair")
+        self.c.pack()
+        self.c.create_image(0, 0, anchor="nw", image=self.tkimg)
+        self.msg = tk.StringVar(value="Point 1 : cliquez près d'un coin ou d'un bout de cote, puis précisez dans la loupe.")
+        ttk.Label(self.w, textvariable=self.msg).pack(anchor="w", padx=8, pady=6)
+        self.c.bind("<Button-1>", self.clic)
+
+    def clic(self, ev):
+        x, y = ev.x / self.f, ev.y / self.f
+        self.loupe(x, y)
+
+    def loupe(self, x, y, r=110, z=3):
+        from PIL import ImageTk
+        W, H = self.img.size
+        x0, y0 = int(max(0, min(W - 2 * r, x - r))), int(max(0, min(H - 2 * r, y - r)))
+        crop = self.img.crop((x0, y0, x0 + 2 * r, y0 + 2 * r)).resize((2 * r * z, 2 * r * z))
+        lw = tk.Toplevel(self.w)
+        lw.title("Loupe : cliquez le point exact")
+        lw.tkimg = ImageTk.PhotoImage(crop)
+        c = tk.Canvas(lw, width=2 * r * z, height=2 * r * z, cursor="crosshair")
+        c.pack()
+        c.create_image(0, 0, anchor="nw", image=lw.tkimg)
+        lw.grab_set()
+
+        def ok(ev):
+            px, py = x0 + ev.x / z, y0 + ev.y / z
+            lw.destroy()
+            self.pts.append((px, py))
+            X, Y = px * self.f, py * self.f
+            self.c.create_oval(X - 5, Y - 5, X + 5, Y + 5, outline="#e0201e", width=2)
+            if len(self.pts) == 1:
+                self.msg.set("Point 2 : l'autre extrémité de la distance connue.")
+                return
+            (a, b), (c2, d2) = self.pts
+            self.c.create_line(a * self.f, b * self.f, c2 * self.f, d2 * self.f, fill="#e0201e", width=2)
+            from tkinter import simpledialog
+            dist = simpledialog.askfloat("Échelle du plan", "Distance réelle entre les deux points (m) :",
+                                         parent=self.w, minvalue=0.01)
+            if dist:
+                self.fini(self.pts, dist)
+                self.w.destroy()
+            else:
+                self.pts = []
+                self.c.delete("all")
+                self.c.create_image(0, 0, anchor="nw", image=self.tkimg)
+                self.msg.set("Recommencez : point 1.")
+
+        c.bind("<Button-1>", ok)
+
+
 def main():
     root = tk.Tk()
+    try:  # icône de la fenêtre (Windows, Linux ; le Mac prend celle de l'application)
+        root.iconphoto(True, tk.PhotoImage(file=ressource("icones", "VenueCapture-256.png")))
+    except (tk.TclError, OSError):
+        pass
     try:
         ttk.Style().theme_use("aqua" if sys.platform == "darwin" else ("vista" if os.name == "nt" else "clam"))
     except tk.TclError:
         pass
-    App(root)
+    app = App(root)
+    # paquet .vcap ouvert depuis le Finder / l'Explorateur (double-clic, glisser sur l'icône)
+    if sys.platform == "darwin":
+        root.createcommand("::tk::mac::OpenDocument", lambda *fichiers: app.ouvrir_paquet(fichiers[0]))
+    for x in sys.argv[1:]:
+        if x.lower().endswith((".vcap", ".ledcap")) and os.path.isfile(x):
+            app.ouvrir_paquet(x)
+            break
     root.mainloop()
 
 
