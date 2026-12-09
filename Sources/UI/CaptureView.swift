@@ -132,6 +132,20 @@ struct CaptureView: View {
                 }
                 .font(.caption2)
             }
+            if controller.pass == .preparation {
+                HStack {
+                    Text("Lieu : \(store.venueKind == .complexe ? "lieu complexe" : "salle")"
+                         + (store.kindAuto ? (store.kindLocked || store.kindReason != nil ? " (reconnu)" : " (par défaut, en cours de reconnaissance)") : " (choisi)")
+                         + (store.kindReason.map { " : \($0)" } ?? ""))
+                        .font(.caption).foregroundStyle(.white)
+                    Spacer()
+                    Menu("Changer") {
+                        Button(VenueKind.salle.label) { controller.setVenueKind(.salle, manual: true) }
+                        Button(VenueKind.complexe.label) { controller.setVenueKind(.complexe, manual: true) }
+                    }
+                    .font(.caption)
+                }
+            }
             if controller.pass == .preparation && store.venueKind == .complexe {
                 HStack {
                     Text(controller.layout?.manualCenter == true

@@ -68,7 +68,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     @Published var photosLeftEstimate: Int?
     @Published var floorShots = 0
     // Lieu complexe (arène, Zénith), app ≥ 0.8.0
-    let venueKind: VenueKind
+    var venueKind: VenueKind { store.venueKind }
     /// Avancement par zone : terrain, blocs × niveaux, charpente.
     @Published var zoneStats: [VenueZoneStat] = []
     /// Zone choisie par l'opérateur : la flèche ne vise qu'elle (nil : la plus intéressante).
@@ -129,7 +129,6 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         self.rules = CoverageRules(store.settings)
         self.autoCapture = store.settings.declenchement.auto_par_defaut
         self.venue = VenueCoverage(rules: VenueRules(store.settings))
-        self.venueKind = store.venueKind
         super.init()
         if venueKind == .complexe { venue.complexRules = store.settings.lieu_complexe }
         store.room = room
@@ -692,6 +691,10 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     private func passChanged() {
+        if pass != .preparation, store.kindAuto, !store.kindLocked {
+            store.kindLocked = true
+            store.writeJSON()
+        }
         lastShotTransform = nil
         message = nil
         refreshTourNodes()
@@ -1070,6 +1073,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
                 .map { $0.centerWorld.y }.max()
             venue.walls = coverages.values.filter { $0.isVertical && $0.extentW * $0.extentH > 2 }
                 .map { ($0.centerWorld, $0.normalWorld) }
+            detectVenueKind()
             updateLayout()
             venue.reclassify()
             lastReclassify = lastVenueTime
@@ -1417,6 +1421,56 @@ struct RingRow: Identifiable {
 // MARK: Lieu complexe (arène, Zénith), app ≥ 0.8.0
 
 extension ARCaptureController {
+    /// Choix automatique du type de lieu, pendant la préparation (VenueKindDetector).
+    fileprivate func detectVenueKind() {
+        guard store.kindAuto, !store.kindLocked else { return }
+        let planes = coverages.values.map {
+            VenueKindDetector.Plane(center: $0.centerWorld, normal: $0.normalWorld, width: $0.extentW,
+                                    height: $0.extentH, vertical: $0.isVertical, facingDown: $0.facingDown)
+        }
+        switch VenueKindDetector(rules: settings.lieu_complexe).judge(planes) {
+        case .complexe(let why):
+            store.kindLocked = true
+            store.kindReason = why
+            if venueKind != .complexe {
+                setVenueKind(.complexe)
+                message = "Lieu complexe reconnu (\(why)) : protocole par bloc et par niveau."
+            }
+        case .salle(let why):
+            store.kindReason = why
+            if venueKind != .salle {
+                setVenueKind(.salle)
+                message = "Salle reconnue (\(why)) : protocole salle. Il bascule seul en lieu complexe si des gradins ou une coursive apparaissent pendant la préparation."
+            }
+        case .incertain:
+            break
+        }
+    }
+
+    /// Change le type de lieu (choix automatique, ou bouton « Changer » en préparation).
+    func setVenueKind(_ k: VenueKind, manual: Bool = false) {
+        if manual {
+            store.kindAuto = false
+            store.kindLocked = true
+            store.kindReason = nil
+        }
+        guard store.venueKind != k else { return }
+        store.venueKind = k
+        if k == .complexe {
+            venue.complexRules = settings.lieu_complexe
+            updateLayout()
+        } else {
+            venue.complexRules = nil
+            venue.layout = nil
+            layout = nil
+            zoneStats = []
+            ringRows = []
+            focusZone = nil
+        }
+        venue.reclassify()
+        store.writeJSON()
+    }
+
     /// Centre, blocs et niveaux du lieu, d'après ce que l'AR a vu et les photos des passes.
     fileprivate func updateLayout() {
         guard venueKind == .complexe else { return }
@@ -1541,21 +1595,33 @@ extension ARCaptureController {
                 guard let r = l.radial(s.position), let f = horiz(s.forward) else { return false }
                 return simd_dot(r, f) >= faceCos
             }
-            var rows = levels.enumerated().map { (i, lv) -> RingRow in
-                let label: String
-                if i == 0 { label = "Tour 1, bas des gradins" }
-                else if lv.conseil { label = String(format: "Tour %d conseillé, vers +%.0f m (rang ou palier)", i + 1, lv.h) }
-                else { label = String(format: "Tour %d, coursive à +%.1f m", i + 1, lv.h) }
-                return row("t\(i)", label) { s in
-                    abs(s.position.y - eye - fy - lv.h) <= tol && (i > 0 || outward(s))
-                }
+            // au sol : tour sur le terrain (à plus de tours_terrain_recul_m du pied des tribunes)
+            // puis tour au bas des gradins (au pied des tribunes)
+            let inner = venue.tribuneInnerRadius(layout: l)
+            let recul = Float(lc.tours_terrain_recul_m)
+            func onCourt(_ s: ComplexShot) -> Bool? {
+                guard let r0 = inner[l.sector(s.position)] else { return nil }
+                return l.radialDistance(s.position) <= r0 - recul
+            }
+            let ground: (ComplexShot) -> Bool = { abs($0.position.y - eye - fy) <= tol && outward($0) }
+            var rows = [
+                row("terrain", "Tour 1, sur le terrain (à \(Int(recul)) m ou plus des tribunes)") {
+                    ground($0) && onCourt($0) == true
+                },
+                row("t0", "Tour 2, bas des gradins") { ground($0) && onCourt($0) != true },
+            ]
+            for (i, lv) in levels.enumerated() where i > 0 {
+                let label = lv.conseil
+                    ? String(format: "Tour %d conseillé, vers +%.0f m (rang ou palier)", i + 2, lv.h)
+                    : String(format: "Tour %d, coursive à +%.1f m", i + 2, lv.h)
+                rows.append(row("t\(i)", label) { abs($0.position.y - eye - fy - lv.h) <= tol })
             }
             if found.isEmpty {
                 rows.append(RingRow(id: "monter", label: "Puis montez sur une coursive (tour suivant)",
                                     done: Array(repeating: false, count: n), active: active))
             }
             if let top = top, !rows.isEmpty {
-                rows[0].hint = String(format: "%d tours conseillés (tribunes jusqu'à ≈ %.0f m)", levels.count, top)
+                rows[0].hint = String(format: "%d tours conseillés (tribunes jusqu'à ≈ %.0f m)", levels.count + 1, top)
             }
             return rows
         case .escaliers:
@@ -1587,12 +1653,12 @@ extension ARCaptureController {
         let pct = "\(z.name) : \(Int(z.progress * 100)) %."
         switch z.key.kind {
         case .terrain:
-            return "\(pct) Faites le tour du bas des gradins en visant aussi le sol, ou des allers-retours sur le terrain téléphone à 45° vers le sol (passe Tours)."
+            return "\(pct) Faites le tour sur le terrain en visant aussi le sol, ou des allers-retours sur le terrain téléphone à 45° vers le sol (passe Tours)."
         case .charpente:
             return "\(pct) Depuis la coursive la plus haute, visez vers le haut en faisant un pas de côté entre deux photos (passe Charpente)."
         case .bloc:
             if z.key.level == 0 {
-                return "\(pct) Faites face à ce bloc depuis le bas des gradins (tour 1), puis montez son escalier en visant le long des rangs. Touchez une zone pour que la flèche la vise."
+                return "\(pct) Faites face à ce bloc depuis le terrain puis le bas des gradins (tours 1 et 2), puis montez son escalier en visant le long des rangs. Touchez une zone pour que la flèche la vise."
             }
             return "\(pct) Refaites le tour de ce niveau (coursive) face au bloc, puis montez son escalier en visant le long des rangs. Touchez une zone pour que la flèche la vise."
         }

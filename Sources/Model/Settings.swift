@@ -161,6 +161,11 @@ struct CaptureSettings: Codable {
         var normales_planeite_max: Double
         var tours_ecart_max_m: Double
         var tours_tolerance_m: Double
+        var tours_terrain_recul_m: Double
+        var auto_gradins_hauteur_m: Double
+        var auto_murs_tolerance_deg: Double
+        var auto_portee_salle_max_m: Double
+        var auto_hauteur_salle_max_m: Double
         var face_cos_min: Double
         var escalier_denivele_min_m: Double
         var long_des_rangs_cos_max: Double

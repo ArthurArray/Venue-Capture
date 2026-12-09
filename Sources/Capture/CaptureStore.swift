@@ -65,8 +65,14 @@ final class CaptureLibrary: ObservableObject {
         captures = urls.filter { $0.hasDirectoryPath }.sorted { $0.lastPathComponent > $1.lastPathComponent }
     }
 
-    func newCapture(name: String, lidar: Bool, kind: VenueKind = .salle) -> CaptureStore {
-        let store = CaptureStore(venue: name, lidar: lidar, settings: settings, sources: settingsSources, kind: kind)
+    /// kind nil : choix automatique (lieu complexe par défaut, salle si la préparation le montre).
+    func newCapture(name: String, lidar: Bool, kind: VenueKind?) -> CaptureStore {
+        let store = CaptureStore(venue: name, lidar: lidar, settings: settings, sources: settingsSources,
+                                 kind: kind ?? .complexe)
+        if kind == nil {
+            store.kindAuto = true
+            store.kindLocked = false
+        }
         refresh()
         return store
     }
@@ -88,7 +94,12 @@ final class CaptureStore: ObservableObject {
     let created: Date
     let resumed: Bool
     /// Type de lieu (app ≥ 0.8.0) : salle « boîte » ou lieu complexe (arène, Zénith).
-    let venueKind: VenueKind
+    @Published var venueKind: VenueKind
+    /// Type choisi par l'app (par défaut) plutôt qu'à la main ; figé une fois décidé.
+    var kindAuto = false
+    var kindLocked = true
+    /// Raison du choix automatique, écrite dans capture.json.
+    var kindReason: String?
     /// Lieu complexe : centre du terrain (x, z), azimut du bloc 1, repère AR, posé à la main ou non.
     var layoutCenter: (center: SIMD2<Float>, originAz: Float, frame: Int, manual: Bool)?
     /// Lieu complexe : zones et coursives, écrites dans capture.json (information).
@@ -143,6 +154,8 @@ final class CaptureStore: ObservableObject {
         lidar = dict["lidar"] as? Bool ?? false
         let lieu = dict["lieu"] as? [String: Any]
         venueKind = (lieu?["type"] as? String).flatMap { VenueKind(rawValue: $0) } ?? .salle
+        kindAuto = (lieu?["type_choix"] as? String) == "auto"
+        kindReason = lieu?["type_raison"] as? String
         if let c = lieu?["centre_ar"] as? [Double], c.count == 2 {
             layoutCenter = (SIMD2(Float(c[0]), Float(c[1])), Float(lieu?["bloc1_azimut_rad"] as? Double ?? 0),
                             lieu?["ar_frame"] as? Int ?? 0, lieu?["centre_manuel"] as? Bool ?? false)
@@ -386,7 +399,8 @@ final class CaptureStore: ObservableObject {
 
     /// Type de lieu et plan des zones (lieu complexe), pour capture.json.
     private func lieuDict() -> [String: Any] {
-        var d: [String: Any] = ["type": venueKind.rawValue]
+        var d: [String: Any] = ["type": venueKind.rawValue, "type_choix": kindAuto ? "auto" : "manuel"]
+        if let r = kindReason { d["type_raison"] = r }
         if let c = layoutCenter {
             d["centre_ar"] = [Double(c.center.x), Double(c.center.y)]
             d["bloc1_azimut_rad"] = Double(c.originAz)

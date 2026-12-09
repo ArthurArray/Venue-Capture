@@ -352,6 +352,23 @@ final class VenueCoverage {
         return ys[min(ys.count - 1, Int(Float(ys.count) * 0.95))]
     }
 
+    /// Bord intérieur des tribunes, par secteur : distance au centre des premiers cubes de gradins
+    /// (5e centile des cubes de blocs au-dessus du sol, hors murs et plafond) ; nil si inconnu.
+    func tribuneInnerRadius(layout l: VenueLayout, minVoxels: Int = 10) -> [Float?] {
+        var r = Array(repeating: [Float](), count: l.sectors)
+        let fy = floorY ?? -.infinity
+        for (k, v) in voxels where isValid(v) && v.part != .murs && v.part != .plafond {
+            let p = center(k)
+            guard p.y > fy + 0.3, l.zone(of: p, part: v.part).kind == .bloc else { continue }
+            r[l.sector(p)].append(l.radialDistance(p))
+        }
+        return r.map { a in
+            guard a.count >= minVoxels else { return nil }
+            let s = a.sorted()
+            return s[Int(Float(s.count) * 0.05)]
+        }
+    }
+
     /// Milieu (x, z) du sol principal vu par l'AR (centre du terrain), s'il est assez grand.
     func floorCenter(minVoxels: Int) -> SIMD2<Float>? {
         var lo = SIMD2<Float>(.infinity, .infinity), hi = -lo

@@ -47,6 +47,11 @@ struct VenueLayout {
         return l > 0.3 ? d / l : nil
     }
 
+    /// Distance horizontale au centre.
+    func radialDistance(_ p: SIMD3<Float>) -> Float {
+        simd_length(SIMD2(p.x - center.x, p.z - center.y))
+    }
+
     /// Niveau (0 = bas) d'une hauteur : nombre de coursives en dessous.
     func level(_ y: Float) -> Int {
         walkwaysY.filter { y >= $0 - 0.2 }.count

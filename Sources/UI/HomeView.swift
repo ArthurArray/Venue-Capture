@@ -6,7 +6,7 @@ struct HomeView: View {
     @EnvironmentObject var library: CaptureLibrary
     @State private var venue = ""
     @State private var lidar = false
-    @State private var kind: VenueKind = .salle
+    @State private var kind: VenueKind? = nil
     @State private var active: CaptureStore?
 
     private var lidarSupported: Bool { ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) }
@@ -17,9 +17,11 @@ struct HomeView: View {
                 Section("Nouvelle capture") {
                     TextField("Nom du lieu (ex. Espace 3000, fosse)", text: $venue)
                     Picker("Type de lieu", selection: $kind) {
-                        ForEach(VenueKind.allCases) { k in Text(k.label).tag(k) }
+                        Text("Automatique (conseillé)").tag(VenueKind?.none)
+                        ForEach(VenueKind.allCases) { k in Text(k.label).tag(Optional(k)) }
                     }
-                    Text(kind.detail).font(.caption).foregroundStyle(.secondary)
+                    Text(kind?.detail ?? "L'app reconnaît le lieu pendant la préparation : lieu complexe par défaut, salle si elle ne voit que 4 murs à angle droit, sans gradins ni coursive.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Toggle(isOn: $lidar) {
                         VStack(alignment: .leading) {
                             Text("Mode LiDAR (facultatif)")
