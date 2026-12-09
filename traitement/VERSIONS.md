@@ -6,7 +6,7 @@ Les documents (fiche, mires) prennent une lettre de révision (rév. A, B, C…)
 
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
-| Add-on Blender `ledwall_extension` | 0.9.1 | format .vcap 1 (et ancien .ledcap), paquets « mur_led » et « lieu » (points d'accroche, plan coté et modèle détaillé lus) ; extension depuis le scan détaillé |
+| Add-on Blender `ledwall_extension` | 0.11.0 | format .vcap 1 (et ancien .ledcap), paquets « mur_led » et « lieu » (points d'accroche, plan coté et modèle détaillé lus) ; extension depuis le scan détaillé ; éclairages animés au BPM, barres LED pixel-mappées |
 | Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.9.0 | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
 | Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, plan_lignes.json, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
@@ -15,6 +15,20 @@ Les documents (fiche, mires) prennent une lettre de révision (rév. A, B, C…)
 | Venue Capture, app iPhone (ex « Capture LED Wall ») | 0.7.2 build 12 (icône C4 ; compilée, pas encore essayée sur iPhone) | écrit le format de capture 2 (champs LiDAR ajoutés), lu par le moteur ≥ 0.3.0 ; confiance et pose LiDAR utilisées par ≥ 0.5.0 ; couverture_lieu.json lue et reprise.json écrit par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0 |
 
 ## Historique
+
+### 2026-12-09 (barres LED photoréalistes, 50 im/s)
+- Add-on 0.11.0 (sur la 0.10.0, demande d'Arthur, vidéo de référence) : **barres LED
+  pixel-mappées** (`ledbars.py`) : profilé alu, diffuseur opale ou pixels visibles, cœur qui
+  vire au blanc, lampes réparties qui suivent le motif ; dispositions lignes de fuite,
+  portiques, traverses ; effets chenillard pixels, remplissage, scintillement (continus sur
+  la rangée en option) ; halo (glare Bloom, seuil 1) ; cadence 50 im/s par défaut. PR 6.
+
+### 2026-12-09 (éclairages animés dans la prolongation)
+- Add-on 0.10.0 (sur la 0.9.1, demande d'Arthur) : panneau « 5. Éclairages animés (BPM) » :
+  rangées de lyres, PAR ou barres LED dans la prolongation (faisceau visible, surfaces éclairées),
+  effets en boucle sur un BPM de base (pulse, chenillard, strobe, fondu, balayage, couleur, fixe),
+  boucle calée sur un nombre de temps ; export Resolume nommé `_<bpm>bpm_<temps>temps` (BPM Sync
+  dans Resolume). Panneau rendu renuméroté « 6 ». PR 6 du dépôt Venue-Capture.
 
 ### 2026-12-09 (plan coté avant Blender et Depence, icône)
 - Moteur vcap 0.9.0 / application bureau 0.7.0 (demande d'Arthur : le plan coté doit servir

@@ -220,6 +220,12 @@ class LEDWALL_OT_project_photo(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def _relight_if_needed(context):
+    from . import lighting
+    if lighting.fixtures():
+        lighting.refresh_lightable(context)
+
+
 class LEDWALL_OT_extend_room(bpy.types.Operator):
     bl_idname = "ledwall.extend_room"
     bl_label = "Prolonger la salle"
@@ -248,6 +254,7 @@ class LEDWALL_OT_extend_room(bpy.types.Operator):
                 _make_surface(label, colls["ext"], room, origin, u, v, cross, depth_params, "ext", key)
 
         textured = project_all(context)
+        _relight_if_needed(context)
         if props.ext_source == "SCAN":
             from . import scan_extension as scx
             if not scx.source_objects(props):
@@ -255,6 +262,7 @@ class LEDWALL_OT_extend_room(bpy.types.Operator):
             else:
                 made, faces = scx.build_scan_extension(context, room, colls["ext"])
                 scx.push_box_backing(colls["ext"])
+                _relight_if_needed(context)
                 self.report({"INFO"}, f"Extension depuis le scan : {len(made)} objet(s), "
                                       f"{faces} faces, boîte en secours derrière")
                 return {"FINISHED"}
