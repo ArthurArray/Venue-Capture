@@ -31,6 +31,17 @@ def ressource(*p):
     return os.path.join(base, *p)
 
 
+COLMAP_AV = re.compile(r"(?:Processed file|Processing block) \[(\d+)/(\d+)\]")
+
+
+def _duree(s):
+    s = int(s)
+    if s < 60:
+        return f"{s} s"
+    m, sec = divmod(s, 60)
+    return f"{m} min {sec:02d} s" if m < 60 else f"{m // 60} h {m % 60:02d} min"
+
+
 def commande_cli():
     if FROZEN:
         d = os.path.dirname(sys.executable)
@@ -91,17 +102,20 @@ class App:
         self.b_rapide.pack(side="left", padx=(6, 0))
         self.b_stop = ttk.Button(b, text="Arrêter", command=self.arreter, state="disabled")
         self.b_stop.pack(side="left", padx=6)
-        ttk.Button(b, text="Afficher les réglages", command=self.reglages).pack(side="left")
-        ttk.Button(b, text="Vérifier l'installation", command=self.verifier).pack(side="left", padx=6)
-        ttk.Button(b, text="Mires à imprimer", command=lambda: ouvrir(ressource("impression"))).pack(side="left")
-        self.b_rapport = ttk.Button(b, text="Voir le rapport", command=self.rapport)
-        self.b_rapport.pack(side="right")
-        ttk.Button(b, text="Ouvrir le dossier du paquet", command=self.ouvrir_sortie).pack(side="right", padx=6)
-        ttk.Button(b, text="Modèle propre (Depence)", command=self.modele_propre).pack(side="right")
+        # deuxième rangée : résultats et outils (une seule rangée était coupée sur un petit écran)
+        b2 = ttk.Frame(f)
+        b2.grid(row=r + 3, column=0, columnspan=3, sticky="ew", pady=(4, 0))
+        self.b_rapport = ttk.Button(b2, text="Voir le rapport", command=self.rapport)
+        self.b_rapport.pack(side="left")
+        ttk.Button(b2, text="Modèle propre (Depence)", command=self.modele_propre).pack(side="left", padx=6)
+        ttk.Button(b2, text="Ouvrir le dossier du paquet", command=self.ouvrir_sortie).pack(side="left")
+        ttk.Button(b2, text="Mires à imprimer", command=lambda: ouvrir(ressource("impression"))).pack(side="right")
+        ttk.Button(b2, text="Vérifier l'installation", command=self.verifier).pack(side="right", padx=6)
+        ttk.Button(b2, text="Afficher les réglages", command=self.reglages).pack(side="right")
 
         j = ttk.Frame(f)
-        j.grid(row=r + 3, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
-        f.rowconfigure(r + 3, weight=1)
+        j.grid(row=r + 4, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
+        f.rowconfigure(r + 4, weight=1)
         self.txt = tk.Text(j, height=18, wrap="word", font="TkFixedFont", state="disabled")
         sb = ttk.Scrollbar(j, command=self.txt.yview)
         self.txt.configure(yscrollcommand=sb.set)
@@ -110,8 +124,25 @@ class App:
         self.txt.tag_configure("err", foreground="#b00020")
         self.txt.tag_configure("ok", foreground="#1b7f2a")
 
+        # avancement : étape x/total, % de l'étape, % global, temps écoulé et restant
+        av = ttk.Frame(f)
+        av.grid(row=r + 5, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        av.columnconfigure(1, weight=1)
+        self.av_etape = tk.StringVar(value="")
+        self.av_etape_pct = tk.StringVar(value="")
+        self.av_global = tk.StringVar(value="")
+        ttk.Label(av, textvariable=self.av_etape, width=46).grid(row=0, column=0, sticky="w")
+        self.pb_etape = ttk.Progressbar(av, mode="determinate", maximum=100)
+        self.pb_etape.grid(row=0, column=1, sticky="ew", padx=6)
+        ttk.Label(av, textvariable=self.av_etape_pct, width=7).grid(row=0, column=2, sticky="e")
+        ttk.Label(av, textvariable=self.av_global, width=46).grid(row=1, column=0, sticky="w")
+        self.pb_global = ttk.Progressbar(av, mode="determinate", maximum=100)
+        self.pb_global.grid(row=1, column=1, sticky="ew", padx=6, pady=(2, 0))
+        self.av_anime = False
+        self.av_dernier = None
+
         bas = ttk.Frame(f)
-        bas.grid(row=r + 4, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        bas.grid(row=r + 6, column=0, columnspan=3, sticky="ew", pady=(6, 0))
         ttk.Checkbutton(bas, text="Journal détaillé de COLMAP", variable=self.detail).pack(side="right")
         ttk.Label(bas, textvariable=self.etat).pack(side="left")
         self.ecrire(f"Venue Capture {APP_VERSION} — vcap {__version__}, format .vcap {FORMAT_VERSION}\n")
@@ -185,6 +216,13 @@ class App:
         try:
             while True:
                 kind, s = self.q.get_nowait()
+                if kind == "ligne" and s.startswith("@@VCAP "):
+                    self.avancement(s[7:])
+                    continue
+                if kind == "ligne" and self.av_dernier:
+                    m = COLMAP_AV.search(s)
+                    if m and self.av_dernier.get("cle") in ("points", "appariement"):
+                        self.avancement_colmap(int(m.group(1)), int(m.group(2)))
                 if kind == "ligne":
                     if self.journal:
                         self.journal.write(s)
@@ -204,6 +242,65 @@ class App:
             self.root.title(f"Venue Capture {APP_VERSION} — en cours ({m} min {sec:02d} s)")
         self.root.after(150, self.pomper)
 
+    # --- avancement ---------------------------------------------------------
+    def avancement_colmap(self, i, n):
+        """Avancement d'un calcul COLMAP d'un seul tenant (ligne « Processed file [i/n] »)."""
+        d = dict(self.av_dernier)
+        f = max(0.0, min(1.0, i / max(n, 1)))
+        d["etape_pct"] = round(100 * f, 1)
+        d["global_pct"] = d.get("global_debut_pct", d["global_pct"]) + d.get("part_pct", 0) * f
+        ec = time.time() - self.t0 if self.t0 else d.get("ecoule_s", 0)
+        d["ecoule_s"] = ec
+        g = d["global_pct"]
+        d["reste_s"] = ec * (100 - g) / g if g >= 3 and ec >= 20 else None
+        self.avancement(d)
+
+    def avancement(self, texte):
+        if isinstance(texte, dict):
+            d = texte
+        else:
+            try:
+                d = json.loads(texte)
+            except ValueError:
+                return
+            self.av_dernier = d
+        self.av_etape.set(f"Étape {d['etape']}/{d['total']} : {d['nom']}")
+        p = d.get("etape_pct")
+        if p is None:  # étape sans mesure (calcul COLMAP d'un seul tenant) : barre animée
+            if not self.av_anime:
+                self.pb_etape.configure(mode="indeterminate")
+                self.pb_etape.start(15)
+                self.av_anime = True
+            self.av_etape_pct.set("…")
+        else:
+            if self.av_anime:
+                self.pb_etape.stop()
+                self.pb_etape.configure(mode="determinate")
+                self.av_anime = False
+            self.pb_etape["value"] = p
+            self.av_etape_pct.set(f"{p:.0f} %")
+        g = d.get("global_pct") or 0
+        self.pb_global["value"] = g
+        txt = f"Global {g:.0f} % · écoulé {_duree(d.get('ecoule_s') or 0)}"
+        if d.get("reste_s") is not None:
+            txt += f" · reste ~{_duree(d['reste_s'])}"
+        self.av_global.set(txt)
+
+    def avancement_raz(self, fini=None):
+        if self.av_anime:
+            self.pb_etape.stop()
+            self.pb_etape.configure(mode="determinate")
+            self.av_anime = False
+        if fini:
+            self.pb_etape["value"] = self.pb_global["value"] = 100
+            self.av_etape_pct.set("100 %")
+            self.av_global.set(fini)
+        else:
+            self.av_dernier = None
+            self.pb_etape["value"] = self.pb_global["value"] = 0
+            for v in (self.av_etape, self.av_etape_pct, self.av_global):
+                v.set("")
+
     # --- traitement --------------------------------------------------------
     def _demarrer(self, args, journal=None):
         if self.proc:
@@ -213,7 +310,8 @@ class App:
         kw = {}
         if os.name == "nt":
             kw["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
-        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", VCAP_AVANCEMENT="json")
+        self.avancement_raz()
         cwd = None if FROZEN else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         try:
             self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -248,7 +346,10 @@ class App:
         self.root.title(f"Venue Capture {APP_VERSION} — traitement")
         if code == 0:
             self.etat.set(f"Terminé en {int(dt // 60)} min {int(dt % 60):02d} s.")
+            if self.pb_global["value"] > 0:
+                self.avancement_raz(f"Terminé en {_duree(dt)}")
         else:
+            self.avancement_raz()
             self.etat.set(f"Arrêté ou en erreur (code {code}) après {int(dt // 60)} min. Voir le journal.")
             self.ecrire(f"\n— fin avec le code {code}\n", "err")
 

@@ -30,6 +30,8 @@ import cv2
 import numpy as np
 import pycolmap
 
+from . import avancement as av
+
 
 def _log(*a):
     print("[vcap]", *a, flush=True)
@@ -345,6 +347,7 @@ def integrated_depths(dense_dir, urec, cams, md, mask_dir):
             out[a] = merged
         else:
             out[a] = d
+        av.progres(i + 1, len(pairs))
         if (i + 1) % 25 == 0:
             _log(f"  {i + 1}/{len(pairs)} paires ({time.time() - t0:.0f} s)")
     for n, d in out.items():
@@ -500,7 +503,8 @@ def fuse(depth_maps, cams, colors_dir, md, acc, trusted=()):
     axes = np.array([cams[n].R[2] for n in names])
     need = md["vues_coherentes_min"]
     total = 0
-    for n in names:
+    for i_n, n in enumerate(names):
+        av.progres(i_n, len(names))
         cam, d = cams[n], depth_maps[n]
         X, nrm, ok = _normals_from_depth(cam, d)
         if not ok.any():
@@ -1159,7 +1163,8 @@ def bake(V, F, vmap, idx, uv, W, H, cams, frame, image_dir, md, gains, load_lin,
     acc = np.zeros((n, 3), np.float32)
     wsum = np.zeros(n, np.float32)
     best = np.full(n, np.inf, np.float32)
-    for cam in cams:
+    for i_c, cam in enumerate(cams):
+        av.progres(i_c, len(cams))
         img = keep = None
         Croom = frame.to_room(cam.C[None])[0]
         zw = cam.w // zb_k + 1
@@ -1265,6 +1270,7 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
     md = cfg["modele_detaille"]
     t0 = time.time()
     engine = choose_engine(cfg)
+    av.etape("profondeurs")
     _log(f"modèle détaillé : moteur {engine}")
     dense_dir, urec, pcams = undistort(rec, image_dir, work, md["photos_px"])
     mask_dir = undistort_masks(work, dense_dir, orig_cams, pcams)
@@ -1286,6 +1292,7 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
             maps = {}
         else:
             maps, small = integrated_depths(dense_dir, urec, pcams, md, mask_dir)
+        av.etape("maillage")
         if maps:
             src = os.path.join(dense_dir, "stereo_px")
             src = src if os.path.isdir(src) else dense_dir
@@ -1323,6 +1330,7 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
     hi = np.array([W_ / 2 + mg, D_ + mg, H_ + mg])
     V, F = clean_mesh(V, F, lo, hi, md["morceau_min_m2"])
     _log(f"maillage : {len(F)} faces après nettoyage")
+    av.etape("texture")
     fmax = md["faces_max"]
     if fmax and len(F) > 4 * fmax:  # dégrossi avant la recherche des plans
         V, F = simplify(frame.to_colmap(V), F, 4 * fmax / len(F), work)
@@ -1379,6 +1387,7 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
         with open(os.path.join(work, "controle_entrees.pkl"), "wb") as fh:
             pickle.dump(dict(frame=frame, gains=gains, sims=sims, dims=dims, cfg=cfg), fh)
     if cc.get("exporter"):
+        av.etape("controle")
         try:
             fid, reprise, cls_conf = confiance.evaluer(
                 V, F, P_dense, cnt_dense, rec, frame, dims, cc, tex=tex_ctrl, temoins=temoins, pcams=pcams,

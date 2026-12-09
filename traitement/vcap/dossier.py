@@ -147,7 +147,9 @@ def load_capture(cap_dir, work, cfg, log=print):
         src_dir = os.path.join(cap_dir, "images")
         pc = cfg.get("personnes", {})
         n_masks = 0
-        for e in cap["images"]:
+        from . import avancement as av
+        for i, e in enumerate(cap["images"]):
+            av.progres(i, len(cap["images"]))
             dst = os.path.join(img_out, os.path.splitext(e["file"])[0] + ".jpg")
             if not os.path.exists(dst):
                 _prepare_image(os.path.join(src_dir, e["file"]), dst)
@@ -168,7 +170,9 @@ def load_capture(cap_dir, work, cfg, log=print):
         raise SystemExit("Aucune photo trouvée : ni capture.json, ni dossiers 1_echelle, "
                          "2_photo_maitresse, 3_bandes/..., 4_liaison")
     images = []
+    from . import avancement as av
     for i, (src, role, surface) in enumerate(items):
+        av.progres(i, len(items))
         tag = role if surface is None else f"{role}_{surface}"
         name = f"{i:04d}_{tag}_{os.path.splitext(os.path.basename(src))[0]}.jpg"
         dst = os.path.join(img_out, name)

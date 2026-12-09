@@ -1445,8 +1445,12 @@ def exporter(objets, resume, out_dir, formats=("obj", "glb")):
                     continue
                 g = o["V"][:, [0, 2, 1]] * np.array([1, 1, -1])  # glTF : Y haut
                 col = np.array(list(COULEURS[o["categorie"]]) + [255], np.uint8)
-                m = trimesh.Trimesh(g, o["F"], process=False)
-                m.visual = trimesh.visual.ColorVisuals(m, face_colors=np.tile(col, (len(o["F"]), 1)))
+                # un matériau de couleur unie par objet (et pas des couleurs par face, dont la
+                # conversion demande scipy, absent des exécutables)
+                mat = trimesh.visual.material.PBRMaterial(name=o["categorie"], baseColorFactor=col,
+                                                          metallicFactor=0.0, roughnessFactor=1.0)
+                m = trimesh.Trimesh(g, o["F"], process=False,
+                                    visual=trimesh.visual.TextureVisuals(material=mat))
                 sc.add_geometry(m, node_name=o["nom"], geom_name=o["nom"])
             sc.export(os.path.join(out_dir, "modele_propre.glb"))
             files["glb"] = "modele_propre.glb"

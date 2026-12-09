@@ -40,3 +40,7 @@ trous_cellule_m = 0.2
 # sur place : gradins, plateformes et accroches déjà reconnus (rangs vus ou non), en plus léger
 echantillons_par_m2 = 200
 formats = ["glb"]
+
+[avancement]
+# durées relatives mesurées sur la capture de test (145 photos, 14 min sur 4 cœurs)
+poids = { preparation = 1, points = 19, appariement = 20, alignement = 15, repere = 1, surfaces = 7, profondeurs = 6, maillage = 13, texture = 15, controle = 3, propre = 0.5, paquet = 0.5 }

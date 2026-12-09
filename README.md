@@ -10,6 +10,12 @@ App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
 `images/` + `capture.json` (format de capture 2), lu tel quel par `python -m vcap`
 (vcap ≥ 0.3.0 ; le format 1 de l'app 0.1 reste lu).
 
+## Contenu du dépôt
+- `Sources/`, `Resources/`, `project.yml` : app iPhone (workflow « Build iOS »).
+- `traitement/` : moteur vcap et application bureau Mac/Windows (workflow « Build bureau »).
+- `addon/` : add-on Blender LED Wall (workflow « Build add-on Blender », zip installable dans
+  les artefacts du run).
+
 ## 0.7.1 (build 11)
 Renommage seulement : capture.json porte `format = "vcap-capture"` et les textes de l'app
 parlent de Venue Capture et des paquets `.vcap`. Rien d'autre ne change.

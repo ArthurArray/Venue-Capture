@@ -15,7 +15,7 @@ datas = [(os.path.join(ROOT, "vcap", "defaults.toml"), "vcap"),
          (os.path.join(ROOT, "vcap", "rapide.toml"), "vcap"),
          (os.path.join(ROOT, "impression", "*.pdf"), "impression")]
 binaries, hidden = [], ["vcap.pipeline", "vcap.verifier", "vcap.plan", "vcap.ar", "vcap.dossier",
-                     "vcap.dense", "vcap.confiance", "vcap.propre"]
+                     "vcap.dense", "vcap.confiance", "vcap.propre", "vcap.avancement"]
 for pkg in ("pycolmap", "cv2", "pillow_heif", "pypdfium2", "pypdfium2_raw", "trimesh", "reportlab", "certifi", "xatlas"):
     d, b, h = collect_all(pkg)
     datas += d

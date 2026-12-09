@@ -23,6 +23,7 @@ from . import FORMAT_VERSION, __version__
 from . import ar as arm
 from . import colmap_exe as cmx
 from . import plan as planm
+from . import avancement as av
 from .dossier import load_capture
 
 SURFACES = ("sol", "plafond", "mur_gauche", "mur_droit", "mur_fond")
@@ -114,6 +115,8 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
             log(f"intrinsèques de l'app : f={f:.1f} px, centre ({cx:.1f}, {cy:.1f})")
     # GPU par COLMAP CUDA (colmap.exe) quand pycolmap n'a pas CUDA (Windows) ; repli processeur
     gpu = None if dev == pycolmap.Device.cuda else cmx.choisir(cfg, log)
+    n_img = len(cap["images"]) if cap else len(os.listdir(image_dir))
+    av.etape("points")  # avancement : lignes « Processed file [i/n] » de COLMAP, lues par l'appli
     gi = al.get("gpu_index", 0)
     if gpu:
         try:
@@ -134,6 +137,7 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
         pycolmap.extract_features(db, image_dir, camera_mode=getattr(pycolmap.CameraMode, camera_mode),
                                   reader_options=reader, extraction_options=ext, device=dev)
     log("points d'intérêt extraits" + (" (GPU)" if gpu else ""))
+    av.etape("appariement")
     mopt = pycolmap.FeatureMatchingOptions()
     mopt.num_threads = threads
 
@@ -180,7 +184,16 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
         apparier(lambda: cmx.apparier_exhaustif(gpu, db, log, gi),
                  lambda: pycolmap.match_exhaustive(db, matching_options=mopt, device=dev))
     log("appariement terminé")
-    recs = pycolmap.incremental_mapping(db, image_dir, sparse)
+    av.etape("alignement")
+    vues = [0]
+
+    def suivante():
+        vues[0] += 1
+        av.progres(vues[0], n_img)
+    try:
+        recs = pycolmap.incremental_mapping(db, image_dir, sparse, next_image_callback=suivante)
+    except TypeError:  # pycolmap sans rappel
+        recs = pycolmap.incremental_mapping(db, image_dir, sparse)
     rec = max(recs.values(), key=lambda r: r.num_reg_images())
     return rec
 
@@ -739,6 +752,8 @@ def build(cap_dir, out_path, cfg, work=None):
     bits = cfg["sortie"]["bits"]
     power = tx["poids_nettete"]
     log(f"vcap {__version__}, réglages : {', '.join(cfg['_sources'])}")
+    av.AV.demarrer((cfg.get("avancement") or {}).get("poids"))
+    av.etape("preparation")
     work = work or tempfile.mkdtemp(prefix="vcap_")
     os.makedirs(work, exist_ok=True)
     image_dir, cap = load_capture(cap_dir, work, cfg, log)
@@ -765,6 +780,7 @@ def build(cap_dir, out_path, cfg, work=None):
     cams = {iid: Cam(img, rec.cameras[img.camera_id]) for iid, img in rec.images.items()
             if (img.has_pose() if callable(getattr(img, "has_pose", None)) else getattr(img, "has_pose", True))}
     log(f"{len(cams)}/{len(cap['images'])} photos alignées")
+    av.etape("repere")
     meta = {e["file"]: e for e in cap["images"]}
 
     spec = spec_mires(ec, cap.get("scale", {}).get("charuco"))
@@ -860,6 +876,13 @@ def build(cap_dir, out_path, cfg, work=None):
     else:
         band_cams = {k: [] for k in SURFACES}
     surfs = band_surfaces(W, H, D, band)
+    av.etape("surfaces")
+    n_surf = 2 * len(surfs) + (len(venue_surfaces(W, H, D)) if vcfg["exporter"] else 0)
+    k_surf = [0]
+
+    def surf_faite():
+        k_surf[0] += 1
+        av.progres(k_surf[0], n_surf)
     hero0 = hero_cams[0] if hero_cams else None
     ratios = []
     raw = {}
@@ -869,6 +892,7 @@ def build(cap_dir, out_path, cfg, work=None):
         Q = texel_grid(o, u, v, mm_per_px)
         tex, ok, gsd = ortho_texture(Q, n, band_cams[key], frame, image_dir, power=power)
         raw[key] = (Q, tex, ok, gsd)
+        surf_faite()
         # même zone vue par la photo maîtresse, rééchantillonnée et floutée au même niveau
         hv, hok, _ = ortho_texture(Q, n, [hero0], frame, image_dir, power=power)
         m = ok & hok
@@ -914,6 +938,7 @@ def build(cap_dir, out_path, cfg, work=None):
         tex_quality[key] = dict(coverage_pct=float(ok.mean() * 100), filled_from_other_photos_pct=fill_pct,
                                 capture_mm_per_px_median=float(np.median(g) * 1000) if g.size else None)
         log(f"texture {key}: {Q.shape[1]}x{Q.shape[0]} px, couverture {ok.mean() * 100:.0f} %")
+        surf_faite()
 
     # lieu entier : toutes les photos, bandes ramenées à l'exposition de la photo maîtresse
     venue_json = None
@@ -924,6 +949,7 @@ def build(cap_dir, out_path, cfg, work=None):
             Q = texel_grid(o, u, v, venue_mm)
             tex, ok, _ = ortho_texture(Q, n, list(cams.values()), frame, image_dir, gains=gains, power=power)
             venue_files[key] = f"{key}.png"
+            surf_faite()
             save_png16(os.path.join(stage, "venue", f"{key}.png"), tex, bits)
         write_venue(os.path.join(stage, "venue"), vs, venue_files, vcfg["formats"])
         venue_json = dict(obj="venue/lieu.obj", textures={k: f"venue/{v}" for k, v in venue_files.items()},
@@ -1020,6 +1046,7 @@ def build(cap_dir, out_path, cfg, work=None):
     # modèle propre (Depence) : plans, gradins en marches, plateformes, accroches, écarts au scan
     pmc = cfg.get("modele_propre", {})
     if pmc.get("exporter") and detail_VF is not None:
+        av.etape("propre")
         from . import propre
         try:
             pfiles, pres = propre.traiter(detail_VF[0], detail_VF[1], dims, pmc,
@@ -1080,16 +1107,18 @@ def build(cap_dir, out_path, cfg, work=None):
         plan=plan_json,
         quality=quality,
     )
+    av.etape("paquet")
     with open(os.path.join(stage, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=1, ensure_ascii=False)
     write_report(os.path.join(stage, "rapport.html"), manifest)
     if os.path.exists(out_path):
         os.remove(out_path)
+    tous = [os.path.join(r, fn) for r, _, fs in os.walk(stage) for fn in fs]
     with zipfile.ZipFile(out_path, "w", zipfile.ZIP_STORED) as z:
-        for root, _, files in os.walk(stage):
-            for fn in files:
-                p = os.path.join(root, fn)
-                z.write(p, os.path.relpath(p, stage))
+        for i, p in enumerate(tous):
+            z.write(p, os.path.relpath(p, stage))
+            av.progres(i + 1, len(tous))
+    av.AV.fin()
     log(f"paquet écrit : {out_path} ({os.path.getsize(out_path) / 1e6:.1f} Mo) en {time.time() - t0:.0f} s")
     return manifest
 

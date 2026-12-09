@@ -1,0 +1,50 @@
+# Zip installable de l'add-on Blender (extension ≥ 4.2), dans les artefacts du run ;
+# un tag addon-v* crée une release.
+name: Build add-on Blender
+
+on:
+  push:
+    paths:
+      - "addon/**"
+      - ".github/workflows/build-addon.yml"
+    tags:
+      - "addon-v*"
+  workflow_dispatch:
+
+jobs:
+  addon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version et syntaxe
+        id: v
+        run: |
+          V=$(python3 -c "import tomllib;print(tomllib.load(open('addon/ledwall_extension/blender_manifest.toml','rb'))['version'])")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          python3 -m py_compile addon/ledwall_extension/*.py
+          echo "add-on $V"
+
+      - name: Vérification par Blender 4.2 (extension validate)
+        run: |
+          curl -sSfL -o blender.tar.xz https://download.blender.org/release/Blender4.2/blender-4.2.9-linux-x64.tar.xz
+          tar -xf blender.tar.xz
+          ./blender-4.2.9-linux-x64/blender --command extension validate addon/ledwall_extension
+
+      - name: Zip
+        run: |
+          mkdir -p livraison
+          (cd addon/ledwall_extension && zip -r -X "../../livraison/ledwall_extension-${{ steps.v.outputs.version }}.zip" . -x "__pycache__/*" "*.pyc")
+          unzip -l livraison/*.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ledwall_extension-${{ steps.v.outputs.version }}
+          path: livraison/*.zip
+
+      - name: Release (tag addon-v*)
+        if: startsWith(github.ref, 'refs/tags/addon-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: livraison/*.zip

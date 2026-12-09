@@ -389,3 +389,8 @@ cotes_accroche_surface_m = 0.30      # point visé posé sur la surface scannée
 cotes_rayon_bloc_m = 1.0
 cotes_echelle_longueur_min_m = 5.0   # distances qui servent au contrôle d'échelle
 cotes_echelle_concordance_pct = 0.10 # écart d'échelle annoncé si au moins 2 distances concordent à ce % près
+
+[avancement]
+# Poids de chaque étape dans le pourcentage global (durées relatives d'un traitement complet
+# type) : à ajuster si l'estimation du temps restant se trompe régulièrement sur une machine.
+poids = { preparation = 2, points = 6, appariement = 10, alignement = 12, repere = 2, surfaces = 5, profondeurs = 25, maillage = 14, texture = 8, controle = 6, propre = 1, paquet = 3 }

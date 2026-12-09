@@ -1,4 +1,4 @@
-# Venue Capture — traitement (moteur vcap 0.8.3)
+# Venue Capture — traitement (moteur vcap 0.8.4)
 
 Transforme les photos d'un lieu en paquet `.vcap` pour l'add-on Blender LED Wall,
 et en maillage du lieu entier (OBJ, glTF ; FBX via Blender) pour le stage design.
@@ -8,6 +8,14 @@ s'appelle `vcap` et le paquet produit a l'extension `.vcap`, lue par l'add-on Bl
 `python -m venuecapture` est un alias de `python -m vcap`. Jusqu'à la 0.7.0, le moteur s'appelait
 « ledcap » : les anciens paquets `.ledcap`, l'ancien `ledcap.toml` d'un lieu et la variable
 `LEDCAP_GARDER_CONTROLE` restent lus.
+
+## Avancement (0.8.4)
+Le traitement se découpe en 12 étapes (préparation, points, appariement, alignement, repère,
+surfaces, profondeurs, fusion et maillage, texture, contrôle, modèle propre, paquet). Le
+journal en marque le début (« ── Étape 4/12 : Alignement des photos (global 19 %, reste ~12 min) »).
+L'application bureau montre l'étape, sa barre et son %, la barre globale, le temps écoulé et
+restant. Le global pèse chaque étape par `[avancement] poids` (defaults.toml) : à ajuster si
+l'estimation se trompe régulièrement.
 
 ## Mires ChArUco M2 (0.8.2)
 Planche M2 rév. A : 8 mires toutes différentes (`impression/mires_charuco_M2_A3.pdf`,
