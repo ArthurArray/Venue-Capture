@@ -26,6 +26,9 @@ def main(argv=None):
     ap.add_argument("--work", help="dossier de travail ; un alignement déjà calculé y est réutilisé")
     ap.add_argument("--bande", type=float, help="profondeur des bandes à prolonger (m)")
     ap.add_argument("--photo-maitresse", help="photo face au futur mur LED (mur choisi après la capture)")
+    ap.add_argument("--rapide", action="store_true",
+                    help="contrôle rapide sur place : traitement allégé pour savoir, avant de quitter "
+                         "le lieu, si la capture suffit (verdict, trous, zones à reprendre)")
     ap.add_argument("--version", action="version", version=f"ledcap-build {__version__}")
     ap.add_argument("--afficher-reglages", action="store_true", help="affiche les réglages retenus et quitte")
     ap.add_argument("--verifier", action="store_true",
@@ -41,14 +44,23 @@ def main(argv=None):
         over["textures"] = {"bande_m": a.bande}
     if a.photo_maitresse:
         over["lieu"] = {"photo_maitresse": a.photo_maitresse}
-    cfg = config.load(a.capture, a.config, over or None)
+    cfg = config.load(a.capture, a.config, over or None, rapide=a.rapide)
     if a.afficher_reglages:
         print(json.dumps(cfg, indent=1, ensure_ascii=False))
         return
     if not a.output:
         ap.error("indiquez le paquet à écrire (-o lieu.ledcap)")
     from .pipeline import build
-    build(a.capture, a.output, cfg, a.work)
+    work = a.work
+    if a.rapide:
+        import os
+        import tempfile
+        # alignement allégé : jamais réutilisé par le traitement complet
+        work = os.path.join(work, "rapide") if work else os.path.join(tempfile.gettempdir(), "ledcap_rapide")
+    m = build(a.capture, a.output, cfg, work)
+    if a.rapide:
+        from .confiance import bilan_sur_place
+        print(bilan_sur_place(m, a.output), flush=True)
 
 
 if __name__ == "__main__":

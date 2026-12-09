@@ -126,6 +126,8 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
         ext = pycolmap.FeatureExtractionOptions()
         ext.num_threads = threads
         ext.sift.max_num_features = al["points_par_photo"]
+        if al.get("taille_max_px", 0) > 0:  # photos réduites pour l'extraction (contrôle rapide)
+            ext.max_image_size = int(al["taille_max_px"])
         pycolmap.extract_features(db, image_dir, camera_mode=getattr(pycolmap.CameraMode, camera_mode),
                                   reader_options=reader, extraction_options=ext, device=dev)
     log("points d'intérêt extraits" + (" (GPU)" if gpu else ""))

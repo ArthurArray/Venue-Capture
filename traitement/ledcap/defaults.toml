@@ -39,6 +39,9 @@ modele_camera = "RADIAL"
 # SINGLE : une seule caméra pour toutes les photos (plus robuste si un seul objectif).
 mode_camera = "AUTO"
 points_par_photo = 8192
+# Taille maximale des photos pour la recherche des points (px, grand côté ; 0 = réglage de COLMAP,
+# 3200). Plus petit = plus rapide, un peu moins précis (contrôle rapide : 1600).
+taille_max_px = 0
 # Photos de l'app : partir de la focale et du centre optique donnés par ARKit
 # (une seule caméra, affinée par COLMAP). Recommandé : sans cela, chaque photo a sa
 # propre focale devinée et l'alignement perd des photos.

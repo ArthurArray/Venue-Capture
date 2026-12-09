@@ -38,6 +38,11 @@ Les documents (fiche, mires) prennent une lettre de révision (rév. A, B, C…)
   `couverture_lieu.json` de l'app ≥ 0.6.0. Réglages `[controle_fidelite]`.
 - Application bureau 0.4.0 : embarque ledcap-build 0.6.0 ; « Voir le rapport » extrait aussi
   les images du contrôle.
+- Contrôle rapide sur place (`--rapide`, `ledcap/rapide.toml`, bouton de l'appli bureau) : bilan
+  en fin de journal (photos alignées, zones non reliées, verdict, zones à reprendre). Salle de
+  synthèse : mêmes trous et même verdict que le traitement complet, 17 min contre 26 min sur 4
+  cœurs CPU. Nouveau réglage `[alignement] taille_max_px` (0 par défaut ; 1 600 px dégrade
+  l'alignement : à éviter).
 - Mesures, salle de synthèse (145 photos), moteur intégré (CPU) :
 
   | Classe annoncée par le traitement | Photos seules : surface | à moins de 2 cm | faux de plus de 5 cm | LiDAR + photos : surface | à moins de 2 cm | faux de plus de 5 cm |

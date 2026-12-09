@@ -1,0 +1,37 @@
+# Contrôle rapide sur place (ledcap-build ≥ 0.6.0, option --rapide) : avant de quitter le lieu,
+# sur le MacBook, savoir si la capture suffit. Même chaîne que le traitement complet, en plus
+# léger : alignement avec moins de points, modèle détaillé grossier (stéréo à 800 px, maillage
+# de 150 000 faces, texture à 12 mm/px), pas de photos témoins ni de version allégée.
+# Le verdict, les trous et reprise.json sont ceux du traitement complet, à la résolution près :
+# une zone signalée ici le sera aussi au bureau ; l'inverse n'est pas garanti pour les petits
+# détails (< 20 cm). Dossier de travail séparé (<travail>/rapide) : le traitement complet ne
+# réutilise pas cet alignement allégé.
+
+[alignement]
+points_par_photo = 4096
+# appariement guidé par les poses AR de l'app dès 60 photos (au lieu de 300) : bien plus rapide
+seuil_exhaustif = 60
+# photos pleine taille : réduites à 1 600 px, l'alignement perd en précision et le contrôle
+# signale des trous qui n'existent pas (essai : plafond troué à 55 % au lieu de 29 %)
+
+[textures]
+mm_par_px = 8.0
+
+[lieu_entier]
+# boîte texturée du lieu : inutile pour le contrôle
+exporter = false
+
+[modele_detaille]
+photos_px = 1600
+stereo_px = 800
+paires_par_photo = 3
+poisson_profondeur = 10
+faces_max = 150000
+version_legere_faces = 0
+texture_mm_par_px = 12.0
+texture_px_max = 2048
+formats = ["glb"]
+
+[controle_fidelite]
+temoins_pct = 0.0
+trous_cellule_m = 0.2

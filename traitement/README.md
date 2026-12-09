@@ -108,6 +108,17 @@ Si la capture vient de l'app ≥ 0.6.0, `couverture_lieu.json` (cubes de 25 cm, 
 attendue) est comparé au modèle : part de la surface des cubes verts réellement mesurée.
 Réglages : `[controle_fidelite]` de `defaults.toml`.
 
+## Contrôle rapide sur place (0.6)
+Avant de quitter le lieu, sur le MacBook : `python -m ledcap <dossier> -o controle.ledcap --rapide`
+(appli bureau : bouton « Contrôle rapide sur place »). Même chaîne que le traitement complet,
+allégée (`ledcap/rapide.toml` : appariement guidé par les poses AR dès 60 photos, modèle détaillé
+grossier, pas de boîte texturée ni de photos témoins), dans `<travail>/rapide`. Le journal se
+termine par un bilan : photos alignées, zones ou repères AR non reliés, verdict, les plus grandes
+zones à reprendre (position en mètres depuis le mur d'entrée) et `controle_reprise.json` à
+importer dans l'app. Salle de synthèse (145 photos) : mêmes trous et même verdict que le
+traitement complet (sol 32 % / 35 %, plafond 23 % / 29 %, murs 10 % / 9 %), en 17 min sur
+4 cœurs sans carte graphique contre 26 min ; l'alignement en prend la moitié.
+
 ## Plan coté (facultatif)
 Un plan vu de dessus (PDF, PNG ou JPG ; un DWG s'exporte d'abord en PDF) recale l'échelle sur
 ses cotes et se retrouve posé au sol dans Blender. Dans le `ledcap.toml` du lieu :

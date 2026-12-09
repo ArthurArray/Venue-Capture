@@ -715,3 +715,60 @@ def evaluer(V, F, P_dense_colmap, cnt, rec, frame, dims, cc, tex=None, temoins=(
                         "(≥ 0.6.0) : reprendre la capture (▶︎), puis Importer la reprise : les zones "
                         "apparaissent en rouge et la passe « Compléter le lieu » y conduit.")
     return res, reprise, cls
+
+
+# ---------------------------------------------------------------------------
+# Bilan sur place (--rapide)
+# ---------------------------------------------------------------------------
+
+def bilan_sur_place(manifest, paquet):
+    """Résumé lisible à la fin du contrôle rapide : peut-on quitter le lieu ?"""
+    q = manifest["quality"]
+    L = ["", "=" * 64, "CONTRÔLE SUR PLACE"]
+    ok = True
+    n_al, n_tot = q["images_aligned"], q["images_total"]
+    if n_al < 0.95 * n_tot:
+        ok = False
+        L.append(f"✗ {n_tot - n_al} photos sur {n_tot} non alignées : refaire des photos de liaison "
+                 "là où elles ont été prises (voir les zones ci-dessous).")
+    else:
+        L.append(f"✓ {n_al}/{n_tot} photos alignées")
+    for z in q.get("zones", []):
+        if z["photos"] and z["aligned"] < 0.5 * z["photos"]:
+            ok = False
+            L.append(f"✗ Zone « {z['name']} » non reliée au reste ({z['aligned']}/{z['photos']}) : "
+                     "photos de raccord dans l'escalier ou le passage, ou mire visible des deux côtés.")
+    nr = (q.get("ar") or {}).get("frames_non_recales") or []
+    if nr:
+        ok = False
+        L.append(f"✗ Repères AR non recalés : {nr} (après un redémarrage du suivi) : relier par des photos communes.")
+    f = (q.get("detailed_model") or {}).get("fidelite") or {}
+    if f.get("verdict"):
+        if f["verdict"] == "à reprendre":
+            ok = False
+        L.append(("✓ " if f["verdict"] == "fiable" else "✗ ") + f"Modèle : {f['verdict']}")
+        for r in f.get("raisons", [])[:8]:
+            L.append(f"    - {r}")
+    elif (q.get("detailed_model") or {}).get("erreur"):
+        ok = False
+        L.append("✗ Modèle détaillé non produit : " + q["detailed_model"]["erreur"])
+    base = os.path.splitext(paquet)[0]
+    if os.path.isfile(base + "_reprise.json"):
+        try:
+            rp = json.load(open(base + "_reprise.json", encoding="utf-8"))
+            zs = rp.get("zones", [])
+            if zs:
+                L.append(f"  {len(zs)} zones à reprendre (les plus grandes) :")
+                for z in zs[:6]:
+                    c = z["centre"]
+                    L.append(f"    - {z['partie']}, {z['surface_m2']} m², à x {c[0]:+.1f} m, "
+                             f"{c[1]:.1f} m du mur d'entrée, hauteur {c[2]:.1f} m")
+                L.append(f"  Copier {os.path.basename(base)}_reprise.json sur l'iPhone, puis dans l'app : "
+                         "bouton ↩︎ de la capture, ▶︎ pour reprendre.")
+        except (OSError, ValueError):
+            pass
+    L.append("")
+    L.append("→ Vous pouvez quitter le lieu." if ok else
+             "→ À compléter avant de partir (le traitement complet ne fera pas mieux sur ces zones).")
+    L.append("=" * 64)
+    return "\n".join(L)

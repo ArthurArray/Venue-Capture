@@ -15,10 +15,14 @@ def _merge(base, over):
     return base
 
 
-def load(capture_dir=None, extra=None, overrides=None):
+def load(capture_dir=None, extra=None, overrides=None, rapide=False):
     with open(os.path.join(HERE, "defaults.toml"), "rb") as f:
         cfg = tomllib.load(f)
     sources = ["defaults.toml"]
+    if rapide:  # contrôle rapide sur place : avant le ledcap.toml du lieu, qui garde la main
+        with open(os.path.join(HERE, "rapide.toml"), "rb") as f:
+            _merge(cfg, tomllib.load(f))
+        sources.append("rapide.toml")
     if capture_dir:
         p = os.path.join(capture_dir, "ledcap.toml")
         if os.path.isfile(p):

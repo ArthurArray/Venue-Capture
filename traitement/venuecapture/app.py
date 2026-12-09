@@ -87,6 +87,8 @@ class App:
         b.grid(row=r + 2, column=0, columnspan=3, sticky="ew")
         self.b_lancer = ttk.Button(b, text="Lancer le traitement", command=self.lancer)
         self.b_lancer.pack(side="left")
+        self.b_rapide = ttk.Button(b, text="Contrôle rapide sur place", command=self.rapide)
+        self.b_rapide.pack(side="left", padx=(6, 0))
         self.b_stop = ttk.Button(b, text="Arrêter", command=self.arreter, state="disabled")
         self.b_stop.pack(side="left", padx=6)
         ttk.Button(b, text="Afficher les réglages", command=self.reglages).pack(side="left")
@@ -222,6 +224,7 @@ class App:
         self.journal = journal
         self.t0 = time.time()
         self.b_lancer.configure(state="disabled")
+        self.b_rapide.configure(state="disabled")
         self.b_stop.configure(state="normal")
 
         def lire(p):
@@ -239,6 +242,7 @@ class App:
             self.journal.close()
             self.journal = None
         self.b_lancer.configure(state="normal")
+        self.b_rapide.configure(state="normal")
         self.b_stop.configure(state="disabled")
         self.root.title(f"Venue Capture {APP_VERSION} — traitement")
         if code == 0:
@@ -284,6 +288,24 @@ class App:
             journal.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} — Venue Capture {APP_VERSION} =====\n")
         self._prefs_ecrire()
         self._demarrer(a + ["-o", out], journal)
+
+    def rapide(self):
+        """Traitement allégé, sur le lieu : la capture suffit-elle ? (verdict, zones à reprendre)"""
+        a = self._args_capture()
+        if a is None:
+            return
+        out = self.v["sortie"].get().strip()
+        if out:
+            out = os.path.splitext(out)[0] + "_controle.ledcap"
+        else:
+            out = os.path.join(self.v["capture"].get().strip(), "controle_sur_place.ledcap")
+        work = self.v["travail"].get().strip()
+        if work:
+            os.makedirs(work, exist_ok=True)
+            a += ["--work", work]
+        self.ecrire("\nContrôle rapide sur place : traitement allégé, quelques minutes. "
+                    f"Paquet de contrôle : {out}\n")
+        self._demarrer(a + ["--rapide", "-o", out])
 
     def reglages(self):
         a = self._args_capture()
