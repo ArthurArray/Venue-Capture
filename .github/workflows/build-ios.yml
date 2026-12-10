@@ -56,11 +56,13 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 14
           name: VenueCapture-ipa
           path: "*.ipa"
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: 14
           name: build-log
           path: build.log
