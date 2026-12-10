@@ -99,7 +99,14 @@
     "tour_visee_max_deg": 12.0,
     "tour_distance_min_m": 0.5,
     "tour_distance_max_m": 5.0,
-    "_aide": "Passes du relief (gradins, sièges, scène, poteaux, accroches). Marche : une photo tous les marche_pas_m de déplacement DE CÔTÉ par rapport à la visée (marche_deplacement_lateral ; false = tout déplacement) ou à chaque rotation de marche_angle_deg ; la carte compte les carrés de marche_cellule_m parcourus, et les vues vers le plafond (visée au-dessus de marche_plafond_deg) et vers le sol (sous marche_sol_deg). Tour d'objet : tour_secteurs secteurs par tour, deux tours séparés par tour_elevation_seuil_deg (vue de face / vue plongeante), déclenchement quand l'objet est à moins de tour_visee_max_deg du centre de l'image et entre tour_distance_min_m et tour_distance_max_m."
+    "siege_secteurs": 24,
+    "siege_secteurs_min": 12,
+    "siege_elevation_bas_deg": 20.0,
+    "siege_elevation_haut_deg": 60.0,
+    "siege_visee_max_deg": 15.0,
+    "siege_distance_min_m": 0.35,
+    "siege_distance_max_m": 1.8,
+    "_aide": "Passes du relief (gradins, sièges, scène, poteaux, accroches). Marche : une photo tous les marche_pas_m de déplacement DE CÔTÉ par rapport à la visée (marche_deplacement_lateral ; false = tout déplacement) ou à chaque rotation de marche_angle_deg ; la carte compte les carrés de marche_cellule_m parcourus, et les vues vers le plafond (visée au-dessus de marche_plafond_deg) et vers le sol (sous marche_sol_deg). Tour d'objet : tour_secteurs secteurs par tour, deux tours séparés par tour_elevation_seuil_deg (vue de face / vue plongeante), déclenchement quand l'objet est à moins de tour_visee_max_deg du centre de l'image et entre tour_distance_min_m et tour_distance_max_m. Siège modèle : siege_secteurs secteurs par tour, trois tours (sous siege_elevation_bas_deg : à hauteur d'assise ; jusqu'à siege_elevation_haut_deg : debout ; au-delà : vue plongeante), un tour est fait à siege_secteurs_min secteurs (les voisins cachent les côtés), photo quand le siège est à moins de siege_visee_max_deg du centre et entre siege_distance_min_m et siege_distance_max_m."
   },
 
   "modele": {

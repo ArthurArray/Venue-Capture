@@ -493,6 +493,31 @@ class VoxelAccumulator:
         return P, N, C, c
 
 
+class AccSieges:
+    """Accumulateur du lieu + zones fines autour des sièges modèles (vcap ≥ 0.12.0) : les points
+    proches d'un siège modèle (photographié de près avec l'app) sont aussi gardés à un voxel
+    bien plus fin que celui du lieu, pour mailler ce siège au mm."""
+
+    def __init__(self, acc, centres, rayon, voxel):
+        self.acc = acc
+        self.C = [np.asarray(c, float) for c in centres]
+        self.r2 = float(rayon) ** 2
+        self.fins = [VoxelAccumulator(voxel) for _ in self.C]
+
+    def add(self, P, N, C):
+        self.acc.add(P, N, C)
+        for c, f in zip(self.C, self.fins):
+            m = ((P - c) ** 2).sum(1) < self.r2
+            if m.any():
+                f.add(P[m], N[m], C[m])
+
+    def result(self):
+        return self.acc.result()
+
+    def zones(self):
+        return [f.result()[:2] for f in self.fins]
+
+
 def fuse(depth_maps, cams, colors_dir, md, acc, trusted=()):
     """Ajoute à acc les points 3D (monde COLMAP) confirmés par au moins N autres vues.
 
@@ -1266,7 +1291,9 @@ def simplify(V, F, ratio, work):
 # ---------------------------------------------------------------------------
 
 def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_cams, gains, load_lin,
-                   lin_to_srgb, out_dir, sims=None):
+                   lin_to_srgb, out_dir, sims=None, sieges=None):
+    """sieges : positions (repère salle) des sièges modèles visés avec l'app ; leur zone est
+    densifiée à part (stats["_sieges_points"] : (P, N) en repère salle par siège, ou None)."""
     md = cfg["modele_detaille"]
     t0 = time.time()
     engine = choose_engine(cfg)
@@ -1284,6 +1311,10 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
             stats["remarque"] = "profondeur LiDAR non utilisée par le moteur openmvs"
     else:
         acc = VoxelAccumulator(md["voxel_m"] / s)
+        pm = cfg.get("modele_propre", {})
+        if sieges and pm.get("sieges", True):
+            acc = AccSieges(acc, frame.to_colmap(np.asarray(sieges, float)), pm["sieges_zone_rayon_m"] / s,
+                            pm["sieges_voxel_fin_m"] / s)
         if engine == "colmap":
             P0, N0, C0 = colmap_points(dense_dir, cfg)
             acc.add(P0, N0, C0)
@@ -1314,6 +1345,16 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
                 _log(f"profondeur LiDAR : {len(ld)} photos, {n_li} points")
                 del ld
         P, N, C, cnt_dense = acc.result()
+        if isinstance(acc, AccSieges):
+            zs = []
+            for Pz, Nz in acc.zones():
+                if len(Pz) < 100:
+                    zs.append(None)
+                    continue
+                zs.append((frame.to_room(Pz), Nz @ frame.A.T))
+            stats["_sieges_points"] = zs
+            _log("sièges modèles : " + ", ".join("aucun point fin" if z is None else f"{len(z[0])} points fins"
+                                                  for z in zs))
         if len(P) < 1000:
             raise RuntimeError("trop peu de points denses pour mailler")
         stats["points_denses"] = int(len(P))

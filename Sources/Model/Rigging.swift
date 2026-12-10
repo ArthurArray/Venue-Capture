@@ -30,9 +30,13 @@ struct RigPoint: Codable, Identifiable {
     enum Kind: String, Codable, CaseIterable {
         case point, poutre
         case cote_distance, cote_giron, cote_contremarche, cote_hauteur
+        /// Entraxe des sièges (≥ 0.10.0) : distance mesurée sur plusieurs places d'un même rang.
+        case cote_entraxe
+        /// Siège modèle (≥ 0.10.0) : point touché sur le siège scanné de près (passe « Siège modèle »).
+        case siege_modele
 
         static let reperes: [Kind] = [.point, .poutre]
-        static let cotes: [Kind] = [.cote_distance, .cote_hauteur, .cote_giron, .cote_contremarche]
+        static let cotes: [Kind] = [.cote_distance, .cote_hauteur, .cote_giron, .cote_contremarche, .cote_entraxe]
 
         var label: String {
             switch self {
@@ -42,10 +46,12 @@ struct RigPoint: Codable, Identifiable {
             case .cote_giron: return "Giron"
             case .cote_contremarche: return "Contremarche"
             case .cote_hauteur: return "Hauteur"
+            case .cote_entraxe: return "Entraxe"
+            case .siege_modele: return "Siège modèle"
             }
         }
         var isCote: Bool { rawValue.hasPrefix("cote_") }
-        var endsCount: Int { (self == .poutre || self == .cote_distance) ? 2 : 1 }
+        var endsCount: Int { (self == .poutre || self == .cote_distance || self == .cote_entraxe) ? 2 : 1 }
         var prefix: String {
             switch self {
             case .point: return "P"
@@ -54,12 +60,14 @@ struct RigPoint: Codable, Identifiable {
             case .cote_giron: return "G"
             case .cote_contremarche: return "CM"
             case .cote_hauteur: return "H"
+            case .cote_entraxe: return "E"
+            case .siege_modele: return "Siège modèle "
             }
         }
         /// Ce qu'il faut viser, puis taper.
         var aide: String {
             switch self {
-            case .point, .poutre: return ""
+            case .point, .poutre, .siege_modele: return ""
             case .cote_distance:
                 return "Visez les deux bouts mesurés au télémètre (lignes du terrain, angles de murs…), puis tapez la distance lue."
             case .cote_giron:
@@ -68,6 +76,8 @@ struct RigPoint: Codable, Identifiable {
                 return "Visez le nez d'une marche du gradin mesuré, puis tapez la contremarche (hauteur d'un rang)."
             case .cote_hauteur:
                 return "Visez le point mesuré (dessous de poutre, dessus de coursive…), puis tapez sa hauteur au-dessus du sol."
+            case .cote_entraxe:
+                return "Sur un même rang, mesurez du bord d'un siège au même bord d'un siège éloigné (10 places ou plus), visez les deux bouts, puis tapez la distance : le traitement la divise par le nombre de places."
             }
         }
     }

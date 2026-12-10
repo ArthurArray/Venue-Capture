@@ -11,14 +11,28 @@ struct TourPanel: View {
                 HStack {
                     Text(o.name).font(.caption.weight(.bold))
                     Spacer()
-                    Text(controller.tourAimOK ? "Objet au centre" : "Gardez l'objet au centre (point jaune)")
+                    Text(controller.tourAimOK ? (o.tiers == 3 ? "Siège au centre, assez près" : "Objet au centre")
+                         : (o.tiers == 3 ? String(format: "Siège au centre (point jaune), à moins de %.1f m",
+                                                  controller.settings.volumes.siege_distance_max_m)
+                            : "Gardez l'objet au centre (point jaune)"))
                         .font(.caption)
                         .foregroundStyle(controller.tourAimOK ? .green : .orange)
                 }
-                tier("Tour à hauteur de l'objet", o.progress(0))
-                tier("Tour plus haut, vue plongeante", o.progress(1))
-                Button("Objet suivant") { controller.nextTourObject() }
-                    .font(.caption).buttonStyle(.bordered)
+                if o.tiers == 3 {
+                    tier("Accroupi, à hauteur d'assise", o.progress(0))
+                    tier("Debout", o.progress(1))
+                    tier("Bras levé, vue plongeante", o.progress(2))
+                    Button("Autre siège modèle (autre type)") { controller.nextTourObject() }
+                        .font(.caption).buttonStyle(.bordered)
+                } else {
+                    tier("Tour à hauteur de l'objet", o.progress(0))
+                    tier("Tour plus haut, vue plongeante", o.progress(1))
+                    Button("Objet suivant") { controller.nextTourObject() }
+                        .font(.caption).buttonStyle(.bordered)
+                }
+            } else if controller.pass == .siege {
+                Text("Touchez l'assise d'UN siège représentatif, en bout de rang si possible. Il sera dupliqué sur toutes les places : on le photographie de très près, sous trois hauteurs.")
+                    .font(.caption)
             } else {
                 Text("Touchez l'objet dont vous allez faire le tour : poteau, régie, nez de scène, bout de gradin, pied de pont, enceinte posée.")
                     .font(.caption)

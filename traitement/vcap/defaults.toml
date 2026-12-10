@@ -433,6 +433,31 @@ gradins_rang_vu_pct = 8         # % du giron × largeur vu pour qu'un rang compt
 gradins_alignement_m = 0.30     # extrémités de rang alignées si à moins de
 gradins_dernier_rang_max_m = 1.5
 gradins_sieges_max_m = 1.2      # au-dessus du rang : sièges et dossiers (restent scannés)
+# Sièges (vcap ≥ 0.12.0) : le siège modèle scanné de près avec l'app (passe « Siège modèle »)
+# est dupliqué sur chaque place des gradins. Entraxe : périodicité le long des rangs, ou cote
+# « Entraxe » prise au télémètre (mesurée sur plusieurs places, ramenée à une place).
+sieges = true
+sieges_pas_m = 0.01              # tranches du profil le long des rangs
+sieges_hauteur_min_m = 0.08      # bande des sièges : au-dessus du rang, de … à gradins_sieges_max_m
+sieges_entraxe_min_m = 0.40
+sieges_entraxe_max_m = 0.80
+sieges_periodicite_min = 0.15    # autocorrélation minimale pour croire à une rangée de sièges
+sieges_cote_ecart_max_m = 0.02   # écart entraxe scan / cote (ou entre blocs) signalé au-delà
+sieges_avancee_max_m = 0.0       # le siège dépasse du nez de son rang de … (fixé en contremarche : 0,15)
+sieges_points_fins_min = 2000    # points denses fins pour mailler le siège modèle à part
+sieges_zone_rayon_m = 1.2        # zone densifiée à part autour du siège modèle visé
+sieges_voxel_fin_m = 0.002       # voxel des points fins de cette zone (lieu : modele_detaille.voxel_m)
+sieges_voxel_m = 0.006           # maillage du siège modèle (points fins)
+sieges_morceau_min_faces = 30    # miettes retirées du siège modèle
+sieges_faces_min = 100
+sieges_faces_max = 20000         # siège modèle (glb : un seul maillage, une instance par place)
+sieges_faces_obj = 300           # version allégée dupliquée dans l'OBJ
+sieges_debord_m = 0.03           # une place peut déborder du rang mesuré de …
+sieges_place_vide_pct = 10       # place vide : < …% des points d'un siège type au-dessus de la marche,
+sieges_marche_vue_pct = 60       # et sa marche vue (≥ …% des points d'une marche type) ; sinon siège supposé
+sieges_bloc_densite_pct = 30     # autre bloc : sièges si sa bande en a ≥ …% de la densité du modèle
+sieges_points_rang_min = 40      # points pour caler la phase d'un rang (sinon phase du bloc)
+sieges_giron_min_m = 0.5
 allees_bande_m = 0.20
 allees_part_min = 0.35
 allees_largeur_min_m = 0.6

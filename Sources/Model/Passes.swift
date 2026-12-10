@@ -25,6 +25,8 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
     case preparation, echelle, maitresse, bandes, liaison, entree, marche, tour, completer, accroches
     // lieu complexe (arène, Zénith…), app ≥ 0.8.0
     case tours, escaliers, charpente
+    /// Siège modèle (≥ 0.10.0) : un siège photographié de très près, dupliqué sur toutes les places.
+    case siege
 
     var id: String { rawValue }
 
@@ -43,6 +45,7 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
         case .tours: return "Tours par niveau"
         case .escaliers: return "Escaliers de dégagement"
         case .charpente: return "Charpente et accroches"
+        case .siege: return "Siège modèle"
         }
     }
 
@@ -61,6 +64,7 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
         case .tours: return "Tours"
         case .escaliers: return "Escaliers"
         case .charpente: return "Charpente"
+        case .siege: return "Siège"
         }
     }
 
@@ -90,6 +94,8 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
             return "Un tour complet du lieu par niveau, en crabe (pas de côté), téléphone tourné vers les tribunes. Tour 1 sur le terrain, à 4 m ou plus du pied des tribunes : on voit le terrain, les premiers rangs et le haut des tribunes. Tour 2 au bas des gradins (bord du terrain ou de la fosse) : premiers rangs, garde-corps, pied des tribunes. Puis un tour depuis chaque coursive plus haute : on voit les gradins d'en dessous, d'au-dessus et ceux d'en face. La liste indique combien de tours faire selon la hauteur des tribunes : s'il en propose un de plus, faites-le depuis un rang ou un palier à la hauteur indiquée. L'app déclenche seule ; chaque bloc se remplit en vert, tour par tour. Commencez et terminez chaque tour devant une mire : l'iPhone la reconnaît et mesure la dérive du suivi."
         case .escaliers:
             return "Montez chaque escalier de dégagement (entre deux blocs, vomitoire) lentement, en vous arrêtant tous les 2 ou 3 rangs : tournez-vous et visez le long des rangs, à gauche puis à droite. L'app photographie à chaque changement de hauteur de 30 cm. Redescendez par l'escalier suivant. Un bloc est fait quand on y est monté d'au moins 2 m."
+        case .siege:
+            return "Choisissez UN siège représentatif, en bout de rang si possible (on en fait le tour), dans sa position habituelle (abattant relevé s'il se relève seul), et touchez-le. Il sera dupliqué sur toutes les places : soignez-le. Trois tours de près (moins de 1,8 m), le siège au centre : accroupi à hauteur d'assise, debout, puis bras levé en vue plongeante (dessus du dossier, fond de l'assise). Du rang de devant et du rang de derrière, puis depuis l'allée. Chaque tour est fait quand la moitié des secteurs est verte. Ajoutez une cote « Entraxe » dans la passe Accroches et cotes (10 places ou plus)."
         case .charpente:
             return "Depuis la coursive la plus haute (pendant ou après son tour), visez la charpente, les poutres, les ponts et les accroches au-dessus de chaque bloc et du terrain. Un pas de côté d'1 m entre deux photos. Faites tout le tour. Visez aussi les points d'accroche dans la passe Accroches pour les avoir nommés."
         }
@@ -120,20 +126,22 @@ enum CapturePass: String, Codable, CaseIterable, Identifiable {
     }
 
     var allowsAuto: Bool {
-        [.bandes, .liaison, .entree, .marche, .tour, .completer, .tours, .escaliers, .charpente].contains(self)
+        [.bandes, .liaison, .entree, .marche, .tour, .completer, .tours, .escaliers, .charpente, .siege].contains(self)
     }
     var takesPhotos: Bool { self != .preparation }
     /// Passes du protocole « lieu complexe » qui se déclenchent comme la marche (pas de côté).
     var isComplexWalk: Bool { [.tours, .escaliers, .charpente].contains(self) }
+    /// Passes où l'on tourne autour d'un objet touché (secteurs par tour).
+    var isOrbit: Bool { self == .tour || self == .siege }
 
     /// Passes proposées, dans l'ordre, selon le type de lieu.
     static func passes(for kind: VenueKind) -> [CapturePass] {
         switch kind {
         case .salle:
-            return [.preparation, .echelle, .maitresse, .bandes, .liaison, .entree, .marche, .tour, .completer, .accroches]
+            return [.preparation, .echelle, .maitresse, .bandes, .liaison, .entree, .marche, .tour, .siege, .completer, .accroches]
         case .complexe:
             // mur LED facultatif : photo maîtresse et bandes restent disponibles, en fin de liste
-            return [.preparation, .echelle, .tours, .escaliers, .charpente, .tour, .completer,
+            return [.preparation, .echelle, .tours, .escaliers, .charpente, .siege, .tour, .completer,
                     .accroches, .maitresse, .bandes]
         }
     }
