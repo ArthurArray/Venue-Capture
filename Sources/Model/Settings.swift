@@ -143,6 +143,43 @@ struct CaptureSettings: Codable {
     var modele: Modele
     var niveaux: Niveaux
     var lieu_complexe: LieuComplexe
+    var vigilance: Vigilance
+
+    /// Points de vigilance (app ≥ 0.9.0) : pièges de la photogrammétrie repérés pendant la capture,
+    /// exigences renforcées, raccords entre zones, mires repérées, éclairage qui scintille.
+    struct Vigilance: Codable {
+        var actif: Bool
+        var relief_vues_min: Int
+        var relief_parallaxe_deg: Double
+        var relief_precision_mm: Double
+        var fin_voisins_max: Int
+        var fin_linearite_max: Double
+        var fin_points_min: Int
+        var fin_vues_min: Int
+        var fin_parallaxe_deg: Double
+        var fin_mm_par_px_max: Double
+        var repetition_seuil: Double
+        var repetition_part_vues: Double
+        var repetition_vues_min: Int
+        var repetition_parallaxe_deg: Double
+        var reflet_rapport: Double
+        var reflet_luminance_rel_min: Double
+        var reflet_vues_min: Int
+        var reflet_parallaxe_deg: Double
+        var poids_cible: Double
+        var alerte_cubes_min: Int
+        var raccord_photos_min: Int
+        var raccord_cubes_min: Int
+        var raccord_echantillon: Int
+        var scintillement_pct: Double
+        var scintillement_intervalle_s: Double
+        var mires_detection: Bool
+        var mires_formats_carre_m: [Double]
+        var mires_distance_photo_par_carre: Double
+        var mires_redetection_s: Double
+        var derive_parcours_min_m: Double
+        var derive_alerte_m: Double
+    }
 
     /// Lieu complexe (arène, Zénith) : couverture par bloc et par niveau, passes du protocole (app ≥ 0.8.0).
     struct LieuComplexe: Codable {

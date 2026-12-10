@@ -22,6 +22,11 @@ struct VenueRules {
     let lidarRange: Float
     /// cos de l'angle maximal entre la visée et la normale d'un sol, plafond ou mur.
     let cosIncidenceMin: Float
+    /// Normales locales (relief, murs non plans).
+    let normalsMin: Int
+    let planarityMax: Float
+    /// Points de vigilance (app ≥ 0.9.0) ; nil si désactivés.
+    let vigilance: CaptureSettings.Vigilance?
 
     init(_ s: CaptureSettings) {
         let m = s.modele
@@ -42,6 +47,9 @@ struct VenueRules {
         lidarSigmaMm = Float(m.lidar_precision_mm)
         lidarRange = Float(m.lidar_portee_m)
         cosIncidenceMin = cos(Float(s.couverture.lieu_angle_max_deg) * .pi / 180)
+        normalsMin = max(4, s.lieu_complexe.normales_points_min)
+        planarityMax = Float(s.lieu_complexe.normales_planeite_max)
+        vigilance = s.vigilance.actif ? s.vigilance : nil
     }
 }
 
@@ -84,6 +92,15 @@ struct VenueVoxel {
     var mCount = 0
     /// Normale locale (nil : trop peu de points ou cube non plan : marche, siège, angle).
     var normal: SIMD3<Float>?
+    // Points de vigilance (app ≥ 0.9.0)
+    /// Bonnes vues jugées pour le motif répété, et celles où il est répété.
+    var repN: UInt16 = 0
+    var repHits: UInt16 = 0
+    /// Luminance relative à l'image (bloc / moyenne de l'image) la plus basse et la plus haute.
+    var relLumaMin: Float = .infinity
+    var relLumaMax: Float = 0
+    /// Risques de forme (relief, élément fin), recalculés avec le pourtour.
+    var geoRisks: UInt8 = 0
 
     mutating func addMoment(_ d: SIMD3<Float>) {
         mCount += 1
@@ -124,6 +141,7 @@ struct VenueVoxel {
     mutating func clearViews() {
         views = 0; masked = 0; bestGsdMm = .infinity; dirs = []; dists = []; parallaxDeg = 0
         sigmaMm = .infinity; detail = -1
+        repN = 0; repHits = 0; relLumaMin = .infinity; relLumaMax = 0
     }
 }
 
@@ -172,6 +190,12 @@ final class VenueCoverage {
     var complexRules: CaptureSettings.LieuComplexe?
     /// Pourtour : rayon du cube le plus éloigné du centre, par tranche d'azimut et de hauteur.
     private var envelope: [SIMD2<Int32>: Float] = [:]
+    /// Raccords (app ≥ 0.9.0) : pour chaque photo du repère, un échantillon des cubes vus et
+    /// leur nombre total, pour savoir quelles zones elle relie.
+    private(set) var photoSeen: [(keys: [SIMD3<Int32>], total: Int)] = []
+    /// Risques de forme : calcul étalé sur plusieurs appels (cubes par appel, position).
+    private var geoCursor = 0
+    var geoBatch = 8000
 
     init(rules: VenueRules) { self.rules = rules }
 
@@ -189,6 +213,7 @@ final class VenueCoverage {
         voxels = [:]
         depths = []
         redo = [:]
+        photoSeen = []
         dirty = true
     }
 
@@ -200,6 +225,7 @@ final class VenueCoverage {
             voxels[k] = v
         }
         depths = []
+        photoSeen = []
         dirty = true
     }
 
@@ -233,16 +259,18 @@ final class VenueCoverage {
     /// Ajoute des points de matière. Un voxel qui devient valide est confronté aux photos
     /// déjà prises : il hérite de leur couverture.
     func addPoints(_ pts: [SIMD3<Float>], lidar: Bool = false) {
-        let cr = complexRules
+        // normales locales : murs non plans (lieu complexe) et relief (points de vigilance)
+        let moments = complexRules != nil || rules.vigilance != nil
+        let nMin = rules.normalsMin
         for p in pts {
             let k = key(p)
             var v = voxels[k] ?? VenueVoxel()
             v.support += 1
             if lidar && lidarRecorded { v.lidar += 1 }
-            if let cr = cr {
+            if moments {
                 v.addMoment(p - center(k))
-                if v.mCount >= cr.normales_points_min, v.mCount % 4 == 0 || v.mCount == cr.normales_points_min {
-                    v.normal = v.fittedNormal(minPoints: cr.normales_points_min, planarityMax: Float(cr.normales_planeite_max))
+                if v.mCount >= nMin, v.mCount % 4 == 0 || v.mCount == nMin {
+                    v.normal = v.fittedNormal(minPoints: nMin, planarityMax: rules.planarityMax)
                 }
             }
             if v.support == rules.pointsMin {
@@ -319,6 +347,192 @@ final class VenueCoverage {
             let part = classify(center(k), v)
             if part != v.part { v.part = part; voxels[k] = v; dirty = true }
         }
+        updateGeoRisks()
+    }
+
+    // MARK: Points de vigilance (app ≥ 0.9.0)
+
+    /// Risques de forme : élément fin (cubes voisins alignés sur une ligne : garde-corps, tube,
+    /// poutre) et relief (cube non plan). Voisinage de 5 × 5 × 5 cubes (± 50 cm) : un élément
+    /// fin y dessine une ligne (deuxième valeur propre ≤ fin_linearite_max × la première), un sol,
+    /// un mur ou un gradin une surface. Calcul étalé : geoBatch cubes par appel.
+    func updateGeoRisks() {
+        guard let vg = rules.vigilance else { return }
+        let keys = Array(voxels.keys)
+        guard !keys.isEmpty else { return }
+        if geoCursor >= keys.count { geoCursor = 0 }
+        let end = min(keys.count, geoCursor + geoBatch)
+        for k in keys[geoCursor..<end] {
+            guard var v = voxels[k], isValid(v) else { continue }
+            var r: RiskFlags = []
+            if v.part != .sol && v.part != .plafond {
+                if v.support >= vg.fin_points_min, let lin = lineness(k, maxNeighbors: vg.fin_voisins_max),
+                   lin <= Float(vg.fin_linearite_max) {
+                    r.insert(.fin)
+                }
+                if !r.contains(.fin), v.normal == nil, v.mCount >= rules.normalsMin { r.insert(.relief) }
+            }
+            if r.rawValue != v.geoRisks { v.geoRisks = r.rawValue; voxels[k] = v; dirty = true }
+        }
+        geoCursor = end
+    }
+
+    /// Rapport des deux plus grandes valeurs propres des cubes voisins (± 2 cubes) : proche de 0
+    /// pour une ligne, de 1 pour une surface ; nil si trop peu ou trop de voisins.
+    private func lineness(_ k: SIMD3<Int32>, maxNeighbors: Int) -> Float? {
+        var pts: [SIMD3<Float>] = [SIMD3<Float>(0, 0, 0)]
+        for dx in Int32(-2)...2 {
+            for dy in Int32(-2)...2 {
+                for dz in Int32(-2)...2 where dx != 0 || dy != 0 || dz != 0 {
+                    if let w = voxels[k &+ SIMD3(dx, dy, dz)], isValid(w) {
+                        pts.append(SIMD3(Float(dx), Float(dy), Float(dz)))
+                        if pts.count > maxNeighbors + 1 { return nil }
+                    }
+                }
+            }
+        }
+        guard pts.count >= 3 else { return nil }
+        let n = Float(pts.count)
+        let m = pts.reduce(SIMD3<Float>(0, 0, 0), +) / n
+        var sq = SIMD3<Float>(0, 0, 0), cr = SIMD3<Float>(0, 0, 0)
+        for p in pts {
+            let d = p - m
+            sq += d * d
+            cr += SIMD3(d.x * d.y, d.x * d.z, d.y * d.z)
+        }
+        sq /= n
+        cr /= n
+        let c = simd_float3x3(SIMD3(sq.x, cr.x, cr.y), SIMD3(cr.x, sq.y, cr.z), SIMD3(cr.y, cr.z, sq.z))
+        // valeurs propres d'une matrice symétrique 3 × 3 (méthode trigonométrique)
+        let q = (sq.x + sq.y + sq.z) / 3
+        let p1 = cr.x * cr.x + cr.y * cr.y + cr.z * cr.z
+        let p2 = (sq.x - q) * (sq.x - q) + (sq.y - q) * (sq.y - q) + (sq.z - q) * (sq.z - q) + 2 * p1
+        let pp = sqrt(p2 / 6)
+        guard pp > 1e-6 else { return 1 }
+        let b = (c - simd_float3x3(diagonal: SIMD3(repeating: q))) * (1 / pp)
+        let phi = acos(max(-1, min(1, simd_determinant(b) / 2))) / 3
+        let e1 = q + 2 * pp * cos(phi)
+        let e3 = q + 2 * pp * cos(phi + 2 * .pi / 3)
+        let e2 = 3 * q - e1 - e3
+        return e1 > 1e-6 ? e2 / e1 : 1
+    }
+
+    /// Risques d'un cube : forme (relief, fin) et image (motif répété, reflet).
+    func risks(_ v: VenueVoxel) -> RiskFlags {
+        guard let vg = rules.vigilance else { return [] }
+        var r = RiskFlags(rawValue: v.geoRisks)
+        if v.repN >= 2, Float(v.repHits) >= Float(vg.repetition_part_vues) * Float(v.repN) { r.insert(.repetitif) }
+        if v.relLumaMin >= 0.15, v.relLumaMax >= Float(vg.reflet_luminance_rel_min),
+           v.relLumaMax / v.relLumaMin >= Float(vg.reflet_rapport) {
+            r.insert(.reflet)
+        }
+        return r
+    }
+
+    /// Exigence d'un cube selon ses risques (vues, écart, précision, résolution).
+    func requirement(_ r: RiskFlags) -> Exigence {
+        var e = Exigence(views: rules.viewsMin, parallax: rules.parallaxMin, sigmaMm: rules.precisionTargetMm,
+                         gsdMm: rules.gsdMax)
+        guard let vg = rules.vigilance, !r.isEmpty else { return e }
+        if r.contains(.relief) {
+            e.views = max(e.views, vg.relief_vues_min)
+            e.parallax = max(e.parallax, Float(vg.relief_parallaxe_deg))
+            e.sigmaMm = min(e.sigmaMm, Float(vg.relief_precision_mm))
+        }
+        if r.contains(.fin) {
+            e.views = max(e.views, vg.fin_vues_min)
+            e.parallax = max(e.parallax, Float(vg.fin_parallaxe_deg))
+            e.gsdMm = min(e.gsdMm, Float(vg.fin_mm_par_px_max))
+        }
+        if r.contains(.repetitif) {
+            e.views = max(e.views, vg.repetition_vues_min)
+            e.parallax = max(e.parallax, Float(vg.repetition_parallaxe_deg))
+        }
+        if r.contains(.reflet) {
+            e.views = max(e.views, vg.reflet_vues_min)
+            e.parallax = max(e.parallax, Float(vg.reflet_parallaxe_deg))
+        }
+        e.views = min(e.views, 4)   // 4 directions gardées par cube
+        return e
+    }
+
+    /// Cube à risque pas encore modélisé : jaune dans l'image, prioritaire pour la flèche.
+    func isVigilance(_ v: VenueVoxel) -> Bool {
+        let st = state(v)
+        return (st == .faible || st == .masque) && !risks(v).isEmpty
+    }
+
+    /// Raccords entre zones voisines (lieu complexe) : photos qui voient les deux zones à la fois,
+    /// avec assez de cubes de chacune. Renvoie aussi les zones isolées (reliées à aucune autre).
+    func zoneLinks(present: [VenueZoneKey]) -> (weak: [ZoneLink], isolated: [VenueZoneKey]) {
+        guard let l = layout, let vg = rules.vigilance, present.count >= 2 else { return ([], []) }
+        let presentSet = Set(present)
+        var strength: [VenueZoneKey: [VenueZoneKey: Int]] = [:]
+        for ph in photoSeen where !ph.keys.isEmpty {
+            var counts: [VenueZoneKey: Int] = [:]
+            for k in ph.keys {
+                guard let v = voxels[k] else { continue }
+                counts[l.zone(of: center(k), part: v.part), default: 0] += 1
+            }
+            let scale = Float(ph.total) / Float(ph.keys.count)
+            let seen = counts.filter { presentSet.contains($0.key) && Float($0.value) * scale >= Float(vg.raccord_cubes_min) }
+                .map { $0.key }
+            guard seen.count >= 2 else { continue }
+            for i in 0..<seen.count {
+                for j in 0..<seen.count where j != i {
+                    strength[seen[i], default: [:]][seen[j], default: 0] += 1
+                }
+            }
+        }
+        func s(_ a: VenueZoneKey, _ b: VenueZoneKey) -> Int { strength[a]?[b] ?? 0 }
+        let need = max(1, vg.raccord_photos_min)
+        // composantes reliées (raccords suffisants, voisines ou non)
+        var parent = Dictionary(uniqueKeysWithValues: present.map { ($0, $0) })
+        func find(_ x: VenueZoneKey) -> VenueZoneKey {
+            var r = x
+            while let p = parent[r], p != r { r = p }
+            return r
+        }
+        for a in present {
+            for (b, n) in strength[a] ?? [:] where n >= need && presentSet.contains(b) {
+                let ra = find(a), rb = find(b)
+                if ra != rb { parent[ra] = rb }
+            }
+        }
+        var sizes: [VenueZoneKey: Int] = [:]
+        for z in present { sizes[find(z), default: 0] += 1 }
+        let main = sizes.max { $0.value < $1.value }?.key
+        let isolated = present.filter { find($0) != main }
+        // raccords faibles entre zones voisines
+        func adjacent(_ a: VenueZoneKey, _ b: VenueZoneKey) -> Bool {
+            switch (a.kind, b.kind) {
+            case (.bloc, .bloc):
+                if a.level == b.level {
+                    let d = abs(a.sector - b.sector)
+                    return d == 1 || d == l.sectors - 1
+                }
+                return a.sector == b.sector && abs(a.level - b.level) == 1
+            case (.terrain, .bloc): return b.level == 0
+            default: return false
+            }
+        }
+        var weak: [ZoneLink] = []
+        for (i, a) in present.enumerated() {
+            for b in present[(i + 1)...] {
+                let (x, y) = a.kind.rawValue <= b.kind.rawValue ? (a, b) : (b, a)
+                guard adjacent(x, y) else { continue }
+                let n = s(x, y)
+                if n < need { weak.append(ZoneLink(a: x, b: y, photos: n)) }
+            }
+        }
+        // charpente : reliée aux tribunes par au moins une zone
+        if let ch = present.first(where: { $0.kind == .charpente }) {
+            let best = present.filter { $0.kind == .bloc }.map { s(ch, $0) }.max() ?? 0
+            if best < need, let top = present.filter({ $0.kind == .bloc }).max(by: { $0.level < $1.level }) {
+                weak.append(ZoneLink(a: top, b: ch, photos: best))
+            }
+        }
+        return (weak.sorted { $0.photos < $1.photos }, isolated)
     }
 
     /// Avancement par zone (lieu complexe) : terrain, blocs × niveaux, charpente.
@@ -421,6 +635,7 @@ final class VenueCoverage {
         d.photo = photo
         d.detail = detail
         depths.append(d)
+        var seen: [SIMD3<Int32>] = []
         for k in Array(voxels.keys) {
             var v = voxels[k]!
             guard isValid(v) else { continue }
@@ -430,7 +645,18 @@ final class VenueCoverage {
                 if cam.project(p, margin: rules.margin) != nil { v.masked += 1; voxels[k] = v }
                 continue
             }
+            let before = v.views
             if observe(&v, at: p, from: d, occlusion: true) { voxels[k] = v }
+            if v.views > before { seen.append(k) }
+        }
+        // raccords : échantillon des cubes vus par la photo
+        let cap = max(50, rules.vigilance?.raccord_echantillon ?? 600)
+        if seen.count > cap {
+            let step = Double(seen.count) / Double(cap)
+            seen = (0..<cap).map { seen[Int(Double($0) * step)] }
+            photoSeen.append((seen, Int(Double(cap) * step)))
+        } else {
+            photoSeen.append((seen, seen.count))
         }
         dirty = true
     }
@@ -461,9 +687,21 @@ final class VenueCoverage {
         if gsd <= rules.gsdMax && frontal {
             let focal = cam.fx * rules.stereoWidth / max(cam.width, 1)
             v.addDirection(simd_normalize(cam.position - p), distance: dist, focalPx: focal, sigmaPx: rules.sigmaPx)
-            if let g = d.detail, let b = g.at(proj.0 / cam.width, proj.1 / cam.height) {
+            let fu = proj.0 / cam.width, fv = proj.1 / cam.height
+            if let g = d.detail, let b = g.at(fu, fv) {
                 // trop sombre : le bruit domine, la stéréo ne mesure rien de fiable
                 v.detail = max(v.detail, b.luma < rules.lumaMin ? 0 : b.contrast)
+                if let vg = rules.vigilance {
+                    if let r = g.repeatAt(fu, fv), v.repN < 60000 {
+                        v.repN += 1
+                        if r >= Float(vg.repetition_seuil) { v.repHits += 1 }
+                    }
+                    if g.meanLuma > 8 {
+                        let rel = b.luma / g.meanLuma
+                        v.relLumaMin = min(v.relLumaMin, rel)
+                        v.relLumaMax = max(v.relLumaMax, rel)
+                    }
+                }
             }
         }
         return true
@@ -484,8 +722,10 @@ final class VenueCoverage {
         if lidarMeasured(v) { return .ok }
         // surface unie ou trop sombre dans toutes les bonnes vues : la stéréo n'y verra rien
         if v.detail >= 0 && v.detail < rules.detailMin { return .lisse }
-        let geometry = v.dirs.count >= rules.viewsMin && v.parallaxDeg >= rules.parallaxMin
-        return geometry && v.sigmaMm <= rules.precisionTargetMm ? .ok : .faible
+        // exigence renforcée aux endroits difficiles (points de vigilance, app ≥ 0.9.0)
+        let e = requirement(risks(v))
+        let geometry = v.dirs.count >= e.views && v.parallaxDeg >= e.parallax && v.bestGsdMm <= e.gsdMm
+        return geometry && v.sigmaMm <= e.sigmaMm ? .ok : .faible
     }
 
     /// Ce que la caméra apporterait si l'on déclenchait maintenant : nombre de voxels à
@@ -493,8 +733,11 @@ final class VenueCoverage {
     func gain(_ cam: PhotoCamera) -> Int {
         let d = coarseDepth(cam)
         var n = 0
+        let weight = max(1, Int((rules.vigilance?.poids_cible ?? 1).rounded()))
         for (k, v) in voxels where isValid(v) && state(v) != .ok {
             let p = center(k)
+            let rk = risks(v)
+            let e = requirement(rk)
             guard let proj = cam.project(p, margin: rules.margin), proj.2 <= rules.distanceMax,
                   proj.2 / cam.fx * 1000 <= rules.gsdMax else { continue }
             // surface unie : une vue de plus n'aide que de bien plus près (le motif apparaît)
@@ -507,8 +750,10 @@ final class VenueCoverage {
             }
             // une vue de plus n'aide que si elle s'écarte assez des vues déjà prises
             let dir = simd_normalize(cam.position - p)
-            let far = v.dirs.allSatisfy { acos(max(-1, min(1, simd_dot($0, dir)))) * 180 / .pi >= rules.parallaxMin }
-            if far { n += 1 }
+            let far = v.dirs.allSatisfy { acos(max(-1, min(1, simd_dot($0, dir)))) * 180 / .pi >= e.parallax }
+            // élément fin : une vue plus proche aide même sans nouvel angle
+            let closer = v.bestGsdMm > e.gsdMm && proj.2 / cam.fx * 1000 <= e.gsdMm
+            if far || closer { n += rk.isEmpty ? 1 : weight }
         }
         return n
     }
@@ -527,6 +772,10 @@ final class VenueCoverage {
         var precisionOkPct: Double = 0
         var redoTotal = 0
         var redoOk = 0
+        /// Points de vigilance : cubes concernés et cubes déjà modélisés, par risque (RiskFlags.index).
+        var riskTotal = [0, 0, 0, 0]
+        var riskOk = [0, 0, 0, 0]
+        var vigilanceLeft = 0
         var progress: Double { total > 0 ? Double(ok) / Double(total) : 0 }
         var lissePct: Double { total > 0 ? Double(lisse) / Double(total) : 0 }
         func part(_ p: VenuePart) -> Double? {
@@ -546,6 +795,14 @@ final class VenueCoverage {
             if e.isFinite { sig.append(e) }
             if e <= rules.precisionTargetMm { precOk += 1 }
             if redo[k] != nil { s.redoTotal += 1; if st == .ok { s.redoOk += 1 } }
+            let rk = risks(v)
+            if !rk.isEmpty {
+                for f in RiskFlags.all where rk.contains(f) {
+                    s.riskTotal[f.index] += 1
+                    if st == .ok { s.riskOk[f.index] += 1 }
+                }
+                if st == .faible || st == .masque { s.vigilanceLeft += 1 }
+            }
             var t: (ok: Int, total: Int) = s.byPart[v.part] ?? (ok: 0, total: 0)
             t.total += 1
             switch st {
@@ -583,26 +840,31 @@ final class VenueCoverage {
             let e = expectedSigma(v)
             out.append([(p.x * 1000).rounded() / 1000, (p.y * 1000).rounded() / 1000, (p.z * 1000).rounded() / 1000,
                         Self.name(state(v)), e.isFinite ? (e * 10).rounded() / 10 : -1,
-                        v.detail >= 0 ? (v.detail * 100).rounded() / 100 : -1])
+                        v.detail >= 0 ? (v.detail * 100).rounded() / 100 : -1, Int(risks(v).rawValue)])
         }
         return out
     }
 
     /// Zone à compléter la plus intéressante : beaucoup de voxels à compléter, pas trop loin.
     /// Renvoie son centre et le nombre de voxels concernés.
-    func nextTarget(from c: SIMD3<Float>, cell: Float, zone: VenueZoneKey? = nil) -> (SIMD3<Float>, Int)? {
-        var bins: [SIMD3<Int32>: (SIMD3<Float>, Int)] = [:]
+    /// Les cubes à risque (points de vigilance) comptent poids_cible fois ; risk : seulement ce risque.
+    func nextTarget(from c: SIMD3<Float>, cell: Float, zone: VenueZoneKey? = nil,
+                    risk: RiskFlags? = nil) -> (SIMD3<Float>, Int)? {
+        var bins: [SIMD3<Int32>: (SIMD3<Float>, Int, Float)] = [:]
+        let w = Float(rules.vigilance?.poids_cible ?? 1)
         for (k, v) in voxels where isValid(v) && state(v) != .ok {
             if let z = zone, !inZone(k, v, z) { continue }
+            let rk = risks(v)
+            if let r = risk, !rk.contains(r) { continue }
             let p = center(k)
             let b = SIMD3<Int32>(Int32(floor(p.x / cell)), Int32(floor(p.y / cell)), Int32(floor(p.z / cell)))
-            let e = bins[b] ?? (SIMD3<Float>(0, 0, 0), 0)
-            bins[b] = (e.0 + p, e.1 + 1)
+            let e = bins[b] ?? (SIMD3<Float>(0, 0, 0), 0, 0)
+            bins[b] = (e.0 + p, e.1 + 1, e.2 + (rk.isEmpty ? 1 : w))
         }
         var best: (SIMD3<Float>, Int, Float)?
         for (_, e) in bins where e.1 >= 3 {
             let p = e.0 / Float(e.1)
-            let score = Float(e.1) / (1 + simd_length(p - c))
+            let score = e.2 / (1 + simd_length(p - c))
             if best == nil || score > best!.2 { best = (p, e.1, score) }
         }
         return best.map { ($0.0, $0.1) }

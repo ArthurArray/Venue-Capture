@@ -1138,6 +1138,7 @@ def build(cap_dir, out_path, cfg, work=None):
         scale_residual_pct=scale_resid, charuco_corners=n_corners,
         color_gain_bgr=gain.round(4).tolist(), textures=tex_quality,
         geometry=geo_q, detailed_model=detail_q, checks=checks, warnings=warnings, ar=ar_q, zones=zone_stats, processing_s=round(time.time() - t0, 1),
+        app_vigilance=vigilance_app(cap),
         status="ok" if scale_resid <= ec["residu_max_pct"] and not warnings else "à vérifier",
     )
     manifest = dict(
@@ -1174,6 +1175,18 @@ def build(cap_dir, out_path, cfg, work=None):
     av.AV.fin()
     log(f"paquet écrit : {out_path} ({os.path.getsize(out_path) / 1e6:.1f} Mo) en {time.time() - t0:.0f} s")
     return manifest
+
+
+def vigilance_app(cap):
+    """Points de vigilance signalés par l'app (≥ 0.9.0) : risques, raccords, mires, dérive."""
+    v = ((cap.get("venue_coverage") or {}).get("vigilance")) or {}
+    mi = cap.get("mires_ar") or {}
+    if not v and not mi:
+        return None
+    return dict(points=v.get("points", []), raccords_faibles=v.get("raccords_faibles", []),
+                zones_isolees=v.get("zones_isolees", []), scintillement=v.get("scintillement", False),
+                risques=v.get("risques", {}), mires_reperees=mi.get("reperees", []),
+                photos_par_mire=mi.get("photos_par_mire", {}), derives=mi.get("derives", []))
 
 
 def _report_fidelite(f):
@@ -1217,6 +1230,28 @@ def _report_fidelite(f):
                      ("faible", "à compléter"), ("lisse", "unis ou sombres"), ("masque", "masqués"),
                      ("sombre", "non couverts")) if e in a)
                  + ".</p>")
+    v = (a or {}).get("vigilance")
+    if v:
+        noms = dict(relief="relief (marches, sièges, arêtes)", fin="éléments fins (garde-corps, ponts)",
+                    repetitif="motif répété (sièges identiques)", reflet="reflets (sol verni, vitres)")
+        lignes = []
+        for k, n in noms.items():
+            x = v.get(k)
+            if not x:
+                continue
+            lignes.append(f"<tr><td>{n}</td><td>{x['cubes']}</td><td>{x['verts']}</td>"
+                          f"<td>{'' if x['vert_mesure_pct'] is None else x['vert_mesure_pct']}</td>"
+                          f"<td>{'' if x['autres_mesure_pct'] is None else x['autres_mesure_pct']}</td>"
+                          f"<td>{x['sans_surface_pct']}</td></tr>")
+        if lignes:
+            ref = v.get("sans_risque", {}).get("vert_mesure_pct")
+            h.append("<h4>Points de vigilance de l'app</h4><p>Surface mesurée dans le modèle (%) des cubes "
+                     "que l'app jugeait difficiles"
+                     + (f", à comparer aux cubes verts sans risque : <b>{ref} %</b>" if ref is not None else "")
+                     + ". Un écart net veut dire que l'exigence de l'app pour ce risque doit monter "
+                       "(section vigilance des réglages de l'app).</p>"
+                     "<table><tr><th>Risque</th><th>Cubes</th><th>Verts</th><th>Verts mesurés %</th>"
+                     "<th>Autres mesurés %</th><th>Sans surface %</th></tr>" + "".join(lignes) + "</table>")
     fi = f.get("fichiers", {})
     if fi:
         h.append("<h3>Cartes de confiance</h3><p>Vert mesuré, orange peu sûr, rouge deviné. "
@@ -1356,6 +1391,17 @@ def write_report(path, m):
         rows.append((f"Zone {z['name']}", f"{z['aligned']} / {z['photos']} photos alignées"))
     for k, c in q.get("checks", {}).items():
         rows.append((f"Contrôle {k}", f"mesuré {c['mesure']} m, calculé {c['calcule']} m ({c['ecart_pct']} %)"))
+    av_ = q.get("app_vigilance")
+    if av_:
+        if av_.get("mires_reperees"):
+            rows.append(("Mires repérées par l'iPhone", ", ".join(
+                f"n° {n} ({av_.get('photos_par_mire', {}).get(str(n), 0)} photos)" for n in av_["mires_reperees"])))
+        if av_.get("derives"):
+            d = max(av_["derives"], key=lambda x: x.get("ecart_cm", 0))
+            rows.append(("Dérive du suivi (app)", f"{len(av_['derives'])} passages mesurés, au plus "
+                         f"{d.get('ecart_cm')} cm (mire n° {d.get('mire')}, après {d.get('marche_m')} m)"))
+        if av_.get("points"):
+            rows.append(("Points de vigilance (app)", " ; ".join(av_["points"])))
     html += [f"<tr><td>{a}</td><td>{b}</td></tr>" for a, b in rows]
     html.append("</table>")
     html += _report_fidelite((q.get("detailed_model") or {}).get("fidelite"))

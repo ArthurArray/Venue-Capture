@@ -55,6 +55,10 @@ struct DetailGrid {
     let rows: Int
     var contrast: [Float]
     var luma: [Float]
+    /// Motif répété par bloc (0-1, app ≥ 0.9.0) ; vide si non mesuré (anciennes captures).
+    var repeatScore: [Float] = []
+    /// Luminance moyenne de l'image : les reflets se jugent en luminance relative.
+    var meanLuma: Float = 0
 
     /// Bloc qui contient le point (u, v) exprimé en fractions de l'image (0-1).
     func at(_ fu: Float, _ fv: Float) -> (contrast: Float, luma: Float)? {
@@ -110,6 +114,9 @@ struct DetailGrid {
             contrast[b] /= count[b]
             luma[b] /= count[b]
         }
-        return DetailGrid(cols: cols, rows: rows, contrast: contrast, luma: luma)
+        // 3. motif répété (sièges identiques, grilles), app ≥ 0.9.0
+        let rep = repetition(small: small, width: sw, height: sh, cols: cols, rows: rows)
+        return DetailGrid(cols: cols, rows: rows, contrast: contrast, luma: luma, repeatScore: rep,
+                          meanLuma: luma.reduce(0, +) / Float(max(1, luma.count)))
     }
 }

@@ -1,4 +1,4 @@
-# Venue Capture — app iPhone 0.7.1
+# Venue Capture — app iPhone 0.9.0
 
 Venue Capture regroupe l'app iPhone (ce dépôt) et le traitement sur le media server
 (moteur `vcap`, commande `python -m vcap` ou `python -m venuecapture`). Le paquet produit a
@@ -15,6 +15,25 @@ App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
 - `traitement/` : moteur vcap et application bureau Mac/Windows (workflow « Build bureau »).
 - `addon/` : add-on Blender LED Wall (workflow « Build add-on Blender », zip installable dans
   les artefacts du run).
+
+## Nouveautés de la 0.9 (points de vigilance : savoir où le maillage va souffrir)
+
+L'app repère pendant le scan ce qui gênera la photogrammétrie et s'y attarde :
+
+- **cubes à risque**, en jaune tant qu'il leur manque des vues : relief (marches, sièges,
+  arêtes), éléments fins (garde-corps, tubes, poutres), motif répété (sièges identiques, bardage,
+  repéré dans l'image), reflets (sol verni, vitres : la luminosité change avec l'angle). Ils
+  exigent plus de vues, plus écartées et plus proches, et comptent double pour la flèche et le
+  déclenchement automatique ;
+- **raccords entre zones** (lieu complexe) : chaque bloc, chaque niveau, le terrain et la
+  charpente doivent être vus ensemble par quelques photos, sinon le traitement risque d'en faire
+  des morceaux séparés. Raccords faibles et zones isolées sont listés, « Y aller » y conduit ;
+- **mires reconnues par l'iPhone** : position de chaque mire, photos par mire, niveaux sans mire,
+  dérive du suivi mesurée à chaque nouveau passage devant une mire (fermer chaque tour dessus) ;
+- **éclairage qui scintille** (lampes PWM, écrans LED) ;
+- tout est dans la liste « Points de vigilance » (bouton ⚠︎ en haut, ligne en bas, bilan de fin),
+  avec ce qu'il faut faire. Le rapport du traitement (vcap ≥ 0.11.0) compare ces prédictions au
+  modèle obtenu, risque par risque, pour régler les seuils sur de vrais lieux.
 
 ## Nouveautés de la 0.8 (lieux complexes : arène, Zénith)
 
@@ -196,11 +215,16 @@ Les réglages utilisés sont recopiés dans chaque `capture.json`.
 | `AR/Coverage.swift` | grille de couverture par surface, repère du mur LED, bandes |
 | `AR/ARCaptureController.swift` | session AR, visée, déclenchement, carte de couverture |
 | `Capture/CaptureStore.swift` | photos, capture.json, zip |
-| `Capture/FrameQuality.swift` | netteté et écrêtage |
+| `Capture/FrameQuality.swift` | netteté, écrêtage, détail de l'image par blocs |
+| `AR/VenueCoverage.swift` | couverture 3D du lieu entier, risques et exigences par cube, raccords |
+| `AR/Vigilance.swift` | points de vigilance : motif répété, scintillement, mires ARKit, liste |
 | `UI/` | écrans (accueil, capture, bilan) |
 
 ## Limites connues
 - Compilé (Xcode 26.6) mais pas encore essayé sur un iPhone.
+- Points de vigilance (0.9) : seuils réglés sur des images et des lieux de synthèse ; un pont en
+  treillis serré (membrures à 30 cm) est vu comme du relief, pas comme un élément fin ; la
+  reconnaissance des mires par ARKit (damier très régulier) reste à vérifier sur place.
 - Sans LiDAR, seuls les murs, sols et plafonds détectés masquent : un pilier isolé n'est pas vu.
 - La carte ne se peint que sur les surfaces qu'ARKit détecte, à environ 5 m au plus : un plafond
   d'arène ne s'affiche pas depuis la fosse (le photographier reste utile au traitement).

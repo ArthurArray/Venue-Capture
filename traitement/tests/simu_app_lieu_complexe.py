@@ -80,6 +80,10 @@ class Lieu:
             (np.maximum(w[:, 0], 0) <= LC["normales_planeite_max"] * w[:, 1])
         self.N = np.where(ok[:, None], vec[:, :, 0], np.nan)
         self.n = len(self.C)
+        self.cnt = cnt[keep]                 # points AR par cube (points de vigilance, app 0.9.0)
+        self.W = w                           # valeurs propres des points du cube (croissantes)
+        self.gsd = np.full(self.n, np.inf)   # meilleure résolution vue (mm/px)
+        self.seen = []                       # cubes vus par chaque photo (raccords)
         # état de la couverture
         self.views = np.zeros(self.n, int)
         self.dirs = np.zeros((self.n, 4, 3))
@@ -180,6 +184,8 @@ class Lieu:
         idx = np.nonzero(vu)[0]
         self.views[idx] += 1
         gsd = dist[idx] / FX * 1000
+        np.minimum.at(self.gsd, idx, gsd)
+        self.seen.append(idx)
         dirc = (c - self.C[idx]) / dist[idx][:, None]
         N = self.normale_surface()[idx]
         has_n = ~np.isnan(N[:, 0])

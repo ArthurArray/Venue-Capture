@@ -8,11 +8,15 @@ extension CaptureStore {
     private var detailURL: URL { folder.appendingPathComponent("detail", isDirectory: true) }
 
     /// Détail par blocs d'une photo, gardé pour recalculer la couverture (reprise, Annuler).
-    /// Fichier detail/<photo>.u8 : colonnes, lignes, puis contraste × 10 et luminance (octets).
+    /// Fichier detail/<photo>.u8 : colonnes, lignes, puis contraste × 10 et luminance (octets),
+    /// puis (app ≥ 0.9.0) motif répété × 100.
     func saveDetail(_ g: DetailGrid, file: String) {
         var bytes: [UInt8] = [UInt8(min(255, g.cols)), UInt8(min(255, g.rows))]
         bytes += g.contrast.map { UInt8(max(0, min(255, ($0 * 10).rounded()))) }
         bytes += g.luma.map { UInt8(max(0, min(255, $0.rounded()))) }
+        if g.repeatScore.count == g.cols * g.rows {
+            bytes += g.repeatScore.map { UInt8(max(0, min(100, ($0 * 100).rounded()))) }
+        }
         let url = detailURL
         DispatchQueue.global(qos: .utility).async {
             try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -25,9 +29,12 @@ extension CaptureStore {
         let b = [UInt8](d)
         let cols = Int(b[0]), rows = Int(b[1]), n = cols * rows
         guard n > 0, b.count >= 2 + 2 * n else { return nil }
+        let luma = b[(2 + n)..<(2 + 2 * n)].map { Float($0) }
+        let rep = b.count >= 2 + 3 * n ? b[(2 + 2 * n)..<(2 + 3 * n)].map { Float($0) / 100 } : []
         return DetailGrid(cols: cols, rows: rows,
                           contrast: b[2..<(2 + n)].map { Float($0) / 10 },
-                          luma: b[(2 + n)..<(2 + 2 * n)].map { Float($0) })
+                          luma: luma, repeatScore: rep,
+                          meanLuma: luma.reduce(0, +) / Float(max(1, n)))
     }
 
     /// Couverture 3D exportée pour le traitement (couverture_lieu.json), repère AR courant.
@@ -36,7 +43,8 @@ extension CaptureStore {
         DispatchQueue.global(qos: .utility).async {
             let obj: [String: Any] = [
                 "version": 1, "app": AppVersion.app, "ar_frame": frame, "voxel_m": Double(voxel),
-                "colonnes": ["x", "y", "z", "etat", "precision_mm", "detail"],
+                "colonnes": ["x", "y", "z", "etat", "precision_mm", "detail", "risques"],
+                "risques": ["relief = 1", "fin = 2", "repetitif = 4", "reflet = 8"],
                 "voxels": rows,
             ]
             if let data = try? JSONSerialization.data(withJSONObject: obj) {

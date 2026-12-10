@@ -114,6 +114,8 @@ final class CaptureStore: ObservableObject {
     var room: RoomModel?
     /// Résumé de la couverture 3D du lieu, écrit dans capture.json (information).
     var venueCoverage: [String: Any]?
+    /// Mires repérées par l'iPhone, dérive du suivi (app ≥ 0.9.0), pour capture.json.
+    var miresInfo: [String: Any]?
     /// Repère AR dans lequel le mur LED a été désigné.
     var roomFrame: Int?
     /// Mur LED relu d'une capture reprise (repère AR roomFrame).
@@ -389,6 +391,7 @@ final class CaptureStore: ObservableObject {
             "current_ar_frame": arFrame,
             "venue_coverage": venueCoverage ?? [String: Any](),
             "lieu": lieuDict(),
+            "mires_ar": miresInfo ?? [String: Any](),
             "ar_frames": "Chaque photo porte ar_frame : les poses d'un même repère sont cohérentes entre elles. "
                 + "Un nouveau repère commence quand le suivi est redémarré (ascenseur, reprise sans relocalisation).",
         ]

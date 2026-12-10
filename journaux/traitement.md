@@ -7,17 +7,27 @@ bureau dans `traitement/venuecapture/packaging_info.py` (`APP_VERSION`)
 
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
-| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.10.0 (lieux complexes ; 0.9.0 = plan coté) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
+| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.11.0 (points de vigilance de l'app ; 0.10.0 = lieux complexes ; 0.9.0 = plan coté) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
 | Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, plan_lignes.json, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M2 rév. A (8 mires : n° 1-6 A3 carré 50 mm, n° 7-8 A4 carré 35 mm) | moteur ≥ 0.8.2 ; n° 1-2 = mires A3 de M1 rév. A ; M1 A4 retirée |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.7.0 | embarque le moteur vcap 0.10.0 ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.7.1 | embarque le moteur vcap 0.11.0 ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
 
 Règle : toute modification du code du traitement (`traitement/vcap/`, `traitement/venuecapture/`,
 `traitement/packaging/`, `requirements*.txt`) monte la version de l'application bureau, et celle
 du moteur si `traitement/vcap/` change ; ajouter ici, en haut, un titre qui cite les nouveaux
 numéros, par ex. `## bureau 0.6.5 · vcap 0.8.5 — <date>`. La CI refuse sinon (voir CLAUDE.md).
 Mettre à jour le tableau ci-dessus si une compatibilité change.
+
+## bureau 0.7.1 · vcap 0.11.0 — 2026-12-10
+- Moteur vcap 0.11.0 : le contrôle de fidélité compare les **points de vigilance** de l'app
+  (app ≥ 0.9.0, 7e colonne `risques` de couverture_lieu.json) au modèle obtenu : surface mesurée
+  des cubes verts à risque (relief, élément fin, motif répété, reflet) contre celle des cubes
+  verts sans risque (`fidelite.accord_app.vigilance`, tableau du rapport). C'est la mesure qui
+  permettra de régler les exigences de l'app sur de vrais lieux. Le rapport reprend aussi les
+  mires repérées par l'iPhone, la dérive du suivi et la liste des points de vigilance de la
+  capture (`quality.app_vigilance`).
+- Application bureau 0.7.1 : embarque vcap 0.11.0, rien d'autre.
 
 ## bureau 0.7.0 · vcap 0.10.0 — 2026-12-09
 - Note : vcap 0.10.0 est arrivé sur main sans nouvelle version de l'application bureau ; la
