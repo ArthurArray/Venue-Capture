@@ -6,7 +6,7 @@ Release : tag `ios-v<version>` (IPA non signée, à installer avec Sideloadly).
 
 Compatible avec : écrit le format de capture 2 (champs LiDAR ajoutés), lu par le moteur ≥ 0.3.0 ;
 confiance et pose LiDAR utilisées par ≥ 0.5.0 ; couverture_lieu.json lue et reprise.json écrit
-par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0.
+par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0 ; siège modèle et cote Entraxe lus par ≥ 0.12.0.
 
 Règle : toute modification de `Sources/`, `Resources/` ou `project.yml` monte la version (les deux
 fichiers) et ajoute ici, en haut, un titre `## <version> — <date>`. La CI refuse sinon.
@@ -37,6 +37,19 @@ fichiers) et ajoute ici, en haut, un titre `## <version> — <date>`. La CI refu
   - Info.plist : HTTP permis vers le réseau local et `*.ts.net` (les adresses IP le sont déjà),
     message d'accès au réseau local.
 - Non essayé sur un vrai iPhone ni en 4G (compilé par la CI seulement).
+## 0.10.0 — 2026-12-10
+- Idée d'Arthur : scanner très précisément UN siège, qui servira pour tous les autres. Nouvelle
+  passe **« Siège modèle »** (lieu complexe : après Charpente ; salle : après Tour d'objet) : on
+  touche l'assise d'un siège représentatif (en bout de rang si possible) ; l'app note un point
+  `siege_modele` (capture.json, `points`) et guide **trois tours de près** (moins de 1,8 m, siège
+  au centre) : accroupi à hauteur d'assise, debout, puis bras levé en vue plongeante. 24 secteurs
+  par tour, un tour est fait à 12 secteurs (les voisins cachent les côtés) ; déclenchement
+  automatique comme le Tour d'objet. Réglages `volumes.siege_*` de capture_defaults.json.
+- Nouvelle cote au télémètre **« Entraxe »** (passe Accroches et cotes) : mesurée du bord d'un
+  siège au même bord d'un siège éloigné du même rang (10 places ou plus), deux visées ; le
+  traitement la ramène à une place.
+- Bilan : ligne « Siège modèle » (photos de près) et rappel de la cote Entraxe.
+- Lu par vcap ≥ 0.12.0 (plus ancien : le point `siege_modele` est pris pour un repère).
 
 ## 0.9.0 — 2026-12-10
 - Demande d'Arthur : le lieu complexe sera le cas principal ; l'app doit « savoir » ce qui posera

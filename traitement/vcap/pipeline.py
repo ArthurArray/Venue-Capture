@@ -864,6 +864,9 @@ def build(cap_dir, out_path, cfg, work=None):
             gap = (plan_p[1] - 1) * 100          # > 0 : la capture est plus grande que le plan
             plan_info = dict(fichier=plan_lu["fichier"], source=plan_lu["type"], traits=len(plan_lu["segments"]),
                              ecart_echelle_pct=round(gap, 3), calage=st)
+            if plan_lu.get("sieges_blocs"):    # sièges dessinés en blocs répétés (vcap ≥ 0.12.0)
+                plan_info["sieges_blocs"] = plan_lu["sieges_blocs"]
+                log("plan : sièges dessinés : " + ", ".join(f"{x['nom']} × {x['nombre']}" for x in plan_lu["sieges_blocs"]))
             if st["scan_sur_plan_10cm_pct"] < pc["accord_min_pct"]:
                 warnings.append(f"Plan coté : calage incertain ({st['scan_sur_plan_10cm_pct']:.0f} % des murs du "
                                 "scan sur un trait du plan) : plan ignoré. Vérifier qu'il s'agit du bon plan / niveau.")
@@ -1017,6 +1020,12 @@ def build(cap_dir, out_path, cfg, work=None):
     # modèle détaillé : vrai maillage dense texturé
     detail_q = None
     detail_VF = detail_cls = None
+    sieges_fins = None
+    # sièges modèles visés avec l'app (≥ 0.10.0) : leur zone est densifiée plus finement
+    graines_sieges = []
+    for r in (arm.rig_points(cap, sims, frame, cfg["accroches"]["angle_min_deg"])[0] if cap else []):
+        if r.get("kind") == "siege_modele":
+            graines_sieges += [e["position"] for e in r["ends"] if e.get("position")]
     mdc = cfg.get("modele_detaille", {})
     if mdc.get("exporter"):
         from . import dense
@@ -1024,12 +1033,13 @@ def build(cap_dir, out_path, cfg, work=None):
             files, detail_q, detail_VF = dense.build_detailed(
                 rec, image_dir, work, cfg, frame, dims, cap, os.path.join(cap_dir, "images"),
                 {c.name: c for c in cams.values()}, gains, load_lin, lin_to_srgb, os.path.join(stage, "venue"),
-                sims=sims)
+                sims=sims, sieges=graines_sieges)
             if venue_json is None:
                 venue_json = {}
             venue_json["detailed"] = {k: f"venue/{v}" for k, v in files.items()}
             reprise = detail_q.pop("_reprise", None)
             detail_cls = detail_q.pop("_cls", None)
+            sieges_fins = detail_q.pop("_sieges_points", None)
             fid = detail_q.get("fidelite") or {}
             if fid.get("fichiers"):
                 venue_json["detailed"]["confiance"] = fid["fichiers"]["modele"]
@@ -1068,7 +1078,10 @@ def build(cap_dir, out_path, cfg, work=None):
     warnings += rig_warn
     # cotes prises au télémètre (app ≥ 0.7.0) : à part, l'add-on ne lit que les accroches
     cotes = [r for r in rigging if str(r.get("kind", "")).startswith("cote_")]
-    rigging = [r for r in rigging if not str(r.get("kind", "")).startswith("cote_")]
+    # siège(s) modèle(s) (app ≥ 0.10.0) : à part aussi (ni accroche ni cote)
+    sieges_modeles = [dict(nom=r["name"], position=next((e["position"] for e in r["ends"] if e.get("position")), None))
+                      for r in rigging if r.get("kind") == "siege_modele"]
+    rigging = [r for r in rigging if not str(r.get("kind", "")).startswith("cote_") and r.get("kind") != "siege_modele"]
     for r in rigging:
         pos = [e.get("position") for e in r["ends"]]
         log(f"repère {r['name']} ({r['kind']}) :", " -> ".join(
@@ -1083,6 +1096,10 @@ def build(cap_dir, out_path, cfg, work=None):
                                           dict(dims, lieu=cfg["lieu"].get("type_effectif", "salle")), pmc,
                                           os.path.join(stage, "venue", "modele_propre"),
                                           cls=detail_cls, reperes=rigging, cotes=cotes,
+                                          sieges=dict(graines=graines_sieges, fins=sieges_fins,
+                                                      plan=None if plan_lu is None or plan_lu.get("sieges") is None
+                                                      else planm.appliquer(plan_p, plan_lu["sieges"]))
+                                          if graines_sieges else None,
                                           plan=None if plan_lu is None else dict(
                                               segments=planm.segments_salle(plan_lu, plan_p), reglages=pc,
                                               calage="verifier"))
@@ -1156,6 +1173,7 @@ def build(cap_dir, out_path, cfg, work=None):
         zones=zones,
         rigging=rigging,
         cotes=cotes,
+        sieges_modeles=sieges_modeles,
         heroes=heroes, surfaces=surf_json,
         venue=venue_json,
         plan=plan_json,
@@ -1284,6 +1302,29 @@ def _report_propre(p, fichiers):
                      f"<td>{g['contremarche_m']:.3f} m</td><td>{g['premier_rang_m']:.3f} m</td>"
                      f"<td>{g['hauteur_premier_rang_m']:.3f} m</td><td>{g['largeur_m']:.2f} m</td><td>{g['allees']}</td></tr>")
         h.append("</table>")
+    sg = p.get("sieges")
+    if sg and sg.get("modeles"):
+        h.append(f"<h3>Sièges</h3><p>{sg['total']} sièges posés à partir du siège modèle scanné de près "
+                 "(glb : un seul maillage fin, une instance par place ; sieges.json : position et rotation de "
+                 "chaque place ; siege_modele_1.obj : le siège seul, pour Blender ou Depence).</p>")
+        h.append("<table><tr><th>Siège modèle</th><th>Bloc, rang</th><th>Entraxe</th><th>Maillage</th>"
+                 "<th>Dimensions</th></tr>")
+        for m in sg["modeles"]:
+            d = m["dimensions_m"]
+            h.append(f"<tr><td>{m['nom']}</td><td>{m['bloc']}, rang {m['rang']}</td><td>{m['entraxe_m']:.3f} m "
+                     f"({m['entraxe_source']})</td><td>{m['maillage']}, {m['faces']} faces</td>"
+                     f"<td>{d[0]:.2f} × {d[1]:.2f} × {d[2]:.2f} m</td></tr>")
+        h.append("</table><table><tr><th>Bloc</th><th>Sièges</th><th>Entraxe</th><th>Places vides</th>"
+                 "<th>Places jamais photographiées (sièges supposés)</th></tr>")
+        for b in sg["blocs"]:
+            if not b.get("sieges"):
+                h.append(f"<tr><td>{b['nom']}</td><td>0</td><td colspan=3>{b.get('remarque', '')}</td></tr>")
+                continue
+            h.append(f"<tr><td>{b['nom']}</td><td>{b['sieges']}</td><td>{b['entraxe_m']:.3f} m</td>"
+                     f"<td>{b['places_vides']}</td><td>{b['places_non_vues']} places, {b['rangs_non_vus']} rangs</td></tr>")
+        h.append("</table>")
+    elif sg and sg.get("remarques"):
+        h.append("<h3>Sièges</h3><p>" + " ; ".join(sg["remarques"]) + "</p>")
     pl = p.get("plan")
     if pl:
         h.append("<h3>Plan coté</h3>")

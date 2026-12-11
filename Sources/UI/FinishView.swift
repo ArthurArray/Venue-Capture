@@ -100,7 +100,22 @@ struct FinishView: View {
             out.append(Check(ok: true, text: "Zones : " + store.zones.map(\.name).joined(separator: ", ")
                              + (frames > 1 ? " (\(frames) repères AR, à relier par mires ou liaison)" : "")))
         }
-        let reps = store.points.filter { !$0.kind.isCote }
+        // siège modèle (≥ 0.10.0) : scanné de près, dupliqué sur toutes les places par le traitement
+        let sieges = store.points.filter { $0.kind == .siege_modele }
+        let nSiege = store.count(.siege)
+        let minSiege = 3 * max(1, s.volumes.siege_secteurs_min)
+        if sieges.isEmpty {
+            out.append(Check(ok: true, text: "Pas de siège modèle : si le lieu a des sièges fixes, la passe « Siège modèle » "
+                             + "(un siège photographié de près) les fait tous modéliser au millimètre.", info: true))
+        } else {
+            out.append(Check(ok: nSiege >= minSiege,
+                             text: "Siège modèle : \(nSiege) photos de près" + (nSiege >= minSiege ? "" : " (au moins \(minSiege) : trois tours)")))
+            if !store.points.contains(where: { $0.kind == .cote_entraxe && $0.valeur_m != nil }) {
+                out.append(Check(ok: true, text: "Pas de cote « Entraxe » : le traitement la mesurera sur le scan ; "
+                                 + "au télémètre sur 10 places, elle est plus sûre.", info: true))
+            }
+        }
+        let reps = store.points.filter { !$0.kind.isCote && $0.kind != .siege_modele }
         if !reps.isEmpty {
             let complete = reps.filter { p in p.ends.allSatisfy { $0.sightings.count >= 2 || $0.ar_point != nil } }
             out.append(Check(ok: complete.count == reps.count,

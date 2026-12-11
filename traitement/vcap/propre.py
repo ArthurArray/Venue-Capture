@@ -37,6 +37,8 @@ COULEURS = {  # RVB 0-255 par catégorie (matériaux de l'OBJ et vue de dessus)
     "volumes": (150, 150, 150),
     "reperes": (220, 40, 160),
     "plan": (225, 30, 30),
+    "sieges": (175, 55, 60),
+    "siege_modele": (175, 55, 60),
 }
 TOL_CAT = {"enveloppe": "tolerance_enveloppe_m", "accroches": "tolerance_accroches_m",
            "gradins": "tolerance_volumes_m", "allees": "tolerance_volumes_m",
@@ -1233,11 +1235,13 @@ def ecart(Vo, Fo, scan, pc, cat, rng):
     return out
 
 
-def construire(V, F, dims, pc, cls=None, rng=None, reperes=None, cotes=None, plan=None):
+def construire(V, F, dims, pc, cls=None, rng=None, reperes=None, cotes=None, plan=None, sieges=None):
     """Modèle propre depuis le maillage détaillé (repère salle). dims : width/height/depth.
     cls : classe de confiance par sommet ("mesure", "peu_sur", "invente") ou None.
     plan : dict(segments (n, 2, 2) en repère salle, reglages = section [plan], calage = "affiner"
     (déjà calé par le traitement) ou "complet" (à caler ici)), ou None.
+    sieges : dict(graines = positions du (des) siège(s) modèle(s) visé(s) avec l'app, fins =
+    points denses fins (P, N) autour de chaque graine ou None), ou None (vcap ≥ 0.12.0).
     Renvoie (objets, resume) ; objets = liste de dict(nom, categorie, V, F, ...)."""
     t_0 = time.time()
     rng = rng or np.random.default_rng(0)
@@ -1352,6 +1356,17 @@ def construire(V, F, dims, pc, cls=None, rng=None, reperes=None, cotes=None, pla
         _log("plan : " + ", ".join(f"{x['nom']} {x['etat']}" for x in plan_res["parois"]) + " ; "
              f"{sum(g['cale'] for g in plan_res['gradins'])}/{len(blocs)} gradins et "
              f"{sum(x['cotes_cales'] > 0 for x in plan_res['plateformes'])}/{len(plats)} plateformes calés")
+    # sièges : le siège modèle scanné de près, dupliqué sur chaque place (vcap ≥ 0.12.0)
+    sieges_obj, sieges_res = [], None
+    if sieges is not None and pc.get("sieges", True):
+        from . import siege as sg
+        ent = [c_ for c_ in ctx["cotes"] if c_["genre"] == "entraxe"]
+        pts_plan = sieges.get("plan")
+        if pts_plan is not None and len(pts_plan) and S_plan is not None and (plan_res or {}).get("similitude"):
+            from . import plan as planm   # même recalage que les traits du plan
+            pts_plan = planm.appliquer(np.array(plan_res["similitude"]), np.asarray(pts_plan, float))
+        sieges_obj, sieges_res = sg.construire_sieges(blocs, P, V, F, sieges.get("graines") or [], ent,
+                                                     sieges.get("fins"), pc, plan=pts_plan)
     # objets
     objets = []
     for r in env:
@@ -1371,6 +1386,7 @@ def construire(V, F, dims, pc, cls=None, rng=None, reperes=None, cotes=None, pla
                            dernier_rang_m=round(b["rangs"][-1]["z"], 3), direction_deg=b["angle_deg"],
                            largeur_m=round(b["emprise"]["s"][1] - b["emprise"]["s"][0], 2),
                            rangs_vus=int(sum(r["vu"] for r in b["rangs"])), allees=len(b["allees"]))
+    objets += sieges_obj
     for p in plats:
         Vp, Fp = prisme(np.array(p["emprise"]), p["bas_m"], p["haut_m"], dessous=p["dessous"] == "dessous vu")
         objets.append(dict(nom=p["nom"], categorie="plateformes", V=Vp, F=Fp, infos=p))
@@ -1408,6 +1424,8 @@ def construire(V, F, dims, pc, cls=None, rng=None, reperes=None, cotes=None, pla
     # faces du scan non expliquées : volumes scannés, rangés sous l'objet qui les porte
     lab, groupe = affecter(Cf, Nf, env, lo, hi, blocs, plats, acc, pc)
     res = lab < 0
+    if sieges_obj:   # sièges scannés remplacés par les sièges dupliqués
+        res &= ~sg.retirer_scan(blocs, Cf, pc)
     noms_groupe = {}
     for b in blocs:
         noms_groupe[b["_id"]] = f"{b['nom']} - sièges et objets (scan)"
@@ -1426,7 +1444,7 @@ def construire(V, F, dims, pc, cls=None, rng=None, reperes=None, cotes=None, pla
     scan = (Voisins(P), P, N)
     cotes_res, echelle = controle_cotes(ctx["cotes"], P, N, scan[0], blocs, acc, z_sol, pc)
     for o in objets:
-        if o["categorie"] not in ("volumes", "reperes", "plan"):
+        if o["categorie"] not in ("volumes", "reperes", "plan", "sieges", "siege_modele"):
             Fe = o["F"][o["vu"]] if "vu" in o else o["F"]
             o["ecart"] = ecart(o["V"], Fe, scan, pc, o["categorie"], rng)
     aire_tot = float(Af.sum())
@@ -1449,12 +1467,13 @@ def construire(V, F, dims, pc, cls=None, rng=None, reperes=None, cotes=None, pla
         accroches=[{k: v for k, v in r.items() if not k.startswith("_")} for r in acc],
         reperes=rep_json,
         plan=plan_res,
-        cotes=cotes_res, echelle_ecart_pct=echelle,
+        cotes=cotes_res, echelle_ecart_pct=echelle, sieges=sieges_res,
         volumes_scan_pct=round(100 * float(Af[res].sum()) / max(aire_tot, 1e-9), 1),
         objets=[dict(nom=o["nom"], categorie=o["categorie"], faces=int(len(o["F"])), **(o.get("ecart") or {}))
                 for o in objets],
         duree_s=round(time.time() - t_0, 1))
-    et = [o.get("ecart", {}).get("etat") for o in objets if o["categorie"] not in ("volumes", "reperes", "plan")]
+    et = [o.get("ecart", {}).get("etat") for o in objets
+          if o["categorie"] not in ("volumes", "reperes", "plan", "sieges", "siege_modele")]
     resume["etats"] = {k: et.count(k) for k in ("conforme", "à vérifier", "écart")}
     _log(f"terminé en {resume['duree_s']:.0f} s : " + ", ".join(f"{v} {k}" for k, v in resume["etats"].items()))
     return objets, resume
@@ -1692,6 +1711,11 @@ def _nom_obj(s):
 def exporter(objets, resume, out_dir, formats=("obj", "glb")):
     os.makedirs(out_dir, exist_ok=True)
     files = {}
+    modeles = {o["nom"]: o for o in objets if o["categorie"] == "siege_modele"}
+    for o in objets:
+        if o.get("instances") and o["instances"]["modele"] in modeles:
+            o["instances"]["_V"] = modeles[o["instances"]["modele"]]["V"]
+    scene = [o for o in objets if o["categorie"] != "siege_modele"]
     if "obj" in formats:
         with open(os.path.join(out_dir, "modele_propre.mtl"), "w", encoding="utf-8") as f:
             for cat, (r, g, b) in COULEURS.items():
@@ -1700,28 +1724,63 @@ def exporter(objets, resume, out_dir, formats=("obj", "glb")):
             f.write("# vcap : modèle propre du lieu (Depence / Blender), mètres, Z vers le haut\n"
                     "mtllib modele_propre.mtl\n")
             base = 1
-            for o in objets:
+            for o in scene:
                 f.write(f"o {_nom_obj(o['nom'])}\nusemtl {o['categorie']}\n")
                 f.write("".join("v %.4f %.4f %.4f\n" % tuple(p) for p in o["V"]))
                 f.write("".join("f %d %d %d\n" % tuple(t + base) for t in o["F"]))
                 base += len(o["V"])
         files["obj"] = "modele_propre.obj"
+        # siège(s) modèle(s) dans leur repère (à dupliquer dans Blender ou Depence avec sieges.json)
+        for q, o in enumerate(modeles.values()):
+            nom = f"siege_modele_{q + 1}.obj"
+            with open(os.path.join(out_dir, nom), "w", encoding="utf-8") as f:
+                f.write("# vcap : siège modèle, mètres, Z haut ; origine au nez du rang, milieu de la place,\n"
+                        "# X le long du rang, Y vers le dossier\nmtllib modele_propre.mtl\n"
+                        f"o {_nom_obj(o['nom'])}\nusemtl sieges\n")
+                f.write("".join("v %.4f %.4f %.4f\n" % tuple(p) for p in o["V"]))
+                f.write("".join("f %d %d %d\n" % tuple(t + 1) for t in o["F"]))
+            o["fichier"] = nom
+            files[f"siege_modele_{q + 1}"] = nom
+    if modeles:
+        from .siege import instances_json
+        with open(os.path.join(out_dir, "sieges.json"), "w", encoding="utf-8") as f:
+            json.dump(instances_json(objets), f, indent=1, ensure_ascii=False)
+        files["sieges"] = "sieges.json"
     if "glb" in formats:
         try:
             import trimesh
             sc = trimesh.Scene()
-            for o in objets:
-                if not len(o["F"]):
-                    continue
-                g = o["V"][:, [0, 2, 1]] * np.array([1, 1, -1])  # glTF : Y haut
-                col = np.array(list(COULEURS[o["categorie"]]) + [255], np.uint8)
+            C = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1]], float)  # salle -> glTF (Y haut)
+            Ci = np.linalg.inv(C)
+
+            def maillage(V_, F_, cat):
+                g = V_[:, [0, 2, 1]] * np.array([1, 1, -1])  # glTF : Y haut
+                col = np.array(list(COULEURS[cat]) + [255], np.uint8)
                 # un matériau de couleur unie par objet (et pas des couleurs par face, dont la
                 # conversion demande scipy, absent des exécutables)
-                mat = trimesh.visual.material.PBRMaterial(name=o["categorie"], baseColorFactor=col,
+                mat = trimesh.visual.material.PBRMaterial(name=cat, baseColorFactor=col,
                                                           metallicFactor=0.0, roughnessFactor=1.0)
-                m = trimesh.Trimesh(g, o["F"], process=False,
-                                    visual=trimesh.visual.TextureVisuals(material=mat))
-                sc.add_geometry(m, node_name=o["nom"], geom_name=o["nom"])
+                return trimesh.Trimesh(g, F_, process=False, visual=trimesh.visual.TextureVisuals(material=mat))
+
+            geo_sieges = {}
+            for o in scene:
+                if not len(o["F"]):
+                    continue
+                if o.get("instances") and o["instances"]["modele"] in modeles:
+                    # un seul maillage fin par siège modèle, un nœud par place
+                    nm = o["instances"]["modele"]
+                    if nm not in geo_sieges:
+                        mo = modeles[nm]
+                        sc.geometry[nm] = maillage(mo["V"], mo["F"], "sieges")   # sans nœud propre
+                        geo_sieges[nm] = True
+                    parent = sc.graph.base_frame
+                    grp = o["nom"]
+                    sc.graph.update(frame_from=parent, frame_to=grp, matrix=np.eye(4))
+                    for q, M in enumerate(o["instances"]["T"]):
+                        sc.graph.update(frame_from=grp, frame_to=f"{grp} #{q + 1}", matrix=C @ M @ Ci,
+                                        geometry=nm)
+                    continue
+                sc.add_geometry(maillage(o["V"], o["F"], o["categorie"]), node_name=o["nom"], geom_name=o["nom"])
             sc.export(os.path.join(out_dir, "modele_propre.glb"))
             files["glb"] = "modele_propre.glb"
         except Exception as e:
@@ -1747,9 +1806,30 @@ def vue_dessus(objets, resume, px_m=0.05):
     zbuf = np.full((h, w), -np.inf)
     ordre = {"plan": -1, "volumes": 0, "plateformes": 1, "gradins": 2, "allees": 3, "accroches": 4, "reperes": 5}
     for o in sorted(objets, key=lambda o: ordre.get(o["categorie"], 0)):
-        if o["categorie"] == "enveloppe" or not len(o["F"]):
+        if o["categorie"] in ("enveloppe", "siege_modele") or not len(o["F"]):
             continue
         col = np.array(COULEURS[o["categorie"]][::-1], float)
+        if o.get("instances"):   # sièges dupliqués : l'emprise de chaque place
+            Vm = o["instances"]["_V"]
+            x0_, y0_ = Vm[:, 0].min(), Vm[:, 1].min()
+            x1_, y1_, z1_ = Vm[:, 0].max(), Vm[:, 1].max(), Vm[:, 2].max()
+            box = np.array([[x0_, y0_, 0, 1], [x1_, y0_, 0, 1], [x1_, y1_, 0, 1], [x0_, y1_, 0, 1]])
+            for M in o["instances"]["T"]:
+                q = (box @ M.T)[:, :2]
+                pts = np.c_[(q[:, 0] - lo[0]) * s, (hi[1] - q[:, 1]) * s].astype(np.int32)
+                z = M[2, 3] + z1_
+                shade = 0.55 + 0.45 * min(1.0, max(0.0, (z - lo[2]) / max(hi[2] - lo[2], 1e-6) * 2.5))
+                xa, ya = np.clip(pts.min(0), 0, [w - 1, h - 1])
+                xb, yb = np.clip(pts.max(0) + 1, 1, [w, h])
+                if xb <= xa or yb <= ya:
+                    continue
+                m = np.zeros((yb - ya, xb - xa), np.uint8)
+                cv2.fillConvexPoly(m, pts - [xa, ya], 1)
+                zb = zbuf[ya:yb, xa:xb]
+                sel = (m > 0) & (z >= zb)
+                img[ya:yb, xa:xb][sel] = (col * shade).astype(np.uint8)
+                zb[sel] = z
+            continue
         T = o["V"][o["F"]]
         n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
         upf = n[:, 2] > 1e-9
@@ -1810,8 +1890,13 @@ def resume_court(res):
         reperes=res.get("reperes", []),
         plan=res.get("plan"),
         cotes=res.get("cotes", []), echelle_ecart_pct=res.get("echelle_ecart_pct"),
+        sieges=None if not res.get("sieges") else dict(
+            total=res["sieges"].get("total", 0), modeles=res["sieges"].get("modeles", []),
+            blocs=[{k: v for k, v in b.items() if k != "rangs"} for b in res["sieges"].get("blocs", [])],
+            remarques=res["sieges"].get("remarques", [])),
         objets=[{k: o.get(k) for k in ("nom", "categorie", "etat", "appui_pct", "ecart_90_cm", "decalage_cm",
-                                       "tolerance_cm")} for o in res["objets"] if o["categorie"] not in ("volumes", "reperes", "plan")])
+                                       "tolerance_cm")} for o in res["objets"]
+                if o["categorie"] not in ("volumes", "reperes", "plan", "sieges", "siege_modele")])
 
 
 def avertissements(res):
@@ -1843,14 +1928,21 @@ def avertissements(res):
             if x["etat"] == "désaccord plan / scan":
                 out.append(f"Plan coté : {x['nom']} à {x['ecart_cm']:+.0f} cm du scan (plan ancien, travaux, "
                            "ou trait mal choisi) : mur gardé à la position du scan, à vérifier au télémètre.")
+    sg = res.get("sieges") or {}
+    for r in sg.get("remarques", []):
+        out.append(f"Sièges : {r}.")
+    vides = sum(b.get("places_vides", 0) for b in sg.get("blocs", []))
+    if vides:
+        out.append(f"Sièges : {vides} place(s) vue(s) sans siège laissée(s) vide(s) (place PMR, siège retiré ?) : "
+                   "à vérifier dans sieges.json.")
     murs = [p["nom"] for p in res["enveloppe"]["parois"] if not p["plan"] and not p.get("remarque")]
     if murs:
         out.append("Modèle propre : " + ", ".join(murs) + " non plan(s) d'après le scan : gardé(s) en maillage scanné.")
     return out
 
 
-def traiter(V, F, dims, pc, out_dir, cls=None, reperes=None, cotes=None, plan=None):
-    objets, res = construire(V, F, dims, pc, cls=cls, reperes=reperes, cotes=cotes, plan=plan)
+def traiter(V, F, dims, pc, out_dir, cls=None, reperes=None, cotes=None, plan=None, sieges=None):
+    objets, res = construire(V, F, dims, pc, cls=cls, reperes=reperes, cotes=cotes, plan=plan, sieges=sieges)
     files = exporter(objets, res, out_dir, pc.get("formats", ("obj", "glb")))
     return files, res
 
@@ -1912,7 +2004,9 @@ def depuis_paquet(paquet, sortie, cfg, dans_paquet=False):
         lu = planm.lire(pcp, os.path.dirname(os.path.abspath(paquet)), os.path.join(sortie, "_plan"))
         _log(f"plan coté {lu['fichier']} ({lu['type']}) : {len(lu['segments'])} traits, calage complet")
         plan = dict(segments=lu["segments"], reglages=pcp, calage="complet")
-    files, res = traiter(V, F, dims, pc, sortie, reperes=m.get("rigging"), cotes=m.get("cotes"), plan=plan)
+    sg = m.get("sieges_modeles") or []
+    files, res = traiter(V, F, dims, pc, sortie, reperes=m.get("rigging"), cotes=m.get("cotes"), plan=plan,
+                         sieges=dict(graines=[g["position"] for g in sg if g.get("position")]) if sg else None)
     pr = res.get("plan") or {}
     if pr.get("correction") and pr.get("calage") == "complet" and abs(pr["correction"]["echelle"] - 1) > 0.002:
         _log(f"plan : le scan diffère de {100 * (pr['correction']['echelle'] - 1):+.2f} % du plan. Le modèle propre "

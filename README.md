@@ -42,6 +42,16 @@ copie de l'app, dans un autre lieu, ne peut ni envoyer à votre ordinateur ni li
 Débit : environ 15 ko par image, une image par seconde (~0,1 Mbit/s en montée). Réglages :
 `apercu_direct` de capture_defaults.json. Chaque session est gardée sur l'ordinateur dans
 `~/VenueCapture/apercu_direct/` (vignettes des photos, PLY à l'arrêt).
+## Nouveautés de la 0.10 (siège modèle : un siège scanné de près, dupliqué partout)
+
+- Passe **« Siège modèle »** : touchez l'assise d'un siège représentatif (en bout de rang si
+  possible), puis faites-en trois tours de près (moins de 1,8 m) : accroupi, debout, bras levé.
+  Les anneaux verts montrent les secteurs faits ; un tour est fait à la moitié des secteurs.
+- Cote au télémètre **« Entraxe »** : du bord d'un siège au même bord d'un siège éloigné du même
+  rang (10 places ou plus).
+- Le traitement (vcap ≥ 0.12.0) densifie la zone du siège au voxel de 2 mm, le maille finement,
+  trouve l'entraxe et la position des sièges rang par rang sur chaque gradin, et le pose sur
+  chaque place (glb à instances, `sieges.json`, `siege_modele_1.obj`).
 
 ## Nouveautés de la 0.9 (points de vigilance : savoir où le maillage va souffrir)
 
@@ -248,6 +258,9 @@ Les réglages utilisés sont recopiés dans chaque `capture.json`.
 | `UI/` | écrans (accueil, capture, bilan) |
 
 ## Limites connues
+
+- Siège modèle (0.10) : un seul type de siège par bloc ; places vides et sièges supposés à
+  vérifier dans le rapport ; essayé sur une arène de synthèse seulement.
 - Compilé (Xcode 26.6) mais pas encore essayé sur un iPhone.
 - Points de vigilance (0.9) : seuils réglés sur des images et des lieux de synthèse ; un pont en
   treillis serré (membrures à 30 cm) est vu comme du relief, pas comme un élément fin ; la
