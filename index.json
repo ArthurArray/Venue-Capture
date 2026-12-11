@@ -1,0 +1,30 @@
+{
+  "version": "v1",
+  "blocklist": [],
+  "data": [
+    {
+      "schema_version": "1.0.0",
+      "id": "ledwall_extension",
+      "name": "LED Wall - Agrandissement d'espace",
+      "tagline": "Trompe-l'oeil LED : prolonger une salle derriere le mur du fond",
+      "version": "0.11.0",
+      "type": "add-on",
+      "maintainer": "Outil Ledwall (prototype)",
+      "license": [
+        "SPDX:GPL-3.0-or-later"
+      ],
+      "blender_version_min": "4.2.0",
+      "permissions": {
+        "files": "Lecture de la photo, ecriture du contenu LED et des exports"
+      },
+      "tags": [
+        "Camera",
+        "Render",
+        "Scene"
+      ],
+      "archive_url": "./ledwall_extension-0.11.0.zip",
+      "archive_size": 48995,
+      "archive_hash": "sha256:460b326ed4f1b45f6ea6f26071e001a02315ed4bcf1f3e9c1d32035d8a4f67ca"
+    }
+  ]
+}
