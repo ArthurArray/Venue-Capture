@@ -1,7 +1,6 @@
 # Venue Capture (traitement) : exécutables autonomes pour Mac Apple Silicon et Windows x64.
 # Chaque build vérifie l'exécutable (bibliothèques + mini-alignement COLMAP) avant publication.
-# Les zips sont dans les artefacts du run (onglet Actions). Sur main, « Publier une release »
-# les publie ensuite dans la release desktop-v<version> (une seule fois par version).
+# Sur main, « Publier une release » publie ensuite les zips dans la release desktop-v<version> (une seule fois par version).
 name: Build bureau (Mac, Windows)
 
 on:
@@ -93,8 +92,17 @@ jobs:
           cp packaging/LISEZMOI.txt ../livraison/
           ls -la ../livraison
 
-      - uses: actions/upload-artifact@v4
+      # Sur main seulement : fichiers à publier gardés dans le cache Actions (pas dans les
+      # artefacts, dont le quota de stockage bloquait la CI) ; « Publier une release » les reprend.
+      - name: Fichiers à publier (main)
+        if: github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/publication"
+          cp "$GITHUB_WORKSPACE"/livraison/*.zip "$GITHUB_WORKSPACE/publication/"
+          ls -la "$GITHUB_WORKSPACE/publication"
+      - uses: actions/cache/save@v4
+        if: github.ref == 'refs/heads/main'
         with:
-          retention-days: 14
-          name: VenueCapture-${{ matrix.nom }}
-          path: livraison/*.zip
+          path: publication
+          key: publication-bureau-${{ matrix.nom }}-${{ github.sha }}
+          enableCrossOsArchive: true

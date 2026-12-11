@@ -1,7 +1,8 @@
 # Après un build réussi sur main : publie une GitHub Release (tag <composant>-v<version>) avec
 # les fichiers du build, si cette version n'a pas encore de release. Une release existante
-# n'est JAMAIS remplacée ni modifiée : les anciennes versions restent téléchargeables à vie
-# (les artefacts Actions, eux, expirent après 90 jours).
+# n'est JAMAIS remplacée ni modifiée : les anciennes versions restent téléchargeables à vie.
+# Les fichiers viennent du cache Actions (clé publication-<composant>-<commit>), écrit par le
+# build sur main : depuis le 11/12/2026, plus d'artefacts Actions (quota de stockage du compte).
 name: Publier une release
 
 on:
@@ -47,14 +48,25 @@ jobs:
         run: |
           echo "::notice::${{ steps.c.outputs.tag }} existe déjà : rien n'est publié ni remplacé."
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/cache/restore@v4
         if: steps.c.outputs.deja_publiee == 'false'
         with:
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ github.token }}
-          pattern: ${{ steps.c.outputs.artefacts }}
-          merge-multiple: true
-          path: livraison
+          path: publication
+          key: publication-${{ steps.c.outputs.cache1 }}-${{ github.event.workflow_run.head_sha }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+
+      - uses: actions/cache/restore@v4
+        if: steps.c.outputs.deja_publiee == 'false' && steps.c.outputs.cache2 != ''
+        with:
+          path: publication
+          key: publication-${{ steps.c.outputs.cache2 }}-${{ github.event.workflow_run.head_sha }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+
+      - name: Fichiers
+        if: steps.c.outputs.deja_publiee == 'false'
+        run: mkdir -p livraison && cp publication/* livraison/
 
       - name: Contrôle des fichiers
         if: steps.c.outputs.deja_publiee == 'false'

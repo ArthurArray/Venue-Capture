@@ -48,6 +48,8 @@ on publie 0.11.1 = code de 0.10.0.
 - **Publier une release** (après chaque build réussi sur main) : crée la release d'une version
   qui n'en a pas ; si le tag existe, ne fait rien. Ne publie que des fichiers qui portent le bon
   numéro.
-- Les artefacts de l'onglet *Actions* expirent après 90 jours ; les releases, non.
+- Les builds ne laissent plus d'artefacts dans l'onglet *Actions* (quota de stockage) : les
+  fichiers de main passent par le cache Actions (quelques jours) puis restent à vie dans les
+  releases. Une PR compile sans rien garder : pour essayer une version, installer sa release.
 - Anciennes versions d'avant ce système : zips gardés dans les fichiers du projet Claude
   (`ledwall/`), et historique complet dans `journaux/archive-2026-12-09.md`.

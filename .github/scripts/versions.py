@@ -71,7 +71,8 @@ class Composant:
     journal: str
     tag: str | None = None         # préfixe de tag de release (None : pas de release à part)
     workflow: str | None = None    # nom du workflow de build qui produit les fichiers
-    artefacts: str | None = None   # motif des artefacts de ce workflow à publier
+    caches: str | None = None      # clés (sans le commit) des fichiers à publier, gardés dans le
+                                   # cache Actions par le workflow de build sur main
 
     def version(self, ref: str) -> str | None:
         txt = lire(ref, self.fichier_version)
@@ -83,14 +84,15 @@ COMPOSANTS = [
         "addon", "Add-on Blender (ledwall_extension)",
         "addon/ledwall_extension/blender_manifest.toml", _toml_version,
         ("addon/ledwall_extension/",), "journaux/addon.md",
-        tag="addon-v", workflow="Build add-on Blender", artefacts="ledwall_extension-*"),
+        tag="addon-v", workflow="Build add-on Blender", caches="addon"),
     Composant(
         "bureau", "Application bureau Venue Capture (Mac, Windows)",
         "traitement/venuecapture/packaging_info.py", _py_var("APP_VERSION"),
         ("traitement/vcap/", "traitement/venuecapture/", "traitement/packaging/",
          "traitement/requirements.txt", "traitement/requirements-build.txt"),
         "journaux/traitement.md",
-        tag="desktop-v", workflow="Build bureau (Mac, Windows)", artefacts="VenueCapture-*"),
+        tag="desktop-v", workflow="Build bureau (Mac, Windows)",
+        caches="bureau-mac-arm64,bureau-windows-x64"),
     Composant(
         "vcap", "Moteur de traitement vcap (embarqué dans l'application bureau)",
         "traitement/vcap/__init__.py", _py_var("__version__"),
@@ -99,7 +101,7 @@ COMPOSANTS = [
         "ios", "App iPhone Venue Capture",
         "project.yml", _marketing,
         ("Sources/", "Resources/", "project.yml"), "journaux/app-iphone.md",
-        tag="ios-v", workflow="Build iOS", artefacts="VenueCapture-ipa"),
+        tag="ios-v", workflow="Build iOS", caches="ios"),
 ]
 PAR_CLE = {c.cle: c for c in COMPOSANTS}
 
@@ -184,8 +186,10 @@ def cmd_publier(a) -> int:
     v = c.version("HEAD")
     tag = f"{c.tag}{v}"
     deja = tag in tags_distants()
-    sortie = {"composant": c.cle, "nom": c.nom, "version": v, "tag": tag,
-              "artefacts": c.artefacts, "journal": c.journal, "deja_publiee": str(deja).lower()}
+    cles = (c.caches or "").split(",")
+    sortie = {"composant": c.cle, "nom": c.nom, "version": v, "tag": tag, "journal": c.journal,
+              "cache1": cles[0], "cache2": cles[1] if len(cles) > 1 else "",
+              "deja_publiee": str(deja).lower()}
     for k, val in sortie.items():
         print(f"{k}={val}")
     return 0
