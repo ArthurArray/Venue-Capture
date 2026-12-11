@@ -11,6 +11,25 @@ par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0.
 Règle : toute modification de `Sources/`, `Resources/` ou `project.yml` monte la version (les deux
 fichiers) et ajoute ici, en haut, un titre `## <version> — <date>`. La CI refuse sinon.
 
+## 0.11.0 — 2026-12-11
+- Demande d'Arthur : aperçu du scan en direct sur l'ordinateur, iPhone en 4G ; fonction
+  facultative, l'iPhone garde tout le scan en pleine qualité pour la fin. App iPhone 0.11.0
+  build 17 (0.10.0 est pris par le siège modèle, PR #12) : **aperçu en direct**
+  (`Sources/Live/LiveLink.swift`, `Sources/UI/LiveViews.swift`, réglages `apercu_direct` de
+  capture_defaults.json), désactivé par défaut.
+  - Écran d'accueil : interrupteur, adresse de l'ordinateur (Tailscale 100.x, ou réseau local) et
+    code affichés par l'application bureau ≥ 0.8.0.
+  - Pendant la capture : une image par seconde réduite à 640 px (JPEG 0,5, ~15 ko) avec la pose
+    ARKit, les intrinsèques, 400 points suivis et 1 500 points LiDAR au plus ; une vignette
+    1 024 px de chaque photo prise ; toutes les 2 s les cubes du lieu dont l'état ou les risques
+    ont changé. Une seule requête à la fois, délai 6 s : si le réseau ne suit pas, les images de
+    l'aperçu sont sautées, les vignettes attendent (30 au plus), les cubes non reçus repartent
+    avec l'envoi suivant ; ordinateur relancé → tout est renvoyé. La capture n'en dépend jamais.
+  - Bandeau en haut de l'écran de capture : état de l'aperçu, délai, images et photos envoyées.
+  - Info.plist : HTTP permis vers le réseau local et `*.ts.net` (les adresses IP le sont déjà),
+    message d'accès au réseau local.
+- Non essayé sur un vrai iPhone ni en 4G (compilé par la CI seulement).
+
 ## 0.9.0 — 2026-12-10
 - Demande d'Arthur : le lieu complexe sera le cas principal ; l'app doit « savoir » ce qui posera
   problème au maillage et sur quels points s'attarder. App iPhone 0.9.0 build 15 : **points de

@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Venue Capture — aperçu en direct</title>
+<style>
+  :root { color-scheme: dark; --fond: #0d1016; --panneau: rgba(18, 22, 30, .88); --trait: #2a3242;
+          --texte: #e6e9ef; --doux: #8d96a8; --ok: #3fb950; --faible: #f0883e; --manque: #e5534b;
+          --masque: #a371f7; --uni: #4c8eda; --accent: #f2cc60; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--fond); color: var(--texte);
+               font: 13px/1.4 -apple-system, "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .panneau { position: fixed; background: var(--panneau); border: 1px solid var(--trait);
+             border-radius: 10px; padding: 12px 14px; backdrop-filter: blur(6px); }
+  #infos { top: 12px; left: 12px; width: 300px; }
+  #image { right: 12px; bottom: 12px; width: min(36vw, 480px); padding: 8px; }
+  #image img { width: 100%; display: block; border-radius: 6px; background: #000; min-height: 60px; }
+  #image .legende { color: var(--doux); font-size: 12px; margin-top: 6px; display: flex; justify-content: space-between; }
+  h1 { font-size: 15px; margin: 0 0 2px; font-weight: 600; }
+  .etat { display: flex; align-items: center; gap: 8px; margin: 6px 0 10px; }
+  .pastille { width: 10px; height: 10px; border-radius: 50%; background: var(--doux); flex: none; }
+  .pastille.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .pastille.lent { background: var(--faible); }
+  .pastille.coupe { background: var(--manque); }
+  .chiffres { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; color: var(--doux); }
+  .chiffres b { color: var(--texte); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+  .barre { display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin: 10px 0 4px; background: #222; }
+  .barre span { display: block; height: 100%; }
+  .leg { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--doux); font-size: 12px; }
+  .leg i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  fieldset { border: 0; border-top: 1px solid var(--trait); margin: 10px 0 0; padding: 10px 0 0; }
+  label { display: flex; align-items: center; gap: 6px; margin: 3px 0; cursor: pointer; }
+  select, button { font: inherit; color: var(--texte); background: #1c2230; border: 1px solid var(--trait);
+                   border-radius: 6px; padding: 4px 8px; }
+  button { cursor: pointer; } button:hover { border-color: var(--doux); }
+  .boutons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .modes { display: flex; gap: 4px; margin: 4px 0; }
+  .modes button[aria-pressed="true"] { background: var(--accent); color: #111; border-color: var(--accent); }
+  #attente { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none;
+             color: var(--doux); font-size: 15px; text-align: center; }
+  .aide { color: var(--doux); font-size: 11px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="attente">En attente de l'iPhone…<br><small>Activer « Aperçu en direct » sur l'écran d'accueil de l'app, avec l'adresse et le code de cet ordinateur.</small></div>
+
+<div class="panneau" id="infos">
+  <h1>Aperçu en direct</h1>
+  <div class="etat"><span class="pastille" id="pastille"></span><span id="etatTexte">En attente</span></div>
+  <select id="scene" style="width:100%; display:none"></select>
+  <div class="chiffres" style="margin-top:8px">
+    <span>Photos prises</span><b id="nPhotos">0</b>
+    <span>Images d'aperçu</span><b id="nImages">0</b>
+    <span>Cubes du lieu</span><b id="nCubes">0</b>
+    <span>Points</span><b id="nPoints">0</b>
+    <span>Débit moyen</span><b id="debit">–</b>
+  </div>
+  <div class="barre" id="barre"></div>
+  <div class="leg">
+    <span><i style="background:var(--ok)"></i>couvert <b id="pOk"></b></span>
+    <span><i style="background:var(--faible)"></i>à compléter <b id="pFaible"></b></span>
+    <span><i style="background:var(--manque)"></i>non couvert <b id="pManque"></b></span>
+    <span><i style="background:var(--masque)"></i>masqué</span>
+    <span><i style="background:var(--uni)"></i>uni ou sombre</span>
+  </div>
+  <fieldset>
+    <div class="modes" role="group" aria-label="Couleur des cubes">
+      <button id="mPhoto" aria-pressed="true">Couleurs du lieu</button>
+      <button id="mEtat" aria-pressed="false">Couverture</button>
+    </div>
+    <label><input type="checkbox" id="vCubes" checked> Cubes</label>
+    <label><input type="checkbox" id="vPoints" checked> Points (suivi, LiDAR)</label>
+    <label><input type="checkbox" id="vTrajet" checked> Trajet et photos</label>
+    <label><input type="checkbox" id="vSuivre"> Suivre l'iPhone</label>
+    <label title="Retirer le plafond et la charpente pour voir l'intérieur">Hauteur max
+      <input type="range" id="coupe" min="0" max="1000" value="1000" style="flex:1"> <span id="coupeTxt">–</span></label>
+    <div class="boutons">
+      <button id="recentrer">Recentrer</button>
+      <button id="plyCubes">PLY cubes</button>
+      <button id="plyPoints">PLY points</button>
+    </div>
+    <div class="aide">Glisser : tourner · Maj + glisser ou clic droit : déplacer · Molette : zoom.
+      Aperçu grossier : le modèle précis se calcule à la fin avec toutes les photos.</div>
+  </fieldset>
+</div>
+
+<div class="panneau" id="image" style="display:none">
+  <img id="derniere" alt="Dernière image reçue">
+  <div class="legende"><span id="imgType"></span><span id="imgAge"></span></div>
+</div>
+
+<script>
+"use strict";
+const Q = new URLSearchParams(location.search);
+const CODE = Q.get("code") || "";
+const api = (p, extra = {}) => {
+  const u = new URLSearchParams(extra);
+  if (CODE) u.set("code", CODE);
+  if (sceneId) u.set("scene", sceneId);
+  return p + "?" + u.toString();
+};
+
+// ---------- WebGL ----------
+const canvas = document.getElementById("c");
+const gl = canvas.getContext("webgl2", { antialias: true });
+if (!gl) document.getElementById("attente").textContent = "WebGL 2 indisponible dans ce navigateur.";
+
+function shader(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function programme(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, shader(gl.VERTEX_SHADER, vs)); gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  return p;
+}
+const progPoints = programme(`#version 300 es
+  layout(location=0) in vec3 aPos; layout(location=1) in vec3 aCol; layout(location=2) in float aEtat;
+  uniform mat4 uVue, uProj; uniform float uTaille, uEchelle, uCoupe; uniform int uMode;
+  out vec3 vCol;
+  vec3 palette(float e) {
+    if (e < 0.5) return vec3(.45,.45,.5);       // hors
+    if (e < 1.5) return vec3(.90,.33,.29);      // sombre : pas encore vu
+    if (e < 2.5) return vec3(.94,.53,.24);      // à compléter
+    if (e < 3.5) return vec3(.25,.73,.31);      // couvert
+    if (e < 4.5) return vec3(.64,.44,.97);      // masqué
+    return vec3(.30,.56,.85);                   // uni ou sombre
+  }
+  void main() {
+    vec4 v = uVue * vec4(aPos, 1.0);
+    gl_Position = aPos.y > uCoupe ? vec4(2.0, 2.0, 2.0, 1.0) : uProj * v;
+    gl_PointSize = clamp(uTaille * uEchelle / max(.05, -v.z), 1.5, 80.0);
+    vCol = uMode == 1 ? palette(aEtat) : aCol / 255.0;
+    // léger assombrissement avec la distance, pour la lecture du relief
+    vCol *= mix(1.0, .55, clamp((-v.z - 2.0) / 40.0, 0.0, 1.0));
+  }`, `#version 300 es
+  precision mediump float; in vec3 vCol; out vec4 o;
+  void main() { vec2 d = abs(gl_PointCoord - .5); float b = max(d.x, d.y) > .42 ? .78 : 1.0; o = vec4(vCol * b, 1); }`);
+const progLignes = programme(`#version 300 es
+  layout(location=0) in vec3 aPos; uniform mat4 uVue, uProj; uniform float uTaille;
+  void main() { gl_Position = uProj * uVue * vec4(aPos, 1.0); gl_PointSize = uTaille; }`, `#version 300 es
+  precision mediump float; uniform vec4 uCouleur; out vec4 o; void main() { o = uCouleur; }`);
+
+function tampon(attribs) {
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const bufs = attribs.map(([loc, n, type, norm]) => {
+    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, type, !!norm, 0, 0); return b;
+  });
+  gl.bindVertexArray(null);
+  return { vao, bufs, n: 0 };
+}
+const T = {
+  cubes: tampon([[0, 3, gl.FLOAT], [1, 3, gl.FLOAT], [2, 1, gl.FLOAT]]),
+  points: tampon([[0, 3, gl.FLOAT], [1, 3, gl.FLOAT], [2, 1, gl.FLOAT]]),
+  trajet: tampon([[0, 3, gl.FLOAT]]),
+  photos: tampon([[0, 3, gl.FLOAT]]),
+  camera: tampon([[0, 3, gl.FLOAT]]),
+  grille: tampon([[0, 3, gl.FLOAT]]),
+};
+function remplir(t, arrays, n) {
+  t.n = n;
+  arrays.forEach((a, i) => { gl.bindBuffer(gl.ARRAY_BUFFER, t.bufs[i]); gl.bufferData(gl.ARRAY_BUFFER, a, gl.DYNAMIC_DRAW); });
+}
+
+// ---------- matrices ----------
+function perspective(fov, asp, n, f) {
+  const t = 1 / Math.tan(fov / 2), m = new Float32Array(16);
+  m[0] = t / asp; m[5] = t; m[10] = (f + n) / (n - f); m[11] = -1; m[14] = 2 * f * n / (n - f); return m;
+}
+function regarder(e, c, up) {
+  const sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
+  const nor = a => { const l = Math.hypot(...a) || 1; return a.map(x => x / l); };
+  const cr = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+  const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+  const z = nor(sub(e, c)), x = nor(cr(up, z)), y = cr(z, x);
+  return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0,
+                           -dot(x, e), -dot(y, e), -dot(z, e), 1]);
+}
+const vue = { cible: [0, 0, 0], yaw: 0.8, pitch: 0.7, dist: 18 };
+function oeil() {
+  const c = Math.cos(vue.pitch);
+  return [vue.cible[0] + vue.dist * c * Math.sin(vue.yaw), vue.cible[1] + vue.dist * Math.sin(vue.pitch),
+          vue.cible[2] + vue.dist * c * Math.cos(vue.yaw)];
+}
+
+// ---------- souris ----------
+let glisse = null;
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+canvas.addEventListener("pointerdown", e => { glisse = { x: e.clientX, y: e.clientY, pan: e.shiftKey || e.button === 2 }; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener("pointerup", () => glisse = null);
+canvas.addEventListener("pointermove", e => {
+  if (!glisse) return;
+  const dx = e.clientX - glisse.x, dy = e.clientY - glisse.y; glisse.x = e.clientX; glisse.y = e.clientY;
+  if (glisse.pan) {
+    const k = vue.dist / canvas.clientHeight * 1.2, s = Math.sin(vue.yaw), c = Math.cos(vue.yaw);
+    vue.cible[0] -= (c * dx) * k; vue.cible[2] -= (-s * dx) * k; vue.cible[1] += dy * k;
+    document.getElementById("vSuivre").checked = false;
+  } else {
+    vue.yaw -= dx * 0.006; vue.pitch = Math.max(-1.4, Math.min(1.5, vue.pitch + dy * 0.006));
+  }
+  dessiner();
+});
+canvas.addEventListener("wheel", e => { e.preventDefault(); vue.dist = Math.max(0.5, Math.min(400, vue.dist * Math.exp(e.deltaY * 0.001))); dessiner(); }, { passive: false });
+
+// ---------- données ----------
+let sceneId = null, rev = 0, mode = 0, centre = false;
+const D = { cubes: grand(), points: grand(), voxel: 0.25, trajet: [], photos: [], derniere: null };
+function grand() { return { cap: 0, n: 0, pos: new Float32Array(0), col: new Float32Array(0), etat: new Float32Array(0) }; }
+function assurer(g, n) {
+  if (n <= g.cap) return;
+  const cap = Math.max(n, g.cap * 2, 4096);
+  const p = new Float32Array(cap * 3), c = new Float32Array(cap * 3), e = new Float32Array(cap);
+  p.set(g.pos); c.set(g.col); e.set(g.etat); g.pos = p; g.col = c; g.etat = e; g.cap = cap;
+}
+function appliquer(g, d, avecEtat) {
+  if (!d || !d.i.length) return false;
+  let m = g.n; for (const i of d.i) if (i + 1 > m) m = i + 1;
+  assurer(g, m); g.n = m;
+  d.i.forEach((i, j) => {
+    g.pos.set(d.p.slice(j * 3, j * 3 + 3), i * 3);
+    g.col.set(d.c.slice(j * 3, j * 3 + 3), i * 3);
+    g.etat[i] = avecEtat ? (d.e[j] < 0 ? 0 : d.e[j]) : 6;
+  });
+  return true;
+}
+function construireGrille(y) {
+  const a = []; const R = 30;
+  for (let i = -R; i <= R; i += 2) { a.push(i, y, -R, i, y, R, -R, y, i, R, y, i); }
+  remplir(T.grille, [new Float32Array(a)], a.length / 3);
+}
+function frustum(p) {
+  if (!p) return;
+  const T4 = p.pose, s = 0.6, K = p.K || [1000, 1000, 500, 400], t = p.taille || [1000, 800];
+  const pt = (u, v, z) => {
+    const x = (u - K[2]) / K[0] * z, y = -(v - K[3]) / K[1] * z, zz = -z;
+    return [0, 1, 2].map(r => T4[r][0] * x + T4[r][1] * y + T4[r][2] * zz + T4[r][3]);
+  };
+  const o = pt(K[2], K[3], 0), c = [pt(0, 0, s), pt(t[0], 0, s), pt(t[0], t[1], s), pt(0, t[1], s)];
+  const a = [];
+  for (let i = 0; i < 4; i++) a.push(...o, ...c[i], ...c[i], ...c[(i + 1) % 4]);
+  remplir(T.camera, [new Float32Array(a)], a.length / 3);
+}
+
+async function sonder() {
+  try {
+    const r = await fetch(api("/api/etat", { depuis: rev }), { cache: "no-store" });
+    if (r.status === 401) { etat("coupe", "Code manquant : ouvrir la page avec ?code=…"); return; }
+    const d = await r.json();
+    if (d.attente) { etat("", "En attente de l'iPhone"); return; }
+    document.getElementById("attente").style.display = "none";
+    document.getElementById("image").style.display = "";
+    if (d.rev < rev) { rev = 0; D.cubes = grand(); D.points = grand(); return; }  // serveur relancé
+    rev = d.rev; D.voxel = d.voxel_m || D.voxel;
+    let change = appliquer(D.cubes, d.cubes, true);
+    if (change) remplir(T.cubes, [D.cubes.pos.subarray(0, D.cubes.n * 3), D.cubes.col.subarray(0, D.cubes.n * 3), D.cubes.etat.subarray(0, D.cubes.n)], D.cubes.n);
+    if (appliquer(D.points, d.points, false)) {
+      remplir(T.points, [D.points.pos.subarray(0, D.points.n * 3), D.points.col.subarray(0, D.points.n * 3), D.points.etat.subarray(0, D.points.n)], D.points.n);
+      change = true;
+    }
+    D.trajet = d.trajet || []; D.photos = d.photos || [];
+    remplir(T.trajet, [new Float32Array(D.trajet.flatMap(p => p.slice(0, 3)))], D.trajet.length);
+    remplir(T.photos, [new Float32Array(D.photos.flatMap(p => p.pos))], D.photos.length);
+    const res = d.resume; afficher(res);
+    if (res.derniere) frustum(res.derniere);
+    if (!centre && (D.cubes.n || D.trajet.length)) { recentrer(); centre = true; }
+    if (document.getElementById("vSuivre").checked && D.trajet.length) {
+      const p = D.trajet[D.trajet.length - 1]; vue.cible = [p[0], p[1], p[2]];
+    }
+    dessiner();
+  } catch (e) {
+    etat("coupe", "Serveur injoignable");
+  }
+}
+let derniereImage = -1;
+function afficher(r) {
+  const age = r.dernier_paquet_s;
+  if (age == null) etat("", "En attente");
+  else if (age < 4) etat("ok", "iPhone connecté");
+  else if (age < 15) etat("lent", `Dernier envoi il y a ${Math.round(age)} s`);
+  else etat("coupe", `Rien reçu depuis ${Math.round(age)} s (réseau ?)`);
+  const f = n => n.toLocaleString("fr-FR");
+  document.getElementById("nPhotos").textContent = f(r.photos);
+  document.getElementById("nImages").textContent = f(r.images);
+  document.getElementById("nCubes").textContent = f(r.cubes);
+  document.getElementById("nPoints").textContent = f(r.points);
+  document.getElementById("debit").textContent = `${r.debit_ko_s} ko/s`;
+  const e = r.etats || {}, tot = Math.max(1, r.cubes);
+  const parts = [["ok", "--ok"], ["faible", "--faible"], ["sombre", "--manque"], ["masque", "--masque"], ["lisse", "--uni"]];
+  document.getElementById("barre").innerHTML = parts.map(([k, c]) => `<span style="width:${100 * (e[k] || 0) / tot}%;background:var(${c})"></span>`).join("");
+  const pc = k => `${Math.round(100 * (e[k] || 0) / tot)} %`;
+  document.getElementById("pOk").textContent = pc("ok");
+  document.getElementById("pFaible").textContent = pc("faible");
+  document.getElementById("pManque").textContent = pc("sombre");
+  const d = r.derniere;
+  if (d && d.n !== derniereImage) {
+    derniereImage = d.n;
+    document.getElementById("derniere").src = api("/api/image", { n: d.n });
+    document.getElementById("imgType").textContent = (d.type === "photo" ? "Photo · " : "Aperçu · ") + (d.passe || "") + (d.suivi_ok === false ? " · suivi AR faible" : "");
+  }
+  if (d) document.getElementById("imgAge").textContent = `il y a ${Math.max(0, Math.round(Date.now() / 1000 - d.recu))} s`;
+}
+function etat(cl, txt) {
+  document.getElementById("pastille").className = "pastille " + cl;
+  document.getElementById("etatTexte").textContent = txt;
+}
+async function scenes() {
+  try {
+    const r = await (await fetch(api("/api/scenes"), { cache: "no-store" })).json();
+    const sel = document.getElementById("scene");
+    const ids = (r.scenes || []).map(s => s.id);
+    sel.style.display = ids.length > 1 ? "" : "none";
+    if (sel.options.length !== ids.length) sel.innerHTML = ids.map(i => `<option>${i.replace(/</g, "&lt;")}</option>`).join("");
+    if (!sceneId && r.courante) { sceneId = r.courante; }
+    if (sceneId) sel.value = sceneId;
+  } catch (e) { /* hors ligne */ }
+}
+document.getElementById("scene").addEventListener("change", e => {
+  sceneId = e.target.value; rev = 0; D.cubes = grand(); D.points = grand(); centre = false; derniereImage = -1;
+});
+
+function recentrer() {
+  const g = D.cubes.n ? D.cubes : D.points;
+  if (!g.n && !D.trajet.length) return;
+  let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+  const prendre = (x, y, z) => { mn = [Math.min(mn[0], x), Math.min(mn[1], y), Math.min(mn[2], z)]; mx = [Math.max(mx[0], x), Math.max(mx[1], y), Math.max(mx[2], z)]; };
+  for (let i = 0; i < g.n; i += Math.max(1, Math.floor(g.n / 5000))) prendre(g.pos[i * 3], g.pos[i * 3 + 1], g.pos[i * 3 + 2]);
+  for (const p of D.trajet) prendre(p[0], p[1], p[2]);
+  vue.cible = [(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, (mn[2] + mx[2]) / 2];
+  vue.dist = Math.max(4, 1.3 * Math.hypot(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]));
+  construireGrille(mn[1]);
+  bornes = [mn[1], mx[1] + 0.01]; majCoupe();
+  dessiner();
+}
+
+// ---------- dessin ----------
+let enAttente = false, bornes = [0, 50], coupeY = 1e9;
+function majCoupe() {
+  const f = document.getElementById("coupe").value / 1000;
+  coupeY = f >= 1 ? 1e9 : bornes[0] + f * (bornes[1] - bornes[0]);
+  document.getElementById("coupeTxt").textContent = f >= 1 ? "tout" : `${(coupeY - bornes[0]).toFixed(1)} m`;
+  dessiner();
+}
+document.getElementById("coupe").addEventListener("input", majCoupe);
+function dessiner() {
+  if (enAttente || !gl) return; enAttente = true;
+  requestAnimationFrame(() => { enAttente = false; rendu(); });
+}
+function rendu() {
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  gl.viewport(0, 0, w, h);
+  gl.clearColor(0.05, 0.063, 0.086, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  const fov = 55 * Math.PI / 180;
+  const P = perspective(fov, w / h, 0.05, 2000), V = regarder(oeil(), vue.cible, [0, 1, 0]);
+  const echelle = h / (2 * Math.tan(fov / 2));
+
+  gl.useProgram(progPoints);
+  gl.uniformMatrix4fv(gl.getUniformLocation(progPoints, "uVue"), false, V);
+  gl.uniformMatrix4fv(gl.getUniformLocation(progPoints, "uProj"), false, P);
+  gl.uniform1f(gl.getUniformLocation(progPoints, "uEchelle"), echelle);
+  gl.uniform1f(gl.getUniformLocation(progPoints, "uCoupe"), coupeY);
+  if (document.getElementById("vCubes").checked && T.cubes.n) {
+    gl.uniform1i(gl.getUniformLocation(progPoints, "uMode"), mode);
+    gl.uniform1f(gl.getUniformLocation(progPoints, "uTaille"), D.voxel * 0.92);
+    gl.bindVertexArray(T.cubes.vao); gl.drawArrays(gl.POINTS, 0, T.cubes.n);
+  }
+  if (document.getElementById("vPoints").checked && T.points.n) {
+    gl.uniform1i(gl.getUniformLocation(progPoints, "uMode"), 0);
+    gl.uniform1f(gl.getUniformLocation(progPoints, "uTaille"), 0.045);
+    gl.bindVertexArray(T.points.vao); gl.drawArrays(gl.POINTS, 0, T.points.n);
+  }
+  gl.useProgram(progLignes);
+  gl.uniformMatrix4fv(gl.getUniformLocation(progLignes, "uVue"), false, V);
+  gl.uniformMatrix4fv(gl.getUniformLocation(progLignes, "uProj"), false, P);
+  const coul = gl.getUniformLocation(progLignes, "uCouleur"), taille = gl.getUniformLocation(progLignes, "uTaille");
+  if (T.grille.n) { gl.uniform4f(coul, .2, .24, .32, 1); gl.bindVertexArray(T.grille.vao); gl.drawArrays(gl.LINES, 0, T.grille.n); }
+  if (document.getElementById("vTrajet").checked) {
+    if (T.trajet.n > 1) { gl.uniform4f(coul, .95, .8, .38, 1); gl.bindVertexArray(T.trajet.vao); gl.drawArrays(gl.LINE_STRIP, 0, T.trajet.n); }
+    if (T.photos.n) { gl.uniform1f(taille, 6 * (window.devicePixelRatio || 1)); gl.uniform4f(coul, .35, .85, 1, 1); gl.bindVertexArray(T.photos.vao); gl.drawArrays(gl.POINTS, 0, T.photos.n); }
+  }
+  if (T.camera.n) { gl.disable(gl.DEPTH_TEST); gl.uniform4f(coul, 1, 1, 1, 1); gl.bindVertexArray(T.camera.vao); gl.drawArrays(gl.LINES, 0, T.camera.n); }
+  gl.bindVertexArray(null);
+}
+
+// ---------- commandes ----------
+function choisirMode(m) {
+  mode = m;
+  document.getElementById("mPhoto").setAttribute("aria-pressed", m === 0);
+  document.getElementById("mEtat").setAttribute("aria-pressed", m === 1);
+  dessiner();
+}
+document.getElementById("mPhoto").onclick = () => choisirMode(0);
+document.getElementById("mEtat").onclick = () => choisirMode(1);
+for (const id of ["vCubes", "vPoints", "vTrajet", "vSuivre"]) document.getElementById(id).onchange = dessiner;
+document.getElementById("recentrer").onclick = recentrer;
+document.getElementById("plyCubes").onclick = () => location.href = api("/api/ply", { quoi: "cubes" });
+document.getElementById("plyPoints").onclick = () => location.href = api("/api/ply", { quoi: "points" });
+window.addEventListener("resize", dessiner);
+window.addEventListener("keydown", e => { if (e.key === "c") choisirMode(1 - mode); if (e.key === "r") recentrer(); });
+
+async function boucle() { await scenes(); await sonder(); setTimeout(boucle, 800); }
+boucle();
+</script>
+</body>
+</html>

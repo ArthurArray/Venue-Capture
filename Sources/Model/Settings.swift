@@ -144,6 +144,26 @@ struct CaptureSettings: Codable {
     var niveaux: Niveaux
     var lieu_complexe: LieuComplexe
     var vigilance: Vigilance
+    var apercu_direct: ApercuDirect
+
+    /// Aperçu en direct sur un ordinateur (app ≥ 0.11.0), facultatif et désactivé par défaut.
+    /// La capture complète reste sur l'iPhone ; seul un aperçu allégé part sur le réseau.
+    /// L'adresse et le code saisis sur l'écran d'accueil remplacent adresse et code.
+    struct ApercuDirect: Codable {
+        var actif: Bool
+        var adresse: String
+        var code: String
+        var port_defaut: Int
+        var images_par_s: Double
+        var largeur_image_px: Int
+        var largeur_photo_px: Int
+        var qualite_jpeg: Double
+        var points_ar_max: Int
+        var points_lidar_max: Int
+        var voxels_toutes_les_s: Double
+        var delai_max_s: Double
+        var photos_en_attente_max: Int
+    }
 
     /// Points de vigilance (app ≥ 0.9.0) : pièges de la photogrammétrie repérés pendant la capture,
     /// exigences renforcées, raccords entre zones, mires repérées, éclairage qui scintille.

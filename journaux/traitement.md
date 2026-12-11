@@ -11,13 +11,35 @@ bureau dans `traitement/venuecapture/packaging_info.py` (`APP_VERSION`)
 | Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, plan_lignes.json, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M2 rév. A (8 mires : n° 1-6 A3 carré 50 mm, n° 7-8 A4 carré 35 mm) | moteur ≥ 0.8.2 ; n° 1-2 = mires A3 de M1 rév. A ; M1 A4 retirée |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.7.1 | embarque le moteur vcap 0.11.0 ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.8.0 | embarque le moteur vcap 0.11.0 ; aperçu en direct (app iPhone ≥ 0.11.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
 
 Règle : toute modification du code du traitement (`traitement/vcap/`, `traitement/venuecapture/`,
 `traitement/packaging/`, `requirements*.txt`) monte la version de l'application bureau, et celle
 du moteur si `traitement/vcap/` change ; ajouter ici, en haut, un titre qui cite les nouveaux
 numéros, par ex. `## bureau 0.6.5 · vcap 0.8.5 — <date>`. La CI refuse sinon (voir CLAUDE.md).
 Mettre à jour le tableau ci-dessus si une compatibilité change.
+
+## bureau 0.8.0 · vcap 0.11.0 — 2026-12-11
+- Demande d'Arthur : voir le scan se construire sur l'ordinateur pendant la capture, comme un
+  scanner dentaire, l'iPhone en 4G et l'ordinateur sur un autre réseau (Wi-Fi ou partage) ;
+  fonction facultative, l'iPhone garde tout le scan en pleine qualité pour la fin.
+- Application bureau 0.8.0 : bouton **Aperçu en direct…** (`venuecapture/direct.py`,
+  `direct_viewer.html`). Serveur HTTP sur le port 8765, protégé par un code de 6 caractères tiré
+  au hasard ; reçoit les paquets de l'app iPhone ≥ 0.11.0 (`VCD1` + JSON + JPEG) ; colore les
+  cubes du lieu avec les images (vue la plus proche et la plus frontale, cubes cachés écartés par
+  un tampon de profondeur 96 × 72) ; points suivis et LiDAR colorés par leur image. Vue 3D dans
+  le navigateur (WebGL, sans dépendance) : couleurs du lieu ou couverture (mêmes couleurs que
+  l'app), trajet, photos, dernière image, hauteur de coupe, suivi de l'iPhone, export PLY.
+  Chaque session est gardée dans `~/VenueCapture/apercu_direct/<date>/` (journal des paquets,
+  vignettes des photos, PLY des cubes et des points à l'arrêt).
+- Réseau : Tailscale (gratuit) sur l'iPhone et l'ordinateur ; la fenêtre affiche l'adresse
+  Tailscale (100.x) et celle du réseau local. Hors exécutable : `python -m venuecapture.direct`.
+- Essai (`tests/direct_test.py`, faux iPhone dans une salle de synthèse 24 × 9 × 32 m, 60 pas) :
+  code exigé, 60/60 paquets reçus, 21 477 cubes, 96 % colorés, 87 % à la bonne couleur (les
+  autres sur les arêtes du damier et les angles), points 100 % ; 13 ko par image 640 × 480,
+  soit environ 0,1 Mbit/s en montée à une image par seconde ; serveur relancé → l'iPhone renvoie
+  tout. Non essayé avec un vrai iPhone ni en 4G.
+- Moteur vcap inchangé (0.11.0).
 
 ## bureau 0.7.1 · vcap 0.11.0 — 2026-12-10
 - Moteur vcap 0.11.0 : le contrôle de fidélité compare les **points de vigilance** de l'app

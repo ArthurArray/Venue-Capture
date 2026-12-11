@@ -1,4 +1,4 @@
-# Venue Capture — app iPhone 0.9.0
+# Venue Capture — app iPhone 0.11.0
 
 Venue Capture regroupe l'app iPhone (ce dépôt) et le traitement sur le media server
 (moteur `vcap`, commande `python -m vcap` ou `python -m venuecapture`). Le paquet produit a
@@ -15,6 +15,25 @@ App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
 - `traitement/` : moteur vcap et application bureau Mac/Windows (workflow « Build bureau »).
 - `addon/` : add-on Blender LED Wall (workflow « Build add-on Blender », zip installable dans
   les artefacts du run).
+
+## Nouveautés de la 0.11 (aperçu en direct sur l'ordinateur, facultatif)
+
+Pendant le scan, l'iPhone peut envoyer un aperçu allégé à l'ordinateur, qui affiche le lieu en 3D
+au fur et à mesure (cubes colorés par les images ou état de couverture, trajet, dernière image).
+L'iPhone garde toujours tout le scan en pleine qualité : le calcul précis se fait à la fin, comme
+avant. Une coupure réseau ne gêne jamais la capture.
+
+1. Installer [Tailscale](https://tailscale.com/download) (gratuit) sur l'iPhone et sur
+   l'ordinateur, connectés au même compte. L'iPhone peut alors être en 4G et l'ordinateur sur
+   n'importe quel Wi-Fi ou partage de connexion, n'importe où.
+2. Application bureau ≥ 0.8.0 : **Aperçu en direct…** affiche le code et l'adresse Tailscale
+   (100.x.y.z) et ouvre la vue 3D dans le navigateur.
+3. App iPhone, écran d'accueil : activer **Aperçu en direct sur ordinateur**, saisir l'adresse et
+   le code, puis lancer la capture. Le bandeau en haut indique l'état de l'envoi.
+
+Débit : environ 15 ko par image, une image par seconde (~0,1 Mbit/s en montée). Réglages :
+`apercu_direct` de capture_defaults.json. Chaque session est gardée sur l'ordinateur dans
+`~/VenueCapture/apercu_direct/` (vignettes des photos, PLY à l'arrêt).
 
 ## Nouveautés de la 0.9 (points de vigilance : savoir où le maillage va souffrir)
 

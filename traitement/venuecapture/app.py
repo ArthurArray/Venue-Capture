@@ -118,6 +118,7 @@ class App:
         self.b_rapport.pack(side="left")
         ttk.Button(b2, text="Modèle propre (Depence)", command=self.modele_propre).pack(side="left", padx=6)
         ttk.Button(b2, text="Ouvrir le dossier du paquet", command=self.ouvrir_sortie).pack(side="left")
+        ttk.Button(b2, text="Aperçu en direct…", command=self.apercu_direct).pack(side="left", padx=(6, 0))
         ttk.Button(b2, text="Mires à imprimer", command=lambda: ouvrir(ressource("impression"))).pack(side="right")
         ttk.Button(b2, text="Vérifier l'installation", command=self.verifier).pack(side="right", padx=6)
         ttk.Button(b2, text="Afficher les réglages", command=self.reglages).pack(side="right")
@@ -585,13 +586,118 @@ class App:
         self.ecrire(f"\nPaquet ouvert : {chemin}\n« Voir le rapport » ou « Modèle propre (Depence) » "
                     "pour l'exploiter ; l'add-on Blender l'importe directement.\n", "ok")
 
+    def apercu_direct(self):
+        if getattr(self, "fen_direct", None) and self.fen_direct.win.winfo_exists():
+            self.fen_direct.win.lift()
+            return
+        self.fen_direct = FenetreDirect(self.root)
+
     def fermer(self):
+        if getattr(self, "fen_direct", None):
+            self.fen_direct.arreter()
         if self.proc:
             if not messagebox.askyesno("Venue Capture", "Un traitement est en cours. L'arrêter et quitter ?"):
                 return
             self.proc.kill()
         self._prefs_ecrire()
         self.root.destroy()
+
+
+class FenetreDirect:
+    """Aperçu en direct du scan (facultatif) : l'iPhone envoie un aperçu allégé pendant la capture."""
+
+    def __init__(self, root):
+        self.srv = None
+        self.win = tk.Toplevel(root)
+        self.win.title("Aperçu en direct du scan")
+        self.win.minsize(520, 340)
+        f = ttk.Frame(self.win, padding=12)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, text="L'iPhone garde tout le scan en pleine qualité ; il envoie en plus un aperçu "
+                          "allégé que cet ordinateur affiche en 3D pendant la capture.",
+                  wraplength=480, foreground="#666").pack(anchor="w")
+        self.infos = tk.StringVar(value="Arrêté.")
+        ttk.Label(f, textvariable=self.infos, font="TkFixedFont", justify="left").pack(anchor="w", pady=10)
+        self.stats = tk.StringVar(value="")
+        ttk.Label(f, textvariable=self.stats, justify="left").pack(anchor="w")
+        b = ttk.Frame(f)
+        b.pack(fill="x", pady=(10, 0))
+        self.b_go = ttk.Button(b, text="Démarrer", command=self.basculer)
+        self.b_go.pack(side="left")
+        ttk.Button(b, text="Ouvrir la vue 3D", command=self.page).pack(side="left", padx=6)
+        ttk.Button(b, text="Dossier de l'aperçu", command=self.dossier).pack(side="left")
+        ttk.Label(f, text="En 4G : installer Tailscale (gratuit) sur l'iPhone et sur cet ordinateur, avec le "
+                          "même compte, puis saisir dans l'app l'adresse Tailscale ci-dessus et le code. "
+                          "Sur le même Wi-Fi, l'adresse du réseau local suffit.",
+                  wraplength=480, foreground="#666").pack(anchor="w", pady=(12, 0))
+        self.win.protocol("WM_DELETE_WINDOW", self.fermer)
+        self.basculer()
+        self.win.after(1000, self.tic)
+
+    def basculer(self):
+        from . import direct
+        if self.srv:
+            fichiers = self.arreter()
+            self.infos.set("Arrêté." + (f"\nÉcrit : {len(fichiers)} fichiers PLY dans le dossier de l'aperçu."
+                                         if fichiers else ""))
+            self.b_go.configure(text="Démarrer")
+            return
+        try:
+            self.srv = direct.Serveur(direct.PORT, None, direct.dossier_session()).demarrer()
+        except OSError as e:
+            self.infos.set(f"Impossible d'ouvrir le port {direct.PORT} : {e}")
+            return
+        lignes = [f"Code à saisir dans l'app :  {self.srv.direct.code}", ""]
+        adr = direct.adresses()
+        for nom, ip in adr:
+            lignes.append(f"Adresse {nom:<13} {ip}")
+        if not any(n == "Tailscale" for n, _ in adr):
+            lignes.append("Tailscale non détecté : nécessaire si l'iPhone est en 4G.")
+        lignes.append(f"Port : {self.srv.port}")
+        self.infos.set("\n".join(lignes))
+        self.b_go.configure(text="Arrêter")
+        self.page()
+
+    def arreter(self):
+        if not self.srv:
+            return []
+        srv, self.srv = self.srv, None
+        try:
+            return srv.arreter()
+        except OSError:
+            return []
+
+    def page(self):
+        if self.srv:
+            import webbrowser
+            webbrowser.open(self.srv.url_locale)
+
+    def dossier(self):
+        if self.srv and self.srv.direct.dossier:
+            ouvrir(self.srv.direct.dossier)
+        else:
+            from . import direct
+            os.makedirs(direct.RACINE, exist_ok=True)
+            ouvrir(direct.RACINE)
+
+    def tic(self):
+        if not self.win.winfo_exists():
+            return
+        if self.srv:
+            d = self.srv.direct
+            with d.lock:
+                s = d.courante.resume() if d.courante else None
+            if s:
+                age = s["dernier_paquet_s"]
+                self.stats.set(f"{s['capture']} · repère {s['repere']} : {s['photos']} photos, {s['images']} images, "
+                               f"{s['cubes']} cubes ; dernier envoi il y a {age:.0f} s, {s['debit_ko_s']} ko/s")
+            else:
+                self.stats.set("En attente de l'iPhone…")
+        self.win.after(1000, self.tic)
+
+    def fermer(self):
+        self.arreter()
+        self.win.destroy()
 
 
 PLAN_DPI = 200  # PDF rendu comme par vcap ([plan] dpi) : les pixels pointés valent pour lui

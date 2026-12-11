@@ -132,6 +132,8 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     @Published var weakLinks: [ZoneLink] = []
     @Published var isolatedZones: [VenueZoneKey] = []
     @Published var miresFound: [Int] = []
+    /// Aperçu en direct sur un ordinateur (app ≥ 0.11.0), nil s'il n'est pas activé.
+    let live: LiveLink?
     private var flickerPrev: (profile: [Float], time: TimeInterval)?
     private var lastFlickerTime: TimeInterval = 0
     private var flickerHistory: [Bool] = []
@@ -149,6 +151,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         self.autoCapture = store.settings.declenchement.auto_par_defaut
         self.venue = VenueCoverage(rules: VenueRules(store.settings))
         self.mires = MireTracker(settings: store.settings)
+        self.live = LiveLink.make(settings: store.settings, captureName: store.venue)
         super.init()
         mires.prepare { [weak self] in self?.miresReady() }
         if venueKind == .complexe { venue.complexRules = store.settings.lieu_complexe }
@@ -288,6 +291,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         surfacesFound = 0
         tourObject = nil
         venue.reset()
+        live?.resetVoxels()
         layout = nil
         venue.layout = nil
         zoneStats = []
@@ -484,8 +488,12 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         if now - lastVenueTime > 1.0 {
             lastVenueTime = now
             refreshVenue()
+            live?.voxels(venue, now: now)
         }
         checkFlicker(frame, now: now)
+        if let l = live, !relocalizing {
+            l.frame(frame, pass: pass, arFrame: store.arFrame, zone: store.zone, trackingOK: trackingOK)
+        }
     }
 
     /// Éclairage qui scintille : deux images successives, téléphone immobile (app ≥ 0.9.0).
@@ -753,6 +761,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
                    peopleMask: peopleMask, object: object) { [weak self] rec in
             guard let self = self else { return }
             self.registerVolumeShot(shotTransform, pass: pass)
+            self.live?.photo(frame, file: rec.file, pass: pass, arFrame: self.store.arFrame, zone: self.store.zone)
             self.frameCameras.append(cam)
             let occ = Array(self.coverages.values)
             for c in self.coverages.values { c.integrate(cam, rules: self.rules, occluders: occ, depth: depthView) }

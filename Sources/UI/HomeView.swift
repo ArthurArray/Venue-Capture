@@ -52,6 +52,8 @@ struct HomeView: View {
                     }
                 }
 
+                LiveSettingsSection(port: library.settings.apercu_direct.port_defaut)
+
                 Section("Version et réglages") {
                     LabeledContent("App", value: "\(AppVersion.name) \(AppVersion.app)")
                     LabeledContent("Format de capture", value: "\(AppVersion.captureFormat)")
