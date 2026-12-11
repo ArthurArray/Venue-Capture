@@ -54,13 +54,21 @@ jobs:
           zip -qry "VenueCapture-${VERSION}-${GITHUB_RUN_NUMBER}.ipa" Payload
           ls -la *.ipa
 
-      - uses: actions/upload-artifact@v4
+      # Sur main seulement : fichiers à publier gardés dans le cache Actions (pas dans les
+      # artefacts, dont le quota de stockage bloquait la CI) ; « Publier une release » les reprend.
+      - name: Fichiers à publier (main)
+        if: github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/publication"
+          cp *.ipa "$GITHUB_WORKSPACE/publication/"
+          ls -la "$GITHUB_WORKSPACE/publication"
+      - uses: actions/cache/save@v4
+        if: github.ref == 'refs/heads/main'
         with:
-          name: VenueCapture-ipa
-          path: "*.ipa"
+          path: publication
+          key: publication-ios-${{ github.sha }}
+          enableCrossOsArchive: true
 
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: build-log
-          path: build.log
+      - name: Journal de compilation (en cas d'échec)
+        if: failure()
+        run: grep -E "error:" build.log | head -50; tail -100 build.log

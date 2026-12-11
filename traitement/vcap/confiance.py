@@ -741,7 +741,42 @@ def accord_app(src_dir, sims, frame, V, cls, area_v):
                           sans_surface_pct=round(float((~has[all_e]).mean() * 100), 1))
     if "ok" in res:
         res["vert_confirme_pct"] = res["ok"]["surface_mesuree_pct"]
+    # points de vigilance (app ≥ 0.9.0) : les cubes que l'app jugeait difficiles l'étaient-ils ?
+    vig = accord_vigilance(rows, etat, has, meas, tot)
+    if vig:
+        res["vigilance"] = vig
     return res
+
+
+RISQUES_APP = (("relief", 1), ("fin", 2), ("repetitif", 4), ("reflet", 8))
+
+
+def accord_vigilance(rows, etat, has, meas, tot, cubes_min=5):
+    """Par risque signalé par l'app (7e colonne de couverture_lieu.json : relief 1, fin 2,
+    motif répété 4, reflet 8) : surface mesurée dans le modèle pour les cubes verts à risque et
+    sans risque, et cubes à risque sans aucune surface. C'est la mesure qui permet de régler
+    les exigences de l'app sur de vrais lieux : si les cubes verts « à risque » sont aussi bien
+    mesurés que les autres, l'exigence suffit ; s'ils le sont moins, elle doit monter."""
+    if not rows or len(rows[0]) < 7:
+        return None
+    rk = np.array([int(r[6]) if len(r) > 6 and r[6] is not None else 0 for r in rows])
+    ok = etat == "ok"
+
+    def mes(sel):
+        sel = sel & has
+        if sel.sum() < cubes_min or tot[sel].sum() <= 0:
+            return None
+        return round(float(meas[sel].sum() / tot[sel].sum() * 100), 1)
+
+    out = dict(sans_risque=dict(cubes=int((rk == 0).sum()), vert_mesure_pct=mes(ok & (rk == 0))))
+    for nom, bit in RISQUES_APP:
+        r = (rk & bit) > 0
+        if r.sum() < cubes_min:
+            continue
+        out[nom] = dict(cubes=int(r.sum()), verts=int((r & ok).sum()),
+                        vert_mesure_pct=mes(ok & r), autres_mesure_pct=mes(~ok & r),
+                        sans_surface_pct=round(float((~has[r]).mean() * 100), 1))
+    return out
 
 
 # ---------------------------------------------------------------------------

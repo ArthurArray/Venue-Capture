@@ -339,3 +339,105 @@ struct ComplexPassPanel: View {
         .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
     }
 }
+
+// MARK: Points de vigilance (app ≥ 0.9.0)
+
+private func vigilanceIcon(_ l: VigilanceItem.Level) -> (String, Color) {
+    switch l {
+    case .bloquant: return ("exclamationmark.octagon.fill", .red)
+    case .important: return ("exclamationmark.triangle.fill", .yellow)
+    case .conseil: return ("lightbulb.fill", .white)
+    }
+}
+
+/// Le point de vigilance le plus important, en une ligne ; le toucher ouvre la liste.
+struct VigilanceLine: View {
+    let item: VigilanceItem
+    let more: Int
+    let open: () -> Void
+
+    var body: some View {
+        let icon = vigilanceIcon(item.level)
+        Button(action: open) {
+            HStack(spacing: 6) {
+                Image(systemName: icon.0).foregroundStyle(icon.1)
+                Text(item.title).font(.caption.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                if more > 0 { Text("+\(more)").font(.caption2) }
+                Image(systemName: "chevron.right").font(.caption2)
+            }
+            .foregroundStyle(.white)
+            .padding(6)
+            .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+}
+
+/// Liste des points de vigilance : ce qui posera problème au maillage, et que faire.
+/// « Y aller » fait viser la flèche (passe Compléter ou passes du lieu complexe).
+struct VigilanceSheet: View {
+    @ObservedObject var controller: ARCaptureController
+    @ObservedObject var store: CaptureStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationView {
+            List {
+                Section {
+                    Text("L'app repère pendant le scan ce qui gênera le maillage : relief, éléments fins, sièges identiques, reflets, raccords entre zones, mires, éclairage. Aux endroits difficiles, elle demande plus de photos (points jaunes) et la flèche y passe en priorité.")
+                        .font(.footnote)
+                }
+                if controller.vigilanceItems.isEmpty {
+                    Section { Text("Rien à signaler pour l'instant.").foregroundStyle(.green) }
+                }
+                ForEach(controller.vigilanceItems) { item in
+                    let icon = vigilanceIcon(item.level)
+                    Section {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(alignment: .top) {
+                                Image(systemName: icon.0).foregroundStyle(icon.1 == .white ? .gray : icon.1)
+                                Text(item.title).font(.subheadline.weight(.semibold))
+                            }
+                            Text(item.detail).font(.footnote)
+                            if item.target != nil {
+                                Button(controller.focusItemID == item.id ? "La flèche y conduit (toucher pour arrêter)" : "Y aller") {
+                                    controller.focusItemID = controller.focusItemID == item.id ? nil : item.id
+                                    if controller.focusItemID != nil {
+                                        if !controller.pass.isComplexWalk { controller.pass = .completer }
+                                        dismiss()
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                        }
+                    }
+                }
+                Section("Mires repérées par l'iPhone") {
+                    if let why = controller.mires.unavailable {
+                        Text("Reconnaissance indisponible : \(why).").font(.footnote)
+                    } else if controller.miresFound.isEmpty {
+                        Text("Aucune pour l'instant : passez à 1-2 m de chaque mire.").font(.footnote)
+                    } else {
+                        ForEach(controller.miresFound, id: \.self) { n in
+                            let k = controller.mires.photosPerMire[n] ?? 0
+                            HStack {
+                                Text("Mire n° \(n)")
+                                Spacer()
+                                Text("\(k) / \(store.settings.mires.photos_min_par_mire) photos")
+                                    .foregroundStyle(k >= store.settings.mires.photos_min_par_mire ? .green : .orange)
+                            }
+                            .font(.footnote)
+                        }
+                        if let d = controller.mires.maxDrift {
+                            Text(String(format: "Plus grande dérive mesurée : %.0f cm (mire n° %ld, après %.0f m)",
+                                        d.meters * 100, d.number, d.path))
+                                .font(.footnote)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Points de vigilance")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fermer") { dismiss() } } }
+        }
+    }
+}

@@ -1,4 +1,4 @@
-# Zip installable de l'add-on Blender (extension ≥ 4.2), dans les artefacts du run. Sur main,
+# Zip installable de l'add-on Blender (extension ≥ 4.2). Sur main,
 # « Publier une release » le publie ensuite dans la release addon-v<version> (une fois par version).
 # Sur main, le zip est aussi publié dans un dépôt d'extensions Blender (branche
 # blender-extensions : index.json + zip) : Blender propose alors la mise à jour tout seul.
@@ -70,7 +70,17 @@ jobs:
           git commit -qm "Add-on ${{ steps.v.outputs.version }} (${GITHUB_SHA::7})"
           git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" blender-extensions
 
-      - uses: actions/upload-artifact@v4
+      # Sur main seulement : fichiers à publier gardés dans le cache Actions (pas dans les
+      # artefacts, dont le quota de stockage bloquait la CI) ; « Publier une release » les reprend.
+      - name: Fichiers à publier (main)
+        if: github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/publication"
+          cp livraison/*.zip "$GITHUB_WORKSPACE/publication/"
+          ls -la "$GITHUB_WORKSPACE/publication"
+      - uses: actions/cache/save@v4
+        if: github.ref == 'refs/heads/main'
         with:
-          name: ledwall_extension-${{ steps.v.outputs.version }}
-          path: livraison/*.zip
+          path: publication
+          key: publication-addon-${{ github.sha }}
+          enableCrossOsArchive: true

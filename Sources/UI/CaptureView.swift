@@ -14,6 +14,7 @@ struct CaptureView: View {
     @State private var showInstructions = true
     @State private var showFinish = false
     @State private var showZones = false
+    @State private var showVigilance = false
     @Environment(\.scenePhase) private var scenePhase
 
     init(store: CaptureStore) {
@@ -57,6 +58,9 @@ struct CaptureView: View {
         .sheet(isPresented: $showZones) {
             ZoneSheet(store: store, controller: controller)
         }
+        .sheet(isPresented: $showVigilance) {
+            VigilanceSheet(controller: controller, store: store)
+        }
     }
 
     // MARK: Haut : passes et consigne
@@ -94,6 +98,11 @@ struct CaptureView: View {
                 Spacer()
                 Image(systemName: controller.trackingOK ? "location.fill" : "location.slash")
                     .foregroundStyle(controller.trackingOK ? .green : .orange)
+                Button { showVigilance = true } label: {
+                    Label("\(controller.vigilanceItems.count)", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(controller.vigilanceItems.contains { $0.level < .conseil } ? .yellow : .white)
+                }
                 Button {
                     controller.setExposureLocked(!controller.exposureLocked)
                 } label: {
@@ -129,6 +138,7 @@ struct CaptureView: View {
                     legend(.green, "couvert")
                     legend(.purple, "masqué")
                     legend(.blue, "uni ou sombre")
+                    legend(.yellow, "vigilance")
                 }
                 .font(.caption2)
             }
@@ -179,6 +189,9 @@ struct CaptureView: View {
     // MARK: Progression
 
     @ViewBuilder private var progressPanel: some View {
+        if let first = controller.vigilanceItems.first, first.level < .conseil || controller.pass == .preparation {
+            VigilanceLine(item: first, more: controller.vigilanceItems.count - 1) { showVigilance = true }
+        }
         if controller.pass == .bandes && !controller.room.isDefined {
             Text("Lieu en détail : \(Int(controller.detailProgress * 100)) %")
                 .font(.caption.weight(.bold)).foregroundStyle(.white)

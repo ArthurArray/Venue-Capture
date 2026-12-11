@@ -11,6 +11,36 @@ par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0.
 Règle : toute modification de `Sources/`, `Resources/` ou `project.yml` monte la version (les deux
 fichiers) et ajoute ici, en haut, un titre `## <version> — <date>`. La CI refuse sinon.
 
+## 0.9.0 — 2026-12-10
+- Demande d'Arthur : le lieu complexe sera le cas principal ; l'app doit « savoir » ce qui posera
+  problème au maillage et sur quels points s'attarder. App iPhone 0.9.0 build 15 : **points de
+  vigilance** (`Sources/AR/Vigilance.swift`, réglages `vigilance` de capture_defaults.json).
+  - Risques par cube : **relief** (cube non plan : marches, sièges, arêtes), **élément fin**
+    (cubes voisins alignés : garde-corps, tube, poutre), **motif répété** (autocorrélation de
+    l'image : sièges identiques, bardage) et **reflet** (luminance relative qui change avec
+    l'angle : sol verni, vitres). Un cube à risque n'est vert qu'avec plus de vues (3), plus
+    écartées (15 à 25°), une précision de 1,5 cm pour le relief et une vue à 4 mm/px pour les
+    éléments fins ; il s'affiche en **jaune**, compte double pour la flèche et pour le
+    déclenchement automatique de Compléter.
+  - **Raccords entre zones** (lieu complexe) : photos qui voient à la fois deux zones voisines
+    (blocs côte à côte, niveaux superposés, terrain et bas des tribunes, charpente et tribunes) ;
+    raccord faible sous 6 photos, zones isolées (reliées à rien). « Y aller » conduit la flèche
+    entre les deux zones et l'app déclenche dès que les deux sont dans le cadre.
+  - **Mires reconnues par l'iPhone** (images ARKit des mires M2, `Resources/mires/`) : position,
+    photos par mire, niveaux sans mire, **dérive du suivi** mesurée à chaque nouveau passage
+    devant une mire (après 15 m de marche ; alerte au-delà de 10 cm). Consigne des Tours :
+    commencer et finir chaque tour devant une mire.
+  - **Éclairage qui scintille** (PWM, écrans LED, tubes) : deux images successives, téléphone
+    immobile, bandes qui défilent.
+  - Liste « Points de vigilance » (bouton ⚠︎, ligne en bas de l'écran, bilan de fin) avec ce qu'il
+    faut faire pour chacun ; plafond hors de portée ; sauts du suivi répétés.
+  - capture.json : `venue_coverage.vigilance`, `mires_ar` ; couverture_lieu.json : 7e colonne
+    `risques` (relief 1, fin 2, motif répété 4, reflet 8) ; detail/<photo>.u8 : motif répété.
+    Réglages `mires` : planche M2 (8 mires, DICT_5X5_250).
+  - Essais : `traitement/tests/vigilance_images_test.py` (motif répété et scintillement sur
+    images de synthèse : tous conformes), `traitement/tests/simu_app_vigilance.py` (arène et
+    Zénith). Seuils à vérifier sur un vrai iPhone ; compilé par la CI, pas encore essayé.
+
 ## 0.8.0 — 2026-12-09
 - Demande d'Arthur : un lieu n'est pas toujours une boîte (Zénith : plus de 4 murs, gradin,
   partie en arc de cercle). App iPhone 0.8.0 build 14 : type de lieu « Salle » ou

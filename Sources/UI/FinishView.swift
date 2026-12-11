@@ -22,7 +22,10 @@ struct FinishView: View {
         let led = controller.room.isDefined
         out.append(led ? Check(ok: true, text: "Mur LED désigné")
                        : Check(ok: true, text: "Mur LED : à choisir plus tard (photo face au futur mur, puis champ « Photo maîtresse » de Venue Capture sur le Mac). Sans lui : lieu entier seulement.", info: true))
-        let minScale = s.mires.photos_min_par_mire * s.mires.mires.count
+        // mires : celles que l'iPhone a reconnues, sinon 2 en salle et toute la planche en lieu complexe
+        let nMires = !controller.miresFound.isEmpty ? controller.miresFound.count
+            : (store.venueKind == .complexe ? s.mires.mires.count : min(2, s.mires.mires.count))
+        let minScale = s.mires.photos_min_par_mire * nMires
         out.append(Check(ok: store.count(.echelle) >= minScale,
                          text: "Échelle : \(store.count(.echelle)) / \(minScale) photos de mires"))
         if led || store.count(.maitresse) > 0 {
@@ -58,6 +61,9 @@ struct FinishView: View {
             for p in [CapturePass.tours, .escaliers, .charpente] where store.count(p) == 0 {
                 out.append(Check(ok: false, text: "Passe « \(p.title) » : aucune photo"))
             }
+            if controller.weakLinks.isEmpty && controller.isolatedZones.isEmpty && controller.zoneStats.count >= 2 {
+                out.append(Check(ok: true, text: "Raccords entre zones suffisants"))
+            }
         }
         // confiance : ce que le traitement pourra vraiment mesurer
         let target = s.modele.precision_cible_mm
@@ -80,6 +86,7 @@ struct FinishView: View {
                              text: "Reprise : \(vs.redoOk) / \(vs.redoTotal) cubes refaits (\(controller.repriseZones) zones signalées par le traitement)"))
         }
         let ready = vs.progress >= goal && vs.precisionOkPct >= goal && vs.lissePct * 100 <= s.modele.lisse_alerte_pct
+            && !controller.vigilanceItems.contains { $0.level == .bloquant }
         out.insert(Check(ok: ready, text: ready
                          ? "Prêt pour Depence : le lieu est couvert et mesurable à la précision voulue. Le contrôle final se fait au traitement (rapport « Fidélité du modèle »)."
                          : "Pas encore prêt pour Depence : voir les lignes orange ci-dessous."), at: 0)
@@ -108,6 +115,16 @@ struct FinishView: View {
             out.append(Check(ok: true, text: "Aucune cote au télémètre : prenez-en au moins une longue (terrain, salle) "
                              + "et le giron et la contremarche de chaque gradin, pour un modèle Depence vérifié.",
                              info: true))
+        }
+        // points de vigilance (app ≥ 0.9.0) : bloquants et importants
+        for item in controller.vigilanceItems where item.level < .conseil {
+            out.append(Check(ok: false, text: "Vigilance : " + item.title))
+        }
+        let vs2 = controller.venueSummary
+        let riskTotal = vs2.riskTotal.reduce(0, +)
+        if riskTotal > 0 {
+            out.append(Check(ok: vs2.vigilanceLeft == 0,
+                             text: "Points difficiles (relief, fins, motifs répétés, reflets) : \(vs2.vigilanceLeft) cubes encore jaunes"))
         }
         return out
     }

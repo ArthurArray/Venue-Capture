@@ -122,6 +122,25 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     private var detailByFile: [String: DetailGrid] = [:]
     /// Apport des dernières photos (points de couverture gagnés), pour estimer ce qu'il reste.
     private var recentGains: [Double] = []
+    // Points de vigilance (app ≥ 0.9.0)
+    /// Mires ChArUco reconnues par l'iPhone : position, photos, dérive du suivi.
+    let mires: MireTracker
+    @Published var vigilanceItems: [VigilanceItem] = []
+    /// Point de vigilance choisi : la flèche y conduit (nil : choix automatique).
+    @Published var focusItemID: String?
+    @Published var flickerDetected = false
+    @Published var weakLinks: [ZoneLink] = []
+    @Published var isolatedZones: [VenueZoneKey] = []
+    @Published var miresFound: [Int] = []
+    private var flickerPrev: (profile: [Float], time: TimeInterval)?
+    private var lastFlickerTime: TimeInterval = 0
+    private var flickerHistory: [Bool] = []
+    private var flickerMaxPct: Float = 0
+    /// Distance marchée dans le repère courant (m), pour juger la dérive entre deux passages.
+    private var pathLength: Float = 0
+    private var started = false
+    private var mireConfigPending = false
+    private var lastVigilanceTime: TimeInterval = 0
 
     init(store: CaptureStore) {
         self.store = store
@@ -129,7 +148,9 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         self.rules = CoverageRules(store.settings)
         self.autoCapture = store.settings.declenchement.auto_par_defaut
         self.venue = VenueCoverage(rules: VenueRules(store.settings))
+        self.mires = MireTracker(settings: store.settings)
         super.init()
+        mires.prepare { [weak self] in self?.miresReady() }
         if venueKind == .complexe { venue.complexRules = store.settings.lieu_complexe }
         store.room = room
         sceneView.session.delegate = self
@@ -178,8 +199,17 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             frameCameras = []
         }
         sceneView.session.run(config)
+        started = true
         UIApplication.shared.isIdleTimerDisabled = true
         refreshRigNodes()
+    }
+
+    /// Images des mires validées par ARKit : la session les cherche désormais (sans redémarrer le suivi).
+    private func miresReady() {
+        guard !mires.referenceImages.isEmpty else { return }
+        if !started { return }   // start() les prendra
+        if relocalizing { mireConfigPending = true; return }
+        sceneView.session.run(makeConfig())
     }
 
     private func makeConfig() -> ARWorldTrackingConfiguration {
@@ -209,6 +239,11 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             if ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) {
                 config.sceneReconstruction = .mesh
             }
+        }
+        // mires ChArUco reconnues comme images (app ≥ 0.9.0) : position, dérive du suivi
+        if !mires.referenceImages.isEmpty {
+            config.detectionImages = mires.referenceImages
+            config.maximumNumberOfTrackedImages = 0
         }
         return config
     }
@@ -261,6 +296,12 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         detailByFile = [:]
         repriseZones = 0
         recentGains = []
+        mires.resetFrame()
+        miresFound = []
+        weakLinks = []
+        isolatedZones = []
+        focusItemID = nil
+        pathLength = 0
         rebuildVolumeState()
         sceneView.session.run(makeConfig(), options: [.resetTracking, .removeExistingAnchors])
         refreshRigNodes()
@@ -335,6 +376,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
 
     private func updateAnchors(_ anchors: [ARAnchor]) {
         guard !relocalizing else { return }
+        for case let img as ARImageAnchor in anchors { handleMire(img) }
         for case let plane as ARPlaneAnchor in anchors {
             anchorsByID[plane.identifier] = plane
             let isNew = coverages[plane.identifier] == nil
@@ -405,6 +447,8 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             let dt = Float(frame.timestamp - prevTime)
             let pp = SIMD3(p.columns.3.x, p.columns.3.y, p.columns.3.z)
             checkTrackingJump(from: pp, dt: dt, now: frame.timestamp)
+            let step = simd_length(cameraPosition - pp)
+            if step < Float(settings.niveaux.saut_suivi_m), !relocalizing { pathLength += step }
             vertSpeed = 0.9 * vertSpeed + 0.1 * abs(cameraPosition.y - pp.y) / dt
             linSpeed = 0.8 * linSpeed + 0.2 * simd_length(cameraPosition - pp) / dt
             angSpeedDeg = 0.8 * angSpeedDeg + 0.2 * Self.angleDeg(p, t) / dt
@@ -441,6 +485,55 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             lastVenueTime = now
             refreshVenue()
         }
+        checkFlicker(frame, now: now)
+    }
+
+    /// Éclairage qui scintille : deux images successives, téléphone immobile (app ≥ 0.9.0).
+    private func checkFlicker(_ frame: ARFrame, now: TimeInterval) {
+        let vg = settings.vigilance
+        guard vg.actif else { return }
+        if let prev = flickerPrev {
+            flickerPrev = nil
+            guard now - prev.time < 0.1, stable, let cur = Flicker.rowProfile(frame.capturedImage) else { return }
+            let r = Flicker.compare(prev.profile, cur)
+            let hit = r.periodic && r.pct >= Float(vg.scintillement_pct)
+            if hit { flickerMaxPct = max(flickerMaxPct, r.pct) }
+            flickerHistory.append(hit)
+            if flickerHistory.count > 10 { flickerHistory.removeFirst() }
+            let was = flickerDetected
+            flickerDetected = flickerHistory.filter { $0 }.count >= 3
+            if flickerDetected && !was {
+                message = "Éclairage qui scintille (bandes qui défilent dans l'image) : les photos auront des bandes de luminosité. Voir « Points de vigilance »."
+            }
+            return
+        }
+        guard stable, now - lastFlickerTime > vg.scintillement_intervalle_s else { return }
+        lastFlickerTime = now
+        if let p = Flicker.rowProfile(frame.capturedImage) { flickerPrev = (p, now) }
+    }
+
+    /// Mire reconnue par ARKit : premier passage, ou nouveau passage qui mesure la dérive du suivi.
+    private func handleMire(_ a: ARImageAnchor) {
+        guard let num = MireTracker.number(a.referenceImage.name) else { return }
+        let p = SIMD3(a.transform.columns.3.x, a.transform.columns.3.y, a.transform.columns.3.z)
+        let ev = mires.observe(num, at: p, path: pathLength, frame: store.arFrame, photos: store.photos.count,
+                               now: prevTime)
+        // l'ancre est retirée : ARKit pourra reconnaître la mire au prochain passage
+        sceneView.session.remove(anchor: a)
+        switch ev {
+        case .none:
+            return
+        case .first(let n):
+            miresFound = mires.first.keys.sorted()
+            message = "Mire n° \(n) repérée. Photographiez-la de près (passe Échelle) et repassez devant à la fin de chaque tour : l'app mesure ainsi la dérive du suivi."
+        case .loop(let n, let d, let walked):
+            if d > Float(settings.vigilance.derive_alerte_m) {
+                message = String(format: "Dérive du suivi : la mire n° %ld est vue %.0f cm plus loin qu'au premier passage (après %.0f m de marche). Le traitement recale tout sur les mires, mais la carte de couverture est décalée d'autant : faites des tours plus courts, refermés sur une mire.", n, d * 100, walked)
+            } else {
+                message = String(format: "Tour refermé sur la mire n° %ld : dérive %.0f cm après %.0f m, très bien.", n, d * 100, walked)
+            }
+        }
+        store.miresInfo = mires.export()
     }
 
     /// Saut du suivi AR (app ≥ 0.6.0) : déplacement impossible à pied entre deux images.
@@ -471,6 +564,10 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             rebuildCoverage()
             refreshRigNodes()
             message = "Recalé : la couverture de la capture précédente est restaurée."
+            if mireConfigPending {
+                mireConfigPending = false
+                sceneView.session.run(makeConfig())
+            }
         }
     }
 
@@ -536,7 +633,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         }
         if pass == .completer {
             let m = settings.modele
-            guard aimGain >= m.gain_min_voxels else { return false }
+            guard aimGain >= m.gain_min_voxels || linkShotReady(camera) else { return false }
             guard let last = lastShotTransform else { return true }
             return Self.distance(last, camera.transform) >= Float(m.pas_min_m)
                 || Self.angleDeg(last, camera.transform) >= Float(m.angle_min_deg)
@@ -666,6 +763,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             }
             self.venue.integrate(cam, lidar: depthView, lidarTolerance: self.rules.occlusionTolerance,
                                  photo: self.store.photos.count - 1, detail: detail)
+            self.mires.countPhoto(cam)
             self.recentGains.append(Double(self.venueScore() - before))
             if self.recentGains.count > 15 { self.recentGains.removeFirst() }
             self.aimGain = 0
@@ -1077,11 +1175,17 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             updateLayout()
             venue.reclassify()
             lastReclassify = lastVenueTime
-        } else if venueKind == .complexe, lastVenueTime - lastReclassify > 5 {
-            // pourtour et niveaux bougent au fil de la découverte du lieu
-            updateLayout()
+        } else if lastVenueTime - lastReclassify > 5 {
+            // pourtour et niveaux bougent au fil de la découverte du lieu ; relief et éléments fins
+            // se précisent avec les points (points de vigilance)
+            if venueKind == .complexe { updateLayout() }
             venue.reclassify()
             lastReclassify = lastVenueTime
+            if venueKind == .complexe {
+                let links = venue.zoneLinks(present: venue.zoneStats().filter { $0.total >= 30 }.map { $0.key })
+                weakLinks = links.weak
+                isolatedZones = links.isolated
+            }
         }
         let s = venue.summary()
         venueSummary = s
@@ -1093,9 +1197,15 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             if let f = focusZone, !zoneStats.contains(where: { $0.key == f }) { focusZone = nil }
             ringRows = computeRingRows()
         }
-        if let target = venue.nextTarget(from: cameraPosition, cell: Float(max(0.5, m.cible_cellule_m)), zone: focusZone),
+        if lastVenueTime - lastVigilanceTime > 3 || vigilanceItems.isEmpty {
+            lastVigilanceTime = lastVenueTime
+            vigilanceItems = computeVigilance(summary: s)
+            if let f = focusItemID, !vigilanceItems.contains(where: { $0.id == f && $0.target != nil }) { focusItemID = nil }
+        }
+        let focusTarget = focusItemID.flatMap { f in vigilanceItems.first { $0.id == f }?.target }
+        if let p = focusTarget ?? venue.nextTarget(from: cameraPosition, cell: Float(max(0.5, m.cible_cellule_m)),
+                                                   zone: focusZone).map({ $0.0 }),
            let cam = latestCamera {
-            let p = target.0
             targetXZ = SIMD2(p.x, p.z)
             let t = cam.transform
             var fwd = -SIMD3(t.columns.2.x, 0, t.columns.2.z)
@@ -1142,7 +1252,9 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             "par_zone": zoneStats.map { z -> [String: Any] in
                 ["nom": z.name, "cubes": z.total, "pct": (z.progress * 1000).rounded() / 10]
             },
+            "vigilance": vigilanceExport(s),
         ]
+        store.miresInfo = mires.export()
         refreshCloud()
     }
 
@@ -1205,8 +1317,10 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             let p = venue.center(k)
             guard simd_length(p - cameraPosition) < maxD else { continue }
             let c: SIMD4<Float>
-            switch venue.state(v) {
+            let st = venue.state(v)
+            switch st {
             case .ok: c = SIMD4(0.16, 0.78, 0.35, 0.55)
+            case .faible where venue.isVigilance(v): c = SIMD4(1.0, 0.93, 0.1, 1.0)
             case .faible: c = SIMD4(1.0, 0.67, 0.0, 0.95)
             case .masque: c = SIMD4(0.67, 0.24, 0.9, 0.95)
             case .lisse: c = SIMD4(0.15, 0.5, 1.0, 0.95)
@@ -1662,5 +1776,144 @@ extension ARCaptureController {
             }
             return "\(pct) Refaites le tour de ce niveau (coursive) face au bloc, puis montez son escalier en visant le long des rangs. Touchez une zone pour que la flèche la vise."
         }
+    }
+}
+
+// MARK: Points de vigilance (app ≥ 0.9.0)
+
+extension ARCaptureController {
+    /// Photo de raccord : la caméra voit à la fois les deux zones du raccord choisi.
+    fileprivate func linkShotReady(_ camera: ARCamera) -> Bool {
+        guard let f = focusItemID, f.hasPrefix("raccord:"),
+              let item = vigilanceItems.first(where: { $0.id == f }), item.target != nil else { return false }
+        let cam = Self.videoCamera(camera)
+        let centers = linkCenters(f)
+        guard centers.count == 2 else { return false }
+        let maxD = Float(settings.modele.distance_max_m) * 1.5
+        for c in centers {
+            guard let p = cam.project(c, margin: 0.05), p.2 <= maxD else { return false }
+        }
+        guard let last = lastShotTransform else { return true }
+        let m = settings.modele
+        return Self.distance(last, camera.transform) >= Float(m.pas_min_m)
+            || Self.angleDeg(last, camera.transform) >= Float(m.angle_min_deg)
+    }
+
+    /// Centres des deux zones d'un raccord (identifiant « raccord:a|b »).
+    fileprivate func linkCenters(_ id: String) -> [SIMD3<Float>] {
+        guard let link = weakLinks.first(where: { linkID($0) == id }) else { return [] }
+        return [link.a, link.b].compactMap { k in zoneStats.first { $0.key == k }?.centroid }
+    }
+
+    fileprivate func linkID(_ l: ZoneLink) -> String {
+        func k(_ z: VenueZoneKey) -> String { "\(z.kind.rawValue).\(z.sector).\(z.level)" }
+        return "raccord:\(k(l.a))|\(k(l.b))"
+    }
+
+    /// Liste des points de vigilance, du plus grave au simple conseil.
+    fileprivate func computeVigilance(summary s: VenueCoverage.Summary) -> [VigilanceItem] {
+        let vg = settings.vigilance
+        guard vg.actif else { return [] }
+        var out: [VigilanceItem] = []
+        if flickerDetected {
+            out.append(VigilanceItem(id: "scintillement", level: .bloquant, title: "Éclairage qui scintille",
+                detail: String(format: "Des bandes de luminosité défilent dans l'image (jusqu'à %.0f %%) : lampes ou écrans LED pilotés en PWM, tubes fluorescents. Les photos auront des bandes, la texture et l'appariement en souffrent. Allumez un éclairage continu (lumière de service), éteignez les écrans, ou verrouillez l'exposition face à une zone éclairée par ces lampes.", flickerMaxPct)))
+        }
+        // zones isolées et raccords faibles (lieu complexe)
+        let names = Dictionary(uniqueKeysWithValues: zoneStats.map { ($0.key, $0) })
+        for z in isolatedZones {
+            guard let st = names[z] else { continue }
+            out.append(VigilanceItem(id: "isole:\(z.kind.rawValue).\(z.sector).\(z.level)", level: .bloquant,
+                title: "\(st.name) n'est reliée à rien",
+                detail: "Aucune série de photos ne la montre avec une zone voisine : le traitement risque d'en faire un morceau à part, mal placé ou absent. Prenez des photos larges qui la montrent avec le terrain ou le bloc d'à côté.",
+                target: st.centroid))
+        }
+        for l in weakLinks.prefix(4) {
+            guard let a = names[l.a], let b = names[l.b] else { continue }
+            out.append(VigilanceItem(id: linkID(l), level: .important,
+                title: "Raccord faible : \(a.name) ↔ \(b.name) (\(l.photos) / \(vg.raccord_photos_min) photos)",
+                detail: "Placez-vous face à la limite entre les deux zones, assez loin pour cadrer les deux à la fois, et faites quelques pas de côté. Touchez ce point : la flèche y conduit et l'app déclenche dès que les deux zones sont dans le cadre (passe Compléter).",
+                target: (a.centroid + b.centroid) / 2))
+        }
+        // mires
+        if mires.enabled {
+            if let why = mires.unavailable {
+                out.append(VigilanceItem(id: "mires-off", level: .conseil, title: "Mires non reconnues par l'iPhone",
+                    detail: "Reconnaissance des mires indisponible (\(why)). Les mires restent utilisées par le traitement : photographiez chacune de près dans la passe Échelle."))
+            } else if mires.ready {
+                if miresFound.isEmpty, store.photos.count >= 20 {
+                    out.append(VigilanceItem(id: "mires-aucune", level: .important, title: "Aucune mire repérée",
+                        detail: "L'iPhone n'a encore reconnu aucune mire. Passez à 1 ou 2 m de chacune, bien éclairée, pendant la passe Échelle : c'est elle qui donne l'échelle et permet de vérifier la dérive."))
+                }
+                let need = settings.mires.photos_min_par_mire
+                let short = miresFound.filter { (mires.photosPerMire[$0] ?? 0) < need }
+                if !short.isEmpty {
+                    out.append(VigilanceItem(id: "mires-photos", level: .important,
+                        title: "Mires peu photographiées : " + short.map { "n° \($0) (\(mires.photosPerMire[$0] ?? 0)/\(need))" }.joined(separator: ", "),
+                        detail: "Chaque mire doit être vue de près par \(need) photos au moins (une de face, deux penchées, trois en tournant autour).",
+                        target: short.first.flatMap { mires.first[$0]?.position }))
+                }
+                if let l = layout, venueKind == .complexe, !miresFound.isEmpty {
+                    let levels = Set(zoneStats.filter { $0.key.kind == .bloc && $0.total >= 30 }.map { $0.key.level })
+                    let mireLevels = Set(miresFound.compactMap { mires.first[$0]?.position.y }.map { y -> Int in
+                        if let f = l.floorY, y < f + 1.0 { return 0 }
+                        return l.level(y)
+                    })
+                    let missing = levels.subtracting(mireLevels).filter { $0 > 0 }.sorted()
+                    if !missing.isEmpty {
+                        out.append(VigilanceItem(id: "mires-niveaux", level: .important,
+                            title: "Sans mire : " + missing.map { l.levelName($0) }.joined(separator: ", "),
+                            detail: "Posez une mire A4 (n° 7 ou 8) sur la coursive de chaque niveau et photographiez-la à moins de 2 m : elle relie ce niveau au reste et vérifie l'échelle là-haut."))
+                    }
+                }
+                if let d = mires.maxDrift, d.meters > Float(vg.derive_alerte_m) {
+                    out.append(VigilanceItem(id: "derive", level: .important,
+                        title: String(format: "Dérive du suivi : %.0f cm (mire n° %ld, après %.0f m)", d.meters * 100, d.number, d.path),
+                        detail: "Le suivi de l'iPhone glisse sur les grands tours. Le traitement recale tout sur les mires, mais la carte de couverture est décalée : faites des tours plus courts (un demi-tour par côté), refermés devant une mire."))
+                }
+            }
+        }
+        // risques par cube : ce qu'il reste à faire
+        let cell = Float(max(0.5, settings.modele.cible_cellule_m))
+        for f in RiskFlags.all {
+            let total = s.riskTotal[f.index], ok = s.riskOk[f.index]
+            guard total - ok >= vg.alerte_cubes_min else { continue }
+            let pct = total > 0 ? Int(Double(ok) / Double(total) * 100) : 0
+            out.append(VigilanceItem(id: "risque:\(f.key)", level: .conseil,
+                title: "\(f.label) : \(total - ok) cubes à compléter (\(pct) % faits)",
+                detail: f.advice,
+                target: venue.nextTarget(from: cameraPosition, cell: cell, risk: f)?.0))
+        }
+        // portée : charpente plus haute que ce que l'app juge mesurable
+        if let fy = venue.floorY, let cy = venue.ceilingY, cy - fy > Float(settings.modele.distance_max_m) {
+            out.append(VigilanceItem(id: "portee", level: .conseil,
+                title: String(format: "Plafond à %.0f m du sol", cy - fy),
+                detail: String(format: "Au-delà de %.0f m, les photos prises du sol ne mesurent pas la charpente : photographiez-la depuis la coursive la plus haute (passe Charpente), en contre-plongée, avec un pas de côté d'1 m.", settings.modele.distance_max_m)))
+        }
+        if trackingJumps >= 3 {
+            out.append(VigilanceItem(id: "sauts", level: .conseil, title: "\(trackingJumps) sauts du suivi",
+                detail: "Le suivi se recale souvent : avancez plus lentement dans les escaliers, gardez dans le champ une zone texturée et éclairée, évitez de filmer un mur uni de près."))
+        }
+        return out.sorted { $0.level < $1.level }
+    }
+
+    /// Points de vigilance pour capture.json.
+    fileprivate func vigilanceExport(_ s: VenueCoverage.Summary) -> [String: Any] {
+        var risques: [String: Any] = [:]
+        for f in RiskFlags.all {
+            risques[f.key] = ["cubes": s.riskTotal[f.index], "modelises": s.riskOk[f.index]]
+        }
+        let names = Dictionary(uniqueKeysWithValues: zoneStats.map { ($0.key, $0.name) })
+        return [
+            "risques": risques,
+            "cubes_a_risque_restants": s.vigilanceLeft,
+            "scintillement": flickerDetected,
+            "scintillement_max_pct": Double((flickerMaxPct * 10).rounded() / 10),
+            "raccords_faibles": weakLinks.map { l -> [String: Any] in
+                ["zones": [names[l.a] ?? "?", names[l.b] ?? "?"], "photos": l.photos]
+            },
+            "zones_isolees": isolatedZones.compactMap { names[$0] },
+            "points": vigilanceItems.map { $0.title },
+        ]
     }
 }
