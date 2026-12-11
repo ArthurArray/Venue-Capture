@@ -215,7 +215,7 @@ struct CaptureView: View {
             RigPanel(store: store, controller: controller)
         } else if controller.pass == .completer {
             CompletePanel(controller: controller, store: store)
-        } else if controller.pass == .tour {
+        } else if controller.pass.isOrbit {
             VenueBadge(controller: controller)
             TourPanel(controller: controller)
         } else if controller.pass == .marche {
@@ -425,17 +425,19 @@ struct RigPanel: View {
                     }
                     .buttonStyle(.borderedProminent)
                 }
-                HStack {
-                    Text("Cote au télémètre").font(.caption)
-                    ForEach(RigPoint.Kind.cotes, id: \.self) { k in
-                        Button(k.label) {
-                            controller.rigKind = k
-                            controller.startRig(); name = controller.rigDraft?.name ?? ""; valeur = ""
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack {
+                        Text("Cote au télémètre").font(.caption)
+                        ForEach(RigPoint.Kind.cotes, id: \.self) { k in
+                            Button(k.label) {
+                                controller.rigKind = k
+                                controller.startRig(); name = controller.rigDraft?.name ?? ""; valeur = ""
+                            }
+                            .buttonStyle(.bordered).font(.caption)
                         }
-                        .buttonStyle(.bordered).font(.caption)
                     }
                 }
-                let reps = store.points.filter { !$0.kind.isCote }
+                let reps = store.points.filter { !$0.kind.isCote && $0.kind != .siege_modele }
                 let cotes = store.points.filter { $0.kind.isCote }
                 Text("\(reps.count) repères : " + reps.map(\.name).joined(separator: ", "))
                     .font(.caption).lineLimit(2)

@@ -98,6 +98,14 @@ struct CaptureSettings: Codable {
         var tour_visee_max_deg: Double
         var tour_distance_min_m: Double
         var tour_distance_max_m: Double
+        // passe « Siège modèle » (≥ 0.10.0) : trois tours de près autour d'un siège
+        var siege_secteurs: Int
+        var siege_secteurs_min: Int
+        var siege_elevation_bas_deg: Double
+        var siege_elevation_haut_deg: Double
+        var siege_visee_max_deg: Double
+        var siege_distance_min_m: Double
+        var siege_distance_max_m: Double
     }
 
     /// Couverture 3D du lieu entier et passe « Compléter le lieu ».

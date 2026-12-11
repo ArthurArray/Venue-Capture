@@ -417,7 +417,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
 
     /// Touche sur l'écran : en préparation, désigne le mur LED.
     func handleTap(at point: CGPoint) {
-        if pass == .tour { selectTourObject(at: point); return }
+        if pass.isOrbit { selectTourObject(at: point); return }
         guard pass == .preparation else { return }
         guard let q = sceneView.raycastQuery(from: point, allowing: .existingPlaneGeometry, alignment: .vertical),
               let hit = sceneView.session.raycast(q).first,
@@ -627,7 +627,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             return Self.distance(last, camera.transform) >= step
                 || Self.angleDeg(last, camera.transform) >= Float(d.angle_liaison_deg)
         }
-        if pass == .tour {
+        if pass.isOrbit {
             guard tourAimOK, let o = tourObject, let k = tourSector, !o.filled.contains(k) else { return false }
             return true
         }
@@ -671,8 +671,9 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             message = "Attendez le recalage sur la capture précédente, ou choisissez « Nouveau repère »."
             return
         }
-        if pass == .tour && tourObject == nil {
-            message = "Touchez d'abord l'objet dont vous allez faire le tour."
+        if pass.isOrbit && tourObject == nil {
+            message = pass == .siege ? "Touchez d'abord le siège modèle (son assise)."
+                : "Touchez d'abord l'objet dont vous allez faire le tour."
             return
         }
         var hit: SIMD3<Float>?
@@ -747,7 +748,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         let peopleMask = peopleSegmentation
             ? (frame.segmentationBuffer ?? sceneView.session.currentFrame?.segmentationBuffer) : nil
         let shotTransform = frame.camera.transform
-        let object = pass == .tour ? tourObject.map { ($0.name, $0.center) } : nil
+        let object = pass.isOrbit ? tourObject.map { ($0.name, $0.center) } : nil
         store.save(frame: frame, pass: pass, surface: surface, quality: quality,
                    depthFrame: lastDepthFrame, aim: aimDistance ?? hit.map { simd_length($0 - self.cameraPosition) },
                    peopleMask: peopleMask, object: object) { [weak self] rec in
@@ -789,6 +790,10 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     private func passChanged() {
+        if let o = tourObject, (o.tiers == 3) != (pass == .siege) {
+            tourObject = nil
+            tourSector = nil
+        }
         if pass != .preparation, store.kindAuto, !store.kindLocked {
             store.kindLocked = true
             store.writeJSON()
@@ -812,6 +817,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         }
         let p = SIMD3(h.worldTransform.columns.3.x, h.worldTransform.columns.3.y, h.worldTransform.columns.3.z)
         let v = settings.volumes
+        if pass == .siege { selectSeat(p); return }
         guard simd_length(p - cameraPosition) <= Float(v.tour_distance_max_m) * 1.5 else {
             message = "Objet trop loin : approchez-vous à moins de \(Int(v.tour_distance_max_m)) m."
             return
@@ -823,10 +829,32 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         refreshTourNodes()
     }
 
+    /// Passe « Siège modèle » : le siège touché devient le centre de trois tours de près, et un
+    /// point « siège modèle » est noté (capture.json) : vcap y densifie le scan et y découpe le siège.
+    private func selectSeat(_ p: SIMD3<Float>) {
+        let v = settings.volumes
+        guard simd_length(p - cameraPosition) <= Float(v.siege_distance_max_m) * 2 else {
+            message = String(format: "Siège trop loin : approchez-vous à moins de %.1f m.", v.siege_distance_max_m)
+            return
+        }
+        let name = store.nextPointName(.siege_modele)
+        let dir = simd_normalize(p - cameraPosition)
+        let s = Sighting(ar_frame: store.arFrame, origin: [cameraPosition.x, cameraPosition.y, cameraPosition.z].map { Double($0) },
+                         dir: [dir.x, dir.y, dir.z].map { Double($0) }, hit: [p.x, p.y, p.z].map { Double($0) }, photo: nil)
+        let end = RigEnd(sightings: [s], ar_point: [p.x, p.y, p.z].map { Double($0) }, ar_frame: store.arFrame)
+        store.upsert(RigPoint(id: UUID().uuidString, name: name, kind: .siege_modele, zone: store.zone, ends: [end]))
+        tourObject = TourObject(name: name, center: p, frame: store.arFrame, sectors: max(8, v.siege_secteurs),
+                                tiers: 3, needed: max(1, min(v.siege_secteurs, v.siege_secteurs_min)))
+        lastShotTransform = nil
+        message = "\(name) : trois tours à moins de \(String(format: "%.1f", v.siege_distance_max_m)) m, siège au centre : accroupi, debout, puis en vue plongeante."
+        refreshTourNodes()
+        refreshRigNodes()
+    }
+
     func nextTourObject() {
         tourObject = nil
         refreshTourNodes()
-        message = "Touchez l'objet suivant."
+        message = pass == .siege ? "Touchez le siège modèle suivant (autre type de siège)." : "Touchez l'objet suivant."
     }
 
     /// Secteur (tour × angle) où se trouve la caméra par rapport au centre de l'objet.
@@ -836,21 +864,26 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         var k = Int(((az + .pi) / (2 * .pi)) * Float(o.sectors))
         k = min(max(k, 0), o.sectors - 1)
         let elev = atan2(v.y, max(0.01, simd_length(SIMD2(v.x, v.z)))) * 180 / .pi
-        let tier = elev >= Float(settings.volumes.tour_elevation_seuil_deg) ? 1 : 0
+        let vs = settings.volumes
+        let tier = o.tiers == 3
+            ? (elev < Float(vs.siege_elevation_bas_deg) ? 0 : elev < Float(vs.siege_elevation_haut_deg) ? 1 : 2)
+            : (elev >= Float(vs.tour_elevation_seuil_deg) ? 1 : 0)
         return tier * o.sectors + k
     }
 
     private func updateVolumeAim(_ t: simd_float4x4) {
         let c = SIMD3(t.columns.3.x, t.columns.3.y, t.columns.3.z)
-        if pass == .tour, let o = tourObject, o.frame == store.arFrame {
+        if pass.isOrbit, let o = tourObject, o.frame == store.arFrame {
             let v = settings.volumes
+            let seat = pass == .siege
             let fwd = -SIMD3(t.columns.2.x, t.columns.2.y, t.columns.2.z)
             let to = o.center - c
             let d = simd_length(to)
             let ang = acos(max(-1, min(1, simd_dot(simd_normalize(to), fwd)))) * 180 / .pi
             let k = tourSectorIndex(o, cameraAt: c)
-            let aimOK = ang <= Float(v.tour_visee_max_deg)
-                && d >= Float(v.tour_distance_min_m) && d <= Float(v.tour_distance_max_m)
+            let aimOK = seat
+                ? ang <= Float(v.siege_visee_max_deg) && d >= Float(v.siege_distance_min_m) && d <= Float(v.siege_distance_max_m)
+                : ang <= Float(v.tour_visee_max_deg) && d >= Float(v.tour_distance_min_m) && d <= Float(v.tour_distance_max_m)
             if k != tourSector || aimOK != tourAimOK {
                 tourSector = k
                 tourAimOK = aimOK
@@ -870,12 +903,15 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     private func registerVolumeShot(_ t: simd_float4x4, pass: CapturePass) {
         let c = SIMD3(t.columns.3.x, t.columns.3.y, t.columns.3.z)
         let pitch = asin(max(-1, min(1, -t.columns.2.y))) * 180 / .pi
-        if pass == .tour, var o = tourObject, o.frame == store.arFrame {
+        if pass.isOrbit, var o = tourObject, o.frame == store.arFrame {
+            let was = o.complete
             o.filled.insert(tourSectorIndex(o, cameraAt: c))
             tourObject = o
             refreshTourNodes()
-            if o.filled.count >= o.total {
-                message = "\(o.name) : tour complet. Touchez l'objet suivant."
+            if o.complete && !was {
+                message = pass == .siege
+                    ? "\(o.name) : les trois tours sont faits. Complétez les secteurs orange si vous le pouvez, puis prenez la cote « Entraxe »."
+                    : "\(o.name) : tour complet. Touchez l'objet suivant."
             }
         }
         if pass.isComplexWalk {
@@ -902,7 +938,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             let m = r.ar_transform
             var t = matrix_identity_float4x4
             for row in 0..<4 { for col in 0..<4 { t[col][row] = Float(m[row][col]) } }
-            if pass == .tour, r.object != tourObject?.name {
+            if pass.isOrbit, r.object != tourObject?.name {
                 registerVolumeShot(t, pass: .liaison)
                 continue
             }
@@ -914,9 +950,9 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     /// Anneaux de secteurs autour de l'objet : vert = photographié, orange = à faire, blanc = ici.
     private func refreshTourNodes() {
         tourRoot.childNodes.forEach { $0.removeFromParentNode() }
-        guard pass == .tour, let o = tourObject, o.frame == store.arFrame else { return }
-        let radius: Float = 0.35
-        for tier in 0..<2 {
+        guard pass.isOrbit, let o = tourObject, o.frame == store.arFrame else { return }
+        let radius: Float = o.tiers == 3 ? 0.3 : 0.35
+        for tier in 0..<o.tiers {
             for k in 0..<o.sectors {
                 let idx = tier * o.sectors + k
                 let az = (Float(k) + 0.5) / Float(o.sectors) * 2 * .pi - .pi
@@ -1502,12 +1538,17 @@ struct TourObject {
     let center: SIMD3<Float>
     let frame: Int
     let sectors: Int
+    /// Nombre de tours (hauteurs) : 2 pour un objet, 3 pour le siège modèle.
+    var tiers: Int = 2
+    /// Secteurs à remplir pour qu'un tour soit fait (siège : les voisins cachent les côtés).
+    var needed: Int? = nil
     var filled: Set<Int> = []
-    var total: Int { 2 * sectors }
-    /// Part des secteurs remplis pour le tour bas (0) ou haut (1).
+    var total: Int { tiers * sectors }
+    /// Part faite du tour bas (0), moyen ou haut.
     func progress(_ tier: Int) -> Double {
-        Double(filled.filter { $0 / sectors == tier }.count) / Double(sectors)
+        min(1, Double(filled.filter { $0 / sectors == tier }.count) / Double(needed ?? sectors))
     }
+    var complete: Bool { (0..<tiers).allSatisfy { progress($0) >= 1 } }
 }
 
 /// Photo d'une passe du protocole « lieu complexe » (repère AR courant).

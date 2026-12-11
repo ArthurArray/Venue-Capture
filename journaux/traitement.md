@@ -7,17 +7,49 @@ bureau dans `traitement/venuecapture/packaging_info.py` (`APP_VERSION`)
 
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
-| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.11.0 (points de vigilance de l'app ; 0.10.0 = lieux complexes ; 0.9.0 = plan coté) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
+| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.12.0 (sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
 | Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, plan_lignes.json, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M2 rév. A (8 mires : n° 1-6 A3 carré 50 mm, n° 7-8 A4 carré 35 mm) | moteur ≥ 0.8.2 ; n° 1-2 = mires A3 de M1 rév. A ; M1 A4 retirée |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.7.1 | embarque le moteur vcap 0.11.0 ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.7.2 | embarque le moteur vcap 0.12.0 ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
 
 Règle : toute modification du code du traitement (`traitement/vcap/`, `traitement/venuecapture/`,
 `traitement/packaging/`, `requirements*.txt`) monte la version de l'application bureau, et celle
 du moteur si `traitement/vcap/` change ; ajouter ici, en haut, un titre qui cite les nouveaux
 numéros, par ex. `## bureau 0.6.5 · vcap 0.8.5 — <date>`. La CI refuse sinon (voir CLAUDE.md).
 Mettre à jour le tableau ci-dessus si une compatibilité change.
+
+## bureau 0.7.2 · vcap 0.12.0 — 2026-12-10
+- Moteur vcap 0.12.0 : **sièges dupliqués depuis un siège modèle** (`vcap/siege.py`, réglages
+  `sieges_*` de `[modele_propre]`). Avec l'app ≥ 0.10.0 (passe « Siège modèle ») :
+  - la zone du siège modèle est densifiée à part, au voxel de 2 mm (le lieu reste à 1 cm) ;
+  - sur chaque gradin du modèle propre : **entraxe** trouvé par la périodicité des sièges le long
+    des rangs (affiné sur les points : 0,1 mm), ou imposé par la cote « Entraxe » ; position des
+    sièges **rang par rang** (sièges en quinconce), hors allées ; une place dont la marche est vue
+    sans rien au-dessus reste vide (place PMR), une place jamais photographiée garde son siège ;
+  - le siège modèle est découpé entre deux demi-entraxes au-dessus de son rang et maillé
+    finement, puis posé sur chaque place : glb = un seul maillage, une instance par place ;
+    `sieges.json` = position et rotation de chaque place (Blender, Depence) ;
+    `siege_modele_1.obj` = le siège seul ; OBJ du modèle propre = version allégée par bloc ;
+  - les sièges scannés remplacés ne restent plus en « volumes (scan) » ; bloc sans sièges
+    reconnu ; rapport : section Sièges ; manifeste : `sieges_modeles`.
+- Essai (`tests/siege_test.py`, arène de synthèse à vrais sièges : joues partagées, quinconce,
+  allée, 3 places vides, trous) : entraxe 0,500 m exact, 634 sièges placés sur 652 à 7-14 mm
+  près (90 %), 0 sur le gradin sans sièges ; siège modèle à 4,5 mm (médiane) du vrai, 95 % de sa
+  surface retrouvée à 1 cm. Manqués : bouts de rang que le gradin modélisé ne couvre pas, et
+  quelques places prises pour vides au bord d'un trou du scan (signalées dans le rapport).
+- Sièges espacés différemment selon le rang (demande d'Arthur, 2026-12-11 : x sièges sur le rang A,
+  y sur le rang B) : **écart propre à chaque rang**, cherché à ± 25 % de celui du bloc
+  (`sieges_ecart_par_rang`, `sieges_ecart_rang_max_pct`) ; le siège modèle prend l'écart de son
+  propre rang. Essai `--variable` (écarts de 0,46 à 0,55 m) : les 10 écarts retrouvés au mm,
+  644 sièges sur 662, 0 en trop, 90 % à 0,9 cm.
+- **Sièges lus dans le plan DXF du lieu** : les blocs insérés répétés (≥ 20 fois, 0,3-1 m vus de
+  dessus, ou nommés siège/fauteuil/seat/chair, ou sur un calque ainsi nommé) donnent la position
+  de chaque siège ; calés avec le plan, ils **font foi** sur chaque gradin où il y en a ≥ 10 ; le
+  scan les contrôle rang par rang (désaccord signalé au-delà d'une place sur la partie du rang
+  modélisée) ; sièges du plan hors gradins signalés. Essai `--plan` : 662 sièges sur 662,
+  90 % à 0,3-0,7 cm, 2 rangs signalés (places prises pour vides par le scan).
+- Application bureau 0.7.2 : embarque vcap 0.12.0, rien d'autre.
 
 ## bureau 0.7.1 · vcap 0.11.0 — 2026-12-10
 - Moteur vcap 0.11.0 : le contrôle de fidélité compare les **points de vigilance** de l'app

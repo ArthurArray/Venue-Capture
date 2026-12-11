@@ -130,7 +130,9 @@ def _calque_ok(nom, pc):
 
 
 def lire_dxf(path, pc):
-    """Segments (n, 2, 2) en mètres et calque de chaque segment."""
+    """Segments (n, 2, 2) en mètres et calque de chaque segment. Garde aussi, dans
+    lire_dxf.symboles, les blocs insérés (nom, centre de chaque insertion en unités du dessin,
+    taille) : les sièges d'un plan de salle sont presque toujours un bloc répété (vcap ≥ 0.12.0)."""
     import ezdxf
     from ezdxf import path as epath
     from ezdxf import recover
@@ -143,12 +145,36 @@ def lire_dxf(path, pc):
         k = UNITES_DXF.get(int(doc.header.get("$INSUNITS", 0) or 0))
     segs, calques = [], []
     fleche = pc.get("arc_fleche_m", 0.01)
+    symboles, boites = {}, {}
+
+    def noter_bloc(e):
+        nom = e.dxf.name
+        if nom not in boites:
+            try:
+                from ezdxf import bbox
+                bb = bbox.extents(doc.blocks[nom])
+                boites[nom] = None if not bb.has_data else (
+                    np.array([(bb.extmin.x + bb.extmax.x) / 2, (bb.extmin.y + bb.extmax.y) / 2, 0.0]),
+                    float(max(bb.extmax.x - bb.extmin.x, bb.extmax.y - bb.extmin.y)))
+            except Exception:
+                boites[nom] = None
+        if boites[nom] is None:
+            return
+        c, taille = boites[nom]
+        try:
+            m = e.matrix44()
+            w = m.transform(c)
+            ech = max(abs(float(e.dxf.get("xscale", 1.0))), abs(float(e.dxf.get("yscale", 1.0))))
+        except Exception:
+            return
+        symboles.setdefault(nom, []).append((float(w.x), float(w.y), taille * ech, e.dxf.layer))
 
     def ajouter(e, calque, prof):
         t = e.dxftype()
         if t in TYPES_IGNORES:
             return
         if t == "INSERT":
+            noter_bloc(e)
             if pc.get("dxf_blocs", True) and prof < 4:
                 c_ins = e.dxf.layer
                 try:
@@ -181,7 +207,24 @@ def lire_dxf(path, pc):
     if k is None:  # sans unité : un plan de salle de plus de 500 unités est en mm
         ext = float(np.ptp(S.reshape(-1, 2), axis=0).max())
         k = 0.001 if ext > 500 else (0.01 if ext > 150 else 1.0)
+    lire_dxf.symboles = [dict(nom=n, points=(np.array([q[:2] for q in v]) * k), taille_m=float(np.median([q[2] for q in v])) * k,
+                              calques=sorted({q[3] for q in v})) for n, v in symboles.items()]
     return S * k, calques, k
+
+
+def symboles_sieges(symboles, pc):
+    """Blocs du plan qui sont des sièges : répétés au moins sieges_plan_repetitions_min fois,
+    de la taille d'un siège (sieges_plan_taille_m), ou nommés comme tels (siège, fauteuil…)."""
+    import re
+    lo, hi = pc.get("sieges_plan_taille_m", [0.3, 1.0])
+    motif = re.compile(pc.get("sieges_plan_noms", r"si[eè]ge|fauteuil|seat|chair|place"), re.I)
+    out = []
+    for s_ in symboles:
+        n = len(s_["points"])
+        nomme = bool(motif.search(s_["nom"])) or any(motif.search(c) for c in s_["calques"])
+        if n >= pc.get("sieges_plan_repetitions_min", 20) and (lo <= s_["taille_m"] <= hi or nomme):
+            out.append(s_)
+    return out
 
 
 def lignes_image(img_path, mpp, pc):
@@ -213,6 +256,11 @@ def lire(pc, base_dir, work):
     if ext == ".dxf":
         S, calques, k = lire_dxf(src, pc)
         source = dict(type="dxf", unite_m=k)
+        sg = symboles_sieges(getattr(lire_dxf, "symboles", []), pc)
+        if sg:
+            source["sieges"] = np.concatenate([x["points"] for x in sg])
+            source["sieges_blocs"] = [dict(nom=x["nom"], nombre=len(x["points"]), taille_m=round(x["taille_m"], 3))
+                                      for x in sg]
         # image de contrôle (add-on, rapport) : traits noirs sur blanc
         mpp_img = pc.get("dxf_px_m", 0.02)
         lo, hi = S.reshape(-1, 2).min(0) - 1.0, S.reshape(-1, 2).max(0) + 1.0
