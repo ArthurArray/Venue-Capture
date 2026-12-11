@@ -2,7 +2,7 @@
 
 enum AppVersion {
     /// Version de l'app « Venue Capture ».
-    static let app = "0.10.0"
+    static let app = "0.11.0"
     /// Version du format capture.json, lu par vcap >= 0.3.0 (format 1 : >= 0.2.0).
     static let captureFormat = 2
     static let name = "Venue Capture"

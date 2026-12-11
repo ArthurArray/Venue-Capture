@@ -1136,9 +1136,20 @@ def build(cap_dir, out_path, cfg, work=None):
         files = [e["file"] for e in cap["images"] if (e.get("zone") or 0) == z.get("id")]
         aligned = sum(1 for c in cams.values() if c.name in set(files))
         zone_stats.append(dict(id=z.get("id"), name=z.get("name"), photos=len(files), aligned=aligned))
-        if files and aligned < 0.5 * len(files):
+        if files and aligned < 0.5 * len(files) and (z.get("kind") or "zone") == "zone":   # pièces : bilan à part
             warnings.append(f"Zone « {z.get('name')} » : {aligned}/{len(files)} photos alignées, "
                             "probablement pas reliée au reste (raccord par mire ou liaison).")
+    # pièces et passages (app ≥ 0.11.0) : pièces reliées à la salle, portes et escaliers
+    pieces_q = None
+    try:
+        from . import pieces as piecesm
+        pieces_q = piecesm.bilan(cap, [c.name for c in cams.values()])
+    except Exception as ex:  # bilan d'information : n'arrête pas le traitement
+        log(f"bilan des pièces non fait : {ex}")
+    if pieces_q:
+        warnings.extend(pieces_q["avertissements"])
+        np_ = sum(1 for x in pieces_q["passages"] if x["relie"])
+        log(f"pièces : {len(pieces_q['pieces'])} zones, passages reliés {np_}/{len(pieces_q['passages'])}")
     frames_all = sorted({p[0] for p in poses.values()})
     for f in frames_all:
         if f not in sims:
@@ -1154,7 +1165,7 @@ def build(cap_dir, out_path, cfg, work=None):
         reprojection_error_px=float(reproj) if reproj is not None else None,
         scale_residual_pct=scale_resid, charuco_corners=n_corners,
         color_gain_bgr=gain.round(4).tolist(), textures=tex_quality,
-        geometry=geo_q, detailed_model=detail_q, checks=checks, warnings=warnings, ar=ar_q, zones=zone_stats, processing_s=round(time.time() - t0, 1),
+        geometry=geo_q, detailed_model=detail_q, checks=checks, warnings=warnings, ar=ar_q, zones=zone_stats, pieces=pieces_q, processing_s=round(time.time() - t0, 1),
         app_vigilance=vigilance_app(cap),
         status="ok" if scale_resid <= ec["residu_max_pct"] and not warnings else "à vérifier",
     )
@@ -1430,6 +1441,14 @@ def write_report(path, m):
         rows.append(("Modèle détaillé", "non produit : " + dq["erreur"]))
     for z in q.get("zones", []):
         rows.append((f"Zone {z['name']}", f"{z['aligned']} / {z['photos']} photos alignées"))
+    pq = q.get("pieces") or {}
+    for x in pq.get("passages", []):
+        rows.append((f"{'Escalier' if x['type'] == 'escalier' else 'Porte'} {x['nom']}",
+                     ("relié" if x["relie"] else "À REPRENDRE")
+                     + f" (aller {x['aller_alignees']}/{x['aller']}, retour {x['retour_alignees']}/{x['retour']} photos alignées)"))
+    for x in pq.get("pieces", []):
+        if x["type"] == "cage":
+            rows.append((f"Cage {x['nom']}", f"{x.get('paliers', 0)} palier(s) photographié(s)"))
     for k, c in q.get("checks", {}).items():
         rows.append((f"Contrôle {k}", f"mesuré {c['mesure']} m, calculé {c['calcule']} m ({c['ecart_pct']} %)"))
     av_ = q.get("app_vigilance")

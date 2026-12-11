@@ -100,6 +100,24 @@ struct FinishView: View {
             out.append(Check(ok: true, text: "Zones : " + store.zones.map(\.name).joined(separator: ", ")
                              + (frames > 1 ? " (\(frames) repères AR, à relier par mires ou liaison)" : "")))
         }
+        // pièces et passages (≥ 0.11.0)
+        let st = store.passages.map { Pieces.status($0, photos: store.photos, rules: s.pieces) }
+        if !st.isEmpty {
+            let ok = st.filter(\.ok).count
+            out.append(Check(ok: ok == st.count,
+                             text: "Passages entre pièces : \(ok) / \(st.count) photographiés dans les deux sens"
+                                + (ok == st.count ? "" : " (voir « Points de vigilance »)")))
+        }
+        let seules = store.zones.filter { z in z.type != .zone && store.photos.contains { ($0.zone ?? 0) == z.id }
+            && !store.passages.contains { $0.de == z.id || $0.vers == z.id } }
+        if !seules.isEmpty {
+            out.append(Check(ok: false, text: "Pièces sans passage noté : " + seules.map(\.name).joined(separator: ", ")
+                             + " (reliez-les par une mire vue des deux côtés)"))
+        }
+        for z in store.zones where z.type == .cage && store.photos.contains(where: { ($0.zone ?? 0) == z.id }) {
+            let n = Pieces.paliers(zone: z.id, photos: store.photos, rules: s.pieces).count
+            out.append(Check(ok: n >= 2, text: "\(z.name) : \(n) palier(s) photographié(s)"))
+        }
         // siège modèle (≥ 0.10.0) : scanné de près, dupliqué sur toutes les places par le traitement
         let sieges = store.points.filter { $0.kind == .siege_modele }
         let nSiege = store.count(.siege)

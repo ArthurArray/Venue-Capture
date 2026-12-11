@@ -108,6 +108,8 @@ final class CaptureStore: ObservableObject {
     @Published private(set) var photos: [PhotoRecord] = []
     @Published var zones: [CaptureZone] = [CaptureZone(id: 0, name: "Salle")]
     @Published var zone = 0
+    /// Portes et escaliers entre pièces (≥ 0.11.0).
+    @Published var passages: [Passage] = []
     /// Repère AR courant : il change quand le suivi est redémarré sans relocalisation.
     @Published var arFrame = 0
     @Published var points: [RigPoint] = []
@@ -171,6 +173,7 @@ final class CaptureStore: ObservableObject {
         photos = decode([PhotoRecord].self, dict["images"]) ?? []
         if let z = decode([CaptureZone].self, dict["zones"]), !z.isEmpty { zones = z }
         points = decode([RigPoint].self, dict["points"]) ?? []
+        passages = decode([Passage].self, dict["passages"]) ?? []
         zone = dict["current_zone"] as? Int ?? photos.last?.zone ?? 0
         arFrame = dict["current_ar_frame"] as? Int ?? photos.last?.ar_frame ?? 0
         if let r = dict["room_ar"] as? [String: Any], let p = r["led_point_ar"] as? [Double],
@@ -186,8 +189,8 @@ final class CaptureStore: ObservableObject {
 
     // MARK: Zones et repères AR
 
-    func addZone(_ name: String) -> CaptureZone {
-        let z = CaptureZone(id: (zones.map(\.id).max() ?? -1) + 1, name: name)
+    func addZone(_ name: String, kind: ZoneKind = .zone) -> CaptureZone {
+        let z = CaptureZone(id: (zones.map(\.id).max() ?? -1) + 1, name: name, kind: kind)
         zones.append(z)
         return z
     }
@@ -387,6 +390,7 @@ final class CaptureStore: ObservableObject {
             "images": images,
             "zones": json(zones) ?? [Any](),
             "points": json(points) ?? [Any](),
+            "passages": json(passages) ?? [Any](),
             "current_zone": zone,
             "current_ar_frame": arFrame,
             "venue_coverage": venueCoverage ?? [String: Any](),
