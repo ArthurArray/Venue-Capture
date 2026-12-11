@@ -1361,8 +1361,12 @@ def construire(V, F, dims, pc, cls=None, rng=None, reperes=None, cotes=None, pla
     if sieges is not None and pc.get("sieges", True):
         from . import siege as sg
         ent = [c_ for c_ in ctx["cotes"] if c_["genre"] == "entraxe"]
+        pts_plan = sieges.get("plan")
+        if pts_plan is not None and len(pts_plan) and S_plan is not None and (plan_res or {}).get("similitude"):
+            from . import plan as planm   # même recalage que les traits du plan
+            pts_plan = planm.appliquer(np.array(plan_res["similitude"]), np.asarray(pts_plan, float))
         sieges_obj, sieges_res = sg.construire_sieges(blocs, P, V, F, sieges.get("graines") or [], ent,
-                                                     sieges.get("fins"), pc)
+                                                     sieges.get("fins"), pc, plan=pts_plan)
     # objets
     objets = []
     for r in env:

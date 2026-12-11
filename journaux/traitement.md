@@ -38,6 +38,17 @@ Mettre à jour le tableau ci-dessus si une compatibilité change.
   près (90 %), 0 sur le gradin sans sièges ; siège modèle à 4,5 mm (médiane) du vrai, 95 % de sa
   surface retrouvée à 1 cm. Manqués : bouts de rang que le gradin modélisé ne couvre pas, et
   quelques places prises pour vides au bord d'un trou du scan (signalées dans le rapport).
+- Sièges espacés différemment selon le rang (demande d'Arthur, 2026-12-11 : x sièges sur le rang A,
+  y sur le rang B) : **écart propre à chaque rang**, cherché à ± 25 % de celui du bloc
+  (`sieges_ecart_par_rang`, `sieges_ecart_rang_max_pct`) ; le siège modèle prend l'écart de son
+  propre rang. Essai `--variable` (écarts de 0,46 à 0,55 m) : les 10 écarts retrouvés au mm,
+  644 sièges sur 662, 0 en trop, 90 % à 0,9 cm.
+- **Sièges lus dans le plan DXF du lieu** : les blocs insérés répétés (≥ 20 fois, 0,3-1 m vus de
+  dessus, ou nommés siège/fauteuil/seat/chair, ou sur un calque ainsi nommé) donnent la position
+  de chaque siège ; calés avec le plan, ils **font foi** sur chaque gradin où il y en a ≥ 10 ; le
+  scan les contrôle rang par rang (désaccord signalé au-delà d'une place sur la partie du rang
+  modélisée) ; sièges du plan hors gradins signalés. Essai `--plan` : 662 sièges sur 662,
+  90 % à 0,3-0,7 cm, 2 rangs signalés (places prises pour vides par le scan).
 - Application bureau 0.7.2 : embarque vcap 0.12.0, rien d'autre.
 
 ## bureau 0.7.1 · vcap 0.11.0 — 2026-12-10

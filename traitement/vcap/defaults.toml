@@ -458,6 +458,16 @@ sieges_marche_vue_pct = 60       # et sa marche vue (≥ …% des points d'une m
 sieges_bloc_densite_pct = 30     # autre bloc : sièges si sa bande en a ≥ …% de la densité du modèle
 sieges_points_rang_min = 40      # points pour caler la phase d'un rang (sinon phase du bloc)
 sieges_giron_min_m = 0.5
+sieges_ecart_par_rang = true     # écart propre à chaque rang (sièges répartis sur le rang)
+sieges_ecart_rang_max_pct = 25   # cherché à ± …% de l'entraxe du bloc
+sieges_points_ecart_rang_min = 300  # points du rang pour mesurer son propre écart
+# Plan du lieu ([plan], DXF) : les sièges y sont presque toujours un bloc répété ; leurs centres
+# font foi pour la position et le nombre de sièges par rang, le scan les contrôle.
+sieges_plan_repetitions_min = 20
+sieges_plan_taille_m = [0.3, 1.0]   # taille du bloc (vu de dessus) d'un siège
+sieges_plan_noms = "si[eè]ge|fauteuil|seat|chair|place"   # ou bloc / calque nommé ainsi
+sieges_plan_min_bloc = 10        # sièges du plan sur un gradin pour qu'il y fasse foi
+sieges_plan_ecart_places_max = 1 # désaccord plan / scan signalé au-delà (par rang vu)
 allees_bande_m = 0.20
 allees_part_min = 0.35
 allees_largeur_min_m = 0.6

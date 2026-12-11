@@ -70,7 +70,7 @@ def profils(b, P, pc):
     return out, dessus, s0, pas, alle, brut
 
 
-def affiner_entraxe(brut, e0, pc):
+def affiner_entraxe(brut, e0, pc, marge=0.01):
     """Entraxe affiné sur les points eux-mêmes : puissance du peigne de pas e (harmoniques 1 à 3)
     sommée sur les rangs, maximale au vrai entraxe ; le pic est d'autant plus fin que les rangs
     sont longs (0,1 mm sur 20 m)."""
@@ -78,7 +78,8 @@ def affiner_entraxe(brut, e0, pc):
     if not rangs:
         return e0
     rng = np.random.default_rng(0)
-    rangs = [x if len(x) <= 20000 else rng.choice(x, 20000, replace=False) for x in rangs]
+    nmax = 20000 if marge <= 0.01 else 6000
+    rangs = [x if len(x) <= nmax else rng.choice(x, nmax, replace=False) for x in rangs]
 
     def puissance(e):
         p = 0.0
@@ -88,8 +89,8 @@ def affiner_entraxe(brut, e0, pc):
                 p += (z * np.conj(z)).real / len(x)
         return p
 
-    lo, hi = e0 - 0.01, e0 + 0.01
-    for pas in (0.0005, 0.00005):
+    lo, hi = e0 - marge, e0 + marge
+    for pas in (max(0.0005, marge / 60), 0.00005):
         E = np.arange(lo, hi + pas / 2, pas)
         pw = np.array([puissance(e) for e in E])
         k = int(np.argmax(pw))
@@ -362,12 +363,16 @@ def places(b, i, prof_i, dessus_i, s0, pas, phase, e, larg, pc, vu):
     return [c for c, v in zip(cs, vide) if not v], int(vide.sum()), int(suppose.sum())
 
 
-def construire_sieges(blocs, P, V, F, graines, entraxes_cotes, fins, pc):
+def construire_sieges(blocs, P, V, F, graines, entraxes_cotes, fins, pc, plan=None):
     """Sièges de tous les blocs à partir du (des) siège(s) modèle(s).
     graines : positions (repère salle) visées avec l'app sur le siège modèle ;
     entraxes_cotes : liste de dict(valeur_m, positions) (cotes « Entraxe » au télémètre) ;
     fins : liste (même ordre que graines) de (P, N) points denses fins autour de chaque graine,
-    ou None. Renvoie (objets, resume)."""
+    ou None ; plan : centres (n, 2) des sièges dessinés dans le plan du lieu (repère salle), ou None :
+    là où le plan a des sièges, ils font foi (position et nombre par rang), le scan les contrôle.
+    Renvoie (objets, resume)."""
+    plan = None if plan is None or not len(plan) else np.asarray(plan, float)[:, :2]
+    plan_pris = np.zeros(0 if plan is None else len(plan), bool)
     res = dict(modeles=[], blocs=[], remarques=[])
     if not graines or not blocs:
         if not graines and any(b.get("_sieges_vus") for b in blocs):
@@ -383,7 +388,7 @@ def construire_sieges(blocs, P, V, F, graines, entraxes_cotes, fins, pc):
             e, force = entraxe(prof, pas, pc)
             if e is not None:
                 e = affiner_entraxe(brut, e, pc)
-            cache[bi] = (prof, s0, pas, e, force, dessus)
+            cache[bi] = (prof, s0, pas, e, force, dessus, brut)
         return cache[bi]
 
     modeles = []
@@ -398,8 +403,12 @@ def construire_sieges(blocs, P, V, F, graines, entraxes_cotes, fins, pc):
         if ri is None:
             res["remarques"].append(f"siège modèle {gi + 1} : rang non trouvé sur {b['nom']}")
             continue
-        prof, s0, pas, e, force, _ = prof_bloc(bi)
+        prof, s0, pas, e, force, _, brut = prof_bloc(bi)
         src_e = "scan"
+        # écarts différents d'un rang à l'autre : le siège modèle prend l'écart de SON rang
+        if e is not None and pc["sieges_ecart_par_rang"] and len(brut[ri]) >= pc["sieges_points_ecart_rang_min"]:
+            e = affiner_entraxe([brut[ri]], e, pc, marge=pc["sieges_ecart_rang_max_pct"] / 100 * e)
+            src_e = "scan (rang du modèle)"
         # cote « Entraxe » au télémètre : mesurée sur plusieurs places, ramenée à une place
         for c in entraxes_cotes:
             pos = np.array(c["positions"])
@@ -457,7 +466,7 @@ def construire_sieges(blocs, P, V, F, graines, entraxes_cotes, fins, pc):
     objets = []
     for bi, b in enumerate(blocs):
         md = next((m for m in modeles if m["bloc"] == bi), modeles[0])
-        prof, s0, pas, e_b, force, dessus = prof_bloc(bi)
+        prof, s0, pas, e_b, force, dessus, brut = prof_bloc(bi)
         if md["bloc"] != bi:
             # bloc sans sièges (bande des sièges vide, ou sans périodicité) : rien
             surf = sum(r["s"][1] - r["s"][0] for r in b["rangs"] if np.isfinite(r["s"][0]))
@@ -473,18 +482,26 @@ def construire_sieges(blocs, P, V, F, graines, entraxes_cotes, fins, pc):
                                         "autre modèle de siège ? à vérifier")
         else:
             e = md["e"]
-        nf = max(8, int(round(e / pas)))
-        f0 = md["f0"] if nf == md["nf"] else np.interp(np.arange(nf) * md["nf"] / nf, np.arange(md["nf"]),
-                                                       md["f0"], period=md["nf"])
-        ph0 = md["phase"] / md["e"] * e          # milieu de place dans le profil modèle f0
-        # phase de chaque rang : celle du modèle, décalée de ce qui superpose le rang au modèle
-        # (sièges en quinconce d'un rang à l'autre)
-        phases = {}
+        def gabarit(e_):
+            nf_ = max(8, int(round(e_ / pas)))
+            f0_ = md["f0"] if nf_ == md["nf"] else np.interp(np.arange(nf_) * md["nf"] / nf_,
+                                                             np.arange(md["nf"]), md["f0"], period=md["nf"])
+            return nf_, f0_, md["phase"] / md["e"] * e_      # milieu de place dans le profil modèle
+
+        # écart propre à chaque rang (rangs de longueurs différentes, sièges répartis sur le rang :
+        # 22 sièges sur un rang, 24 sur le suivant), cherché autour de celui du bloc ; puis phase :
+        # celle du modèle, décalée de ce qui superpose le rang au modèle (quinconce)
+        phases, ecarts = {}, {}
         for i, r in enumerate(b["rangs"]):
-            f = plier(prof[i], s0, pas, e, nf)
+            e_r = e
+            if pc["sieges_ecart_par_rang"] and len(brut[i]) >= pc["sieges_points_ecart_rang_min"]:
+                e_r = affiner_entraxe([brut[i]], e, pc, marge=pc["sieges_ecart_rang_max_pct"] / 100 * e)
+            nf, f0, ph0 = gabarit(e_r)
+            f = plier(prof[i], s0, pas, e_r, nf)
             if f.sum() >= pc["sieges_points_rang_min"]:
                 k, _ = decalage(f, f0)
-                phases[i] = (ph0 + k * e / nf) % e
+                phases[i] = (ph0 + k * e_r / nf) % e_r
+                ecarts[i] = e_r
         if not phases:
             if md["bloc"] != bi:
                 res["blocs"].append(dict(nom=b["nom"], sieges=0, remarque="rangs non vus"))
@@ -498,30 +515,64 @@ def construire_sieges(blocs, P, V, F, graines, entraxes_cotes, fins, pc):
             ph_def = (ang / (2 * np.pi) * e) % e
         T, nvide, rangs_res, suppose, nsup = [], 0, [], 0, 0
         centres = {}
+        # sièges du plan sur ce bloc : rang d'après t (centre du siège vu de dessus), hors allées
+        plan_rangs, desaccords = None, []
+        if plan is not None:
+            tp, sp = coord_bloc(b, plan)
+            em = b["emprise"]
+            dans = (tp > em["t"][0] - 0.05) & (tp < em["t"][1] + 0.05) & (sp > em["s"][0] - 0.3) & \
+                (sp < em["s"][1] + 0.3) & ~plan_pris
+            for a in b["allees"]:
+                dans &= ~((sp > a["s"][0]) & (sp < a["s"][1]))
+            if dans.sum() >= pc["sieges_plan_min_bloc"]:
+                plan_rangs = {}
+                for i, r in enumerate(b["rangs"]):
+                    m = dans & (tp >= r["t"][0]) & (tp < r["t"][1])
+                    plan_rangs[i] = np.sort(sp[m])
+                    plan_pris |= m
         for i, r in enumerate(b["rangs"]):
             giron = r["t"][1] - r["t"][0]
             if giron < pc["sieges_giron_min_m"]:
                 rangs_res.append(dict(rang=i + 1, places=0, remarque="giron trop court"))
                 continue
             if i in phases:
-                ph, vu_r = phases[i], bool(r["vu"])
+                ph, vu_r, e_r = phases[i], bool(r["vu"]), ecarts[i]
             else:
-                ph, vu_r = ph_def, False
+                ph, vu_r, e_r = ph_def, False, e
                 suppose += 1
-            cs, nv, ns = places(b, i, prof[i], dessus[i], s0, pas, ph, e, md["larg"], pc, vu_r)
+            cs, nv, ns = places(b, i, prof[i], dessus[i], s0, pas, ph, e_r, min(md["larg"], e_r), pc, vu_r)
+            if plan_rangs is not None:
+                # le plan fait foi ; le scan (rang vu) le contrôle : nombre de places
+                cp = plan_rangs.get(i, np.zeros(0))
+                # comparés sur la longueur du rang que le scan a modélisée (bouts de rang hors gradin
+                # modélisé : le plan seul les connaît, ce n'est pas un désaccord)
+                lo, hi = r["s"]
+                if vu_r and np.isfinite(lo):
+                    n_p = int(np.sum((cp > lo) & (cp < hi)))
+                    n_s = int(np.sum((np.asarray(cs) > lo) & (np.asarray(cs) < hi)))
+                    if abs(n_p - n_s) > pc["sieges_plan_ecart_places_max"]:
+                        desaccords.append(f"rang {i + 1} : plan {n_p}, scan {n_s}")
+                cs, nv, ns = list(cp), 0, 0
             nvide += nv
             nsup += ns
             for c in cs:
                 T.append(matrice(b["u"], b["v"], r["t"][0], c, r["z"]))
             centres[i] = np.array(sorted(cs))
             rangs_res.append(dict(rang=i + 1, places=len(cs), places_vides=nv, places_non_vues=ns, vu=vu_r,
-                                  phase_m=round(float(ph), 3)))
+                                  phase_m=round(float(ph), 3), ecart_m=round(float(e_r), 4)))
         if not T:
             res["blocs"].append(dict(nom=b["nom"], sieges=0, remarque="aucune place"))
             continue
         b["_sieges"] = dict(T=T, e=e, modele=md, rangs=rangs_res, centres=centres)
         nom_m = res["modeles"][modeles.index(md)]["nom"]
+        er = [x["ecart_m"] for x in rangs_res if x.get("places")]
+        if desaccords:
+            res["remarques"].append(f"{b['nom']} : nombre de sièges différent entre plan et scan ("
+                                    + " ; ".join(desaccords[:6]) + (" ; …" if len(desaccords) > 6 else "") + ")")
         res["blocs"].append(dict(nom=b["nom"], sieges=len(T), entraxe_m=round(e, 4), modele=nom_m,
+                                 ecart_rangs_m=[min(er), max(er)] if er else None,
+                                 source="plan" if plan_rangs is not None else "scan",
+                                 plan_scan_desaccords=len(desaccords),
                                  places_vides=nvide, places_non_vues=nsup, rangs_non_vus=suppose,
                                  periodicite=round(force, 2), rangs=rangs_res))
         # OBJ : version allégée dupliquée (un objet par bloc) ; glb : instances du modèle fin
@@ -533,12 +584,20 @@ def construire_sieges(blocs, P, V, F, graines, entraxes_cotes, fins, pc):
         objets.append(dict(nom=f"{b['nom']} - sièges ({len(T)})", categorie="sieges",
                            V=np.concatenate(Vs), F=np.concatenate(Fs),
                            instances=dict(modele=nom_m, T=T), infos=dict(sieges=len(T), entraxe_m=round(e, 4))))
-        _log(f"{b['nom']} : {len(T)} sièges, entraxe {e:.3f} m, {nvide} places vides, "
+        _log(f"{b['nom']} : {len(T)} sièges, entraxe {e:.3f} m"
+             + (f" (rangs de {min(er):.3f} à {max(er):.3f} m)" if er and max(er) - min(er) > 0.002 else "")
+             + f", {nvide} places vides, "
              f"{nsup} places et {suppose} rangs jamais photographiés (sièges supposés)")
     for q, md in enumerate(modeles):
         objets.append(dict(nom=res["modeles"][q]["nom"], categorie="siege_modele", V=md["V"], F=md["F"],
                            infos=res["modeles"][q]))
     res["total"] = int(sum(x.get("sieges", 0) for x in res["blocs"]))
+    if plan is not None:
+        res["plan"] = dict(sieges_dessines=int(len(plan)), poses=int(plan_pris.sum()),
+                           hors_gradins=int((~plan_pris).sum()))
+        if (~plan_pris).sum():
+            res["remarques"].append(f"plan : {int((~plan_pris).sum())} siège(s) dessiné(s) hors des gradins reconnus "
+                                    "(parterre, loges ?) : non posés")
     return objets, res
 
 

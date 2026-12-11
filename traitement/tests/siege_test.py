@@ -60,7 +60,7 @@ def subdiviser(V, F, pas):
     return V, F
 
 
-def siege_local(giron=0.8):
+def siege_local(giron=0.8, E=E):
     """Siège dans son repère : X le long du rang (centre de la place), Y vers le dossier depuis
     le nez du rang, Z au-dessus du rang. La joue de droite (x = +E/2) est partagée."""
     gb = giron
@@ -77,18 +77,22 @@ def siege_local(giron=0.8):
     return subdiviser(V, F, 0.03)
 
 
-def joue_bout(giron=0.8):
+def joue_bout(giron=0.8, E=E):
     """Joue de bout de rang (côté -X de la première place)."""
     return subdiviser(*boite((-E / 2 - 0.02, giron - 0.55, 0.0), (-E / 2 + 0.02, giron - 0.05, 0.65)), 0.03)
+
+
+ECARTS = None    # écart par rang du gradin A (--variable), sinon E partout
 
 
 def sieges(m, P, rangs, s0, s1, allee=None, quinconce=False, vides=(), nom="?"):
     o = P(0, 0, 0)
     u = P(1, 0, 0) - o
     v = P(0, 1, 0) - o
-    Vs, Fs = siege_local()
-    Vj, Fj = joue_bout()
     for i, (ta, tb, z) in enumerate(rangs):
+        E = ECARTS[i] if (ECARTS and nom == "A") else globals()["E"]
+        Vs, Fs = siege_local(E=E)
+        Vj, Fj = joue_bout(E=E)
         ph = E / 2 if (quinconce and i % 2) else 0.0
         c = s0 + 0.05 + E / 2 + ph
         prems = True
@@ -136,6 +140,9 @@ def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     out = args[0] if args else "/tmp/sieges/arene"
     rng = np.random.default_rng(3)
+    global ECARTS
+    if "--variable" in sys.argv:   # gradin A : 22 à 24 sièges selon le rang, répartis sur le rang
+        ECARTS = [0.52, 0.48, 0.50, 0.53, 0.47, 0.51, 0.55, 0.49, 0.50, 0.46]
     VERITE.clear()
     t0 = time.time()
     V, F, ver = construire(0.004, 0)
@@ -165,9 +172,33 @@ def main():
         cotes.append(dict(name="E1", kind="cote_entraxe", valeur_m=5.002,
                           ends=[dict(position=p0.tolist()), dict(position=(p0 + [0, 5, 0]).tolist())]))
     pc = config.load()["modele_propre"]
+    pts_plan = None
+    if "--plan" in sys.argv:   # plan DXF du lieu : un bloc « FAUTEUIL » inséré à chaque vrai siège
+        import ezdxf
+        from vcap import plan as planm
+        doc = ezdxf.new()
+        doc.header["$INSUNITS"] = 4      # mm
+        blk = doc.blocks.new("FAUTEUIL")
+        blk.add_lwpolyline([(-230, 0), (230, 0), (230, 480), (-230, 480)], close=True)
+        msp = doc.modelspace()
+        msp.add_lwpolyline([(0, 0), (W * 1000, 0), (W * 1000, D * 1000), (0, D * 1000)], close=True)
+        for nom, xy, z, M in VERITE:
+            ang = np.degrees(np.arctan2(M[1, 1], M[0, 1])) - 90   # Y local (vers l'arrière) = u
+            msp.add_blockref("FAUTEUIL", (xy[0] * 1000, xy[1] * 1000), dxfattribs=dict(rotation=ang, layer="SIEGES"))
+        fdxf = os.path.join(out, "plan_sieges.dxf")
+        os.makedirs(out, exist_ok=True)
+        doc.saveas(fdxf)
+        pp = config.load()["plan"]
+        planm.lire_dxf(fdxf, pp)
+        sg = planm.symboles_sieges(planm.lire_dxf.symboles, pc)
+        pts_plan = np.concatenate([x["points"] for x in sg]) if sg else None
+        print(f"plan DXF : {[(x['nom'], len(x['points']), round(x['taille_m'], 2)) for x in sg]}")
+        if pts_plan is None or len(pts_plan) != len(VERITE):
+            print("ÉCHEC lecture des sièges du plan")
+            sys.exit(1)
     t0 = time.time()
     obj, res = propre.construire(V, F, dict(width=W, height=H, depth=D), pc, cotes=cotes,
-                                 sieges=dict(graines=[graine.tolist()], fins=fins))
+                                 sieges=dict(graines=[graine.tolist()], fins=fins, plan=pts_plan))
     files = propre.exporter(obj, res, out)
     print("durée", round(time.time() - t0, 1), "s", files)
     sr = res["sieges"]

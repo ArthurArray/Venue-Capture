@@ -864,6 +864,9 @@ def build(cap_dir, out_path, cfg, work=None):
             gap = (plan_p[1] - 1) * 100          # > 0 : la capture est plus grande que le plan
             plan_info = dict(fichier=plan_lu["fichier"], source=plan_lu["type"], traits=len(plan_lu["segments"]),
                              ecart_echelle_pct=round(gap, 3), calage=st)
+            if plan_lu.get("sieges_blocs"):    # sièges dessinés en blocs répétés (vcap ≥ 0.12.0)
+                plan_info["sieges_blocs"] = plan_lu["sieges_blocs"]
+                log("plan : sièges dessinés : " + ", ".join(f"{x['nom']} × {x['nombre']}" for x in plan_lu["sieges_blocs"]))
             if st["scan_sur_plan_10cm_pct"] < pc["accord_min_pct"]:
                 warnings.append(f"Plan coté : calage incertain ({st['scan_sur_plan_10cm_pct']:.0f} % des murs du "
                                 "scan sur un trait du plan) : plan ignoré. Vérifier qu'il s'agit du bon plan / niveau.")
@@ -1093,7 +1096,10 @@ def build(cap_dir, out_path, cfg, work=None):
                                           dict(dims, lieu=cfg["lieu"].get("type_effectif", "salle")), pmc,
                                           os.path.join(stage, "venue", "modele_propre"),
                                           cls=detail_cls, reperes=rigging, cotes=cotes,
-                                          sieges=dict(graines=graines_sieges, fins=sieges_fins) if graines_sieges else None,
+                                          sieges=dict(graines=graines_sieges, fins=sieges_fins,
+                                                      plan=None if plan_lu is None or plan_lu.get("sieges") is None
+                                                      else planm.appliquer(plan_p, plan_lu["sieges"]))
+                                          if graines_sieges else None,
                                           plan=None if plan_lu is None else dict(
                                               segments=planm.segments_salle(plan_lu, plan_p), reglages=pc,
                                               calage="verifier"))
