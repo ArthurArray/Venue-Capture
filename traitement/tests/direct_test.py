@@ -2,8 +2,10 @@
 
 Salle 24 × 9 × 32 m, murs texturés (damier de couleurs par mur). Le faux iPhone envoie,
 comme l'app 0.11.0 : une image allégée par pas (pose ARKit, intrinsèques, points suivis),
-une « photo » tous les 4 pas, et les cubes dont l'état change. Contrôles :
-- le code est exigé (401 sans code) ;
+une « photo » tous les 4 pas, et les cubes dont l'état change, chiffrés avec la clé de
+l'ordinateur (AES-256-GCM). Contrôles :
+- refus d'un paquet en clair, d'un iPhone appairé à un autre ordinateur (autre clé), d'un paquet
+  modifié en route, d'un paquet rejoué ;
 - tous les paquets sont acceptés, les cubes reçus sont ceux envoyés ;
 - la couleur des cubes vient de la bonne surface (écart moyen à la vraie couleur) ;
 - un serveur relancé demande de tout renvoyer ;
@@ -25,7 +27,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from venuecapture.direct import Serveur, faire_paquet  # noqa: E402
+from venuecapture.direct import Cle, Serveur, faire_paquet  # noqa: E402
 
 L, H, P = 24.0, 9.0, 32.0          # salle : x ∈ [-L/2, L/2], y ∈ [0, H], z ∈ [-P/2, P/2]
 VOX = 0.25
@@ -90,16 +92,37 @@ def jpeg(img, q=60):
     return b.getvalue()
 
 
-def envoyer(url, code, meta, data=None):
-    req = urllib.request.Request(url, data=faire_paquet(meta, data), method="POST",
-                                 headers={"Content-Type": "application/octet-stream", "X-VC-Code": code})
+COMPTEUR = [0]
+
+
+def chiffre(cle, meta, data=None):
+    COMPTEUR[0] += 1
+    meta = dict(meta, compteur=meta.get("compteur", COMPTEUR[0]), heure=meta.get("heure", time.time()))
+    return cle.chiffrer(faire_paquet(meta, data))
+
+
+def poster(url, corps):
+    req = urllib.request.Request(url, data=corps, method="POST",
+                                 headers={"Content-Type": "application/octet-stream"})
     with urllib.request.urlopen(req, timeout=10) as r:
-        return json.loads(r.read())
+        return r.read()
+
+
+def envoyer(url, cle, meta, data=None):
+    return json.loads(cle.dechiffrer(poster(url, chiffre(cle, meta, data)), b"VCR2"))
+
+
+def refuse(url, corps):
+    try:
+        poster(url, corps)
+        return None
+    except urllib.error.HTTPError as e:
+        return e.code
 
 
 class FauxIphone:
-    def __init__(self, url, code):
-        self.url, self.code = url, code
+    def __init__(self, url, cle):
+        self.url, self.cle = url, cle
         self.vues: dict[tuple, int] = {}
         self.envoye: dict[tuple, int] = {}
         self.session = "test-" + str(time.time())
@@ -130,7 +153,7 @@ class FauxIphone:
             meta["fichier"] = f"{i:04d}_tours.jpg"
         data = jpeg(img)
         self.octets += len(data)
-        return envoyer(self.url, self.code, meta, data)
+        return envoyer(self.url, self.cle, meta, data)
 
 
 def trajet(n):
@@ -153,21 +176,36 @@ def main():
     ap.add_argument("--attendre", action="store_true", help="laisser le serveur ouvert à la fin")
     a = ap.parse_args()
     dossier = a.garder or tempfile.mkdtemp(prefix="vc_direct_")
-    srv = Serveur(a.port, "TEST42", dossier).demarrer()
+    cle = Cle.nouvelle("PC de test")
+    srv = Serveur(a.port, cle, dossier).demarrer()
     url = f"http://127.0.0.1:{srv.port}/api/paquet"
     ok = True
 
-    # 1. code exigé
+    # 1. sécurité
+    lien = cle.lien(["100.64.1.2", "192.168.1.20"], srv.port)
+    print("lien d'appairage :", lien[:60] + "…", "empreinte", cle.empreinte)
+    m = {"type": "voxels", "session": "s1", "capture": "x", "repere": 1}
+    autre = Cle.nouvelle("autre ordinateur")
+    vrai = chiffre(cle, m)
+    modifie = bytearray(chiffre(cle, m))
+    modifie[40] ^= 1
+    codes = {"en clair": refuse(url, faire_paquet(m)),
+             "autre clé": refuse(url, chiffre(autre, m)),
+             "même identifiant, autre secret": refuse(url, Cle(cle.ident, autre.secret).chiffrer(faire_paquet(dict(m, compteur=99, heure=time.time())))),
+             "modifié en route": refuse(url, bytes(modifie)),
+             "heure ancienne": refuse(url, chiffre(cle, dict(m, heure=time.time() - 3600)))}
+    rep = json.loads(cle.dechiffrer(poster(url, vrai), b"VCR2"))
+    codes["rejoué"] = refuse(url, vrai)
+    print("refus :", codes, "; bon paquet :", rep)
+    ok &= all(c == 401 for c in codes.values()) and rep.get("ok") is True
     try:
-        envoyer(url, "FAUX", {"type": "voxels"})
-        print("ÉCHEC : paquet accepté sans le bon code")
+        autre.dechiffrer(poster(url, chiffre(cle, dict(m, session="s2"))), b"VCR2")
         ok = False
-    except urllib.error.HTTPError as e:
-        print(f"code exigé : {e.code} sans le bon code")
-        ok &= e.code == 401
+    except PermissionError:
+        print("réponse illisible sans la clé : OK")
 
     # 2. parcours
-    tel = FauxIphone(url, "TEST42")
+    tel = FauxIphone(url, cle)
     t0 = time.time()
     for i, (pos, cible) in enumerate(trajet(a.pas)):
         rep = tel.pas(i, pos, cible, photo=(i % 4 == 0))
@@ -212,8 +250,8 @@ def main():
         except KeyboardInterrupt:
             pass
     fichiers = srv.arreter()
-    srv2 = Serveur(0, "TEST42", None).demarrer()
-    rep = envoyer(f"http://127.0.0.1:{srv2.port}/api/paquet", "TEST42",
+    srv2 = Serveur(0, cle, None).demarrer()
+    rep = envoyer(f"http://127.0.0.1:{srv2.port}/api/paquet", cle,
                   {"type": "image", "session": tel.session, "capture": "x", "repere": 1})
     print("serveur relancé, réponse :", rep)
     ok &= rep.get("tout_renvoyer") is True

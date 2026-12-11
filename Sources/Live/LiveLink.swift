@@ -14,11 +14,12 @@ import UIKit
 /// Une seule requête à la fois : si le réseau (4G, Tailscale) ne suit pas, les images de
 /// l'aperçu sont sautées. Une coupure ne gêne jamais la capture.
 ///
-/// Paquet : « VCD1 », longueur du JSON (UInt32 gros-boutiste), JSON, puis JPEG éventuel.
+/// Chaque envoi est chiffré et signé avec la clé de l'ordinateur appairé (LivePairing,
+/// AES-256-GCM), compteur et heure inclus contre le rejeu ; la réponse aussi.
+/// En clair dans le paquet chiffré : « VCD1 », longueur du JSON (UInt32 gros-boutiste), JSON, JPEG.
 final class LiveLink: ObservableObject {
     static let defaultsEnabled = "apercu_direct_actif"
     static let defaultsAddress = "apercu_direct_adresse"
-    static let defaultsCode = "apercu_direct_code"
 
     enum Status { case connecting, ok, slow, error }
 
@@ -29,8 +30,11 @@ final class LiveLink: ObservableObject {
     @Published var pendingPhotos = 0
     @Published var latencyMs: Int?
 
-    let endpoint: URL
-    private let code: String
+    private(set) var endpoint: URL
+    private let endpoints: [URL]
+    private var endpointIndex = 0
+    private let pairing: LivePairing
+    private var counter = 0
     private let cfg: CaptureSettings.ApercuDirect
     private let captureName: String
     private let sessionID = UUID().uuidString
@@ -51,18 +55,28 @@ final class LiveLink: ObservableObject {
     private var lastSuccess = Date.distantPast
     private var failures = 0
 
-    /// Lien prêt si l'aperçu est activé (écran d'accueil ou réglages) et qu'une adresse est donnée.
+    /// Lien prêt si l'aperçu est activé et l'iPhone appairé à un ordinateur (QR code).
+    /// Adresses : celle saisie (facultative), sinon celles du QR code, essayées tour à tour.
     static func make(settings: CaptureSettings, captureName: String) -> LiveLink? {
         let cfg = settings.apercu_direct
         let d = UserDefaults.standard
         let enabled = d.object(forKey: defaultsEnabled) as? Bool ?? cfg.actif
-        guard enabled else { return nil }
+        guard enabled, let pairing = LivePairingStore.shared.pairing else { return nil }
         let typed = (d.string(forKey: defaultsAddress) ?? "").trimmingCharacters(in: .whitespaces)
-        let address = typed.isEmpty ? cfg.adresse : typed
-        let typedCode = (d.string(forKey: defaultsCode) ?? "").trimmingCharacters(in: .whitespaces)
-        guard let url = endpointURL(address, port: cfg.port_defaut) else { return nil }
-        return LiveLink(endpoint: url, code: typedCode.isEmpty ? cfg.code : typedCode, cfg: cfg,
-                        captureName: captureName)
+        var raw = [typed, cfg.adresse].filter { !$0.isEmpty }
+        // Tailscale (100.64.0.0/10) d'abord : la seule qui marche en 4G
+        raw += pairing.addresses.sorted { isTailscale($0) && !isTailscale($1) }
+        var urls: [URL] = []
+        for a in raw {
+            if let u = endpointURL(a, port: pairing.port), !urls.contains(u) { urls.append(u) }
+        }
+        guard !urls.isEmpty else { return nil }
+        return LiveLink(endpoints: urls, pairing: pairing, cfg: cfg, captureName: captureName)
+    }
+
+    static func isTailscale(_ a: String) -> Bool {
+        let p = a.split(separator: ".").compactMap { Int($0) }
+        return p.count == 4 && p[0] == 100 && (64...127).contains(p[1])
     }
 
     /// « 100.1.2.3 », « 100.1.2.3:8765 », « pc.tailnet.ts.net » ou une URL complète.
@@ -76,9 +90,10 @@ final class LiveLink: ObservableObject {
         return c.url
     }
 
-    private init(endpoint: URL, code: String, cfg: CaptureSettings.ApercuDirect, captureName: String) {
-        self.endpoint = endpoint
-        self.code = code
+    private init(endpoints: [URL], pairing: LivePairing, cfg: CaptureSettings.ApercuDirect, captureName: String) {
+        self.endpoints = endpoints
+        self.endpoint = endpoints[0]
+        self.pairing = pairing
         self.cfg = cfg
         self.captureName = captureName
         let conf = URLSessionConfiguration.ephemeral
@@ -175,6 +190,9 @@ final class LiveLink: ObservableObject {
         }
         item.json["capture"] = captureName
         item.json["session"] = sessionID
+        counter += 1
+        item.json["compteur"] = counter
+        item.json["heure"] = Date().timeIntervalSince1970
         var carried: [SIMD3<Int32>: [Double]] = [:]
         if !pendingVoxels.isEmpty {
             carried = pendingVoxels
@@ -182,11 +200,10 @@ final class LiveLink: ObservableObject {
             item.json["voxel_m"] = voxelSize
             item.json["voxels"] = carried.values.map { $0 }
         }
-        guard let body = Self.packet(item.json, jpeg: item.jpeg) else { return }
+        guard let plain = Self.packet(item.json, jpeg: item.jpeg), let body = pairing.seal(plain) else { return }
         var req = URLRequest(url: endpoint)
         req.httpMethod = "POST"
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        req.setValue(code, forHTTPHeaderField: "X-VC-Code")
         busy = true
         let t0 = Date()
         let kind = item.json["type"] as? String ?? ""
@@ -196,15 +213,17 @@ final class LiveLink: ObservableObject {
                 guard let self = self else { return }
                 self.busy = false
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-                if error == nil, code == 200 {
+                // réponse chiffrée avec la même clé : sinon ce n'est pas notre ordinateur
+                let reply = data.flatMap { self.pairing.unseal($0) }
+                    .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+                if error == nil, code == 200, let reply = reply {
                     self.failures = 0
                     self.lastSuccess = Date()
                     let ms = Int(Date().timeIntervalSince(t0) * 1000)
                     self.latencyMs = ms
                     if kind == "photo" { self.sentPhotos += 1 } else if kind == "image" { self.sentImages += 1 }
-                    let reply = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
                     // l'ordinateur ne connaît pas cette session (redémarré) : tout renvoyer
-                    if reply?["tout_renvoyer"] as? Bool == true { self.sentStates.removeAll() }
+                    if reply["tout_renvoyer"] as? Bool == true { self.sentStates.removeAll() }
                     self.setStatus(ms > 3000 ? .slow : .ok,
                                    ms > 3000 ? "Aperçu lent (\(ms / 1000) s)" : "Aperçu en direct")
                 } else {
@@ -216,9 +235,17 @@ final class LiveLink: ObservableObject {
                         self.pendingPhotos = self.photos.count
                     }
                     let why: String
-                    if code == 401 { why = "code refusé par l'ordinateur" }
+                    if code == 401 { why = "clé refusée (appairer de nouveau avec le QR code)" }
+                    else if code == 200 { why = "réponse d'un autre ordinateur" }
                     else if code != 0 { why = "erreur \(code)" }
-                    else { why = (error as NSError?)?.localizedDescription ?? "pas de réponse" }
+                    else {
+                        why = (error as NSError?)?.localizedDescription ?? "pas de réponse"
+                        // ordinateur injoignable à cette adresse : essayer la suivante du QR code
+                        if self.endpoints.count > 1, self.failures % 2 == 0 {
+                            self.endpointIndex = (self.endpointIndex + 1) % self.endpoints.count
+                            self.endpoint = self.endpoints[self.endpointIndex]
+                        }
+                    }
                     self.setStatus(.error, "Aperçu coupé : \(why)")
                 }
                 // après une erreur, on laisse passer un peu de temps avant de réessayer

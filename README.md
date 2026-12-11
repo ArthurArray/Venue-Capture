@@ -26,10 +26,18 @@ avant. Une coupure réseau ne gêne jamais la capture.
 1. Installer [Tailscale](https://tailscale.com/download) (gratuit) sur l'iPhone et sur
    l'ordinateur, connectés au même compte. L'iPhone peut alors être en 4G et l'ordinateur sur
    n'importe quel Wi-Fi ou partage de connexion, n'importe où.
-2. Application bureau ≥ 0.8.0 : **Aperçu en direct…** affiche le code et l'adresse Tailscale
-   (100.x.y.z) et ouvre la vue 3D dans le navigateur.
-3. App iPhone, écran d'accueil : activer **Aperçu en direct sur ordinateur**, saisir l'adresse et
-   le code, puis lancer la capture. Le bandeau en haut indique l'état de l'envoi.
+2. Application bureau ≥ 0.8.0 : **Aperçu en direct…** affiche un QR code et ouvre la vue 3D
+   dans le navigateur.
+3. Une seule fois par iPhone : viser ce QR code avec l'appareil photo de l'iPhone et toucher
+   « Ouvrir dans Venue Capture ». L'iPhone reçoit la clé secrète de cet ordinateur (gardée dans
+   son trousseau) et ses adresses ; vérifier que la clé affichée (ex. 2660-4A3C) est la même des
+   deux côtés.
+4. Activer **Aperçu en direct sur ordinateur** sur l'écran d'accueil et lancer la capture. Le
+   bandeau en haut indique l'état de l'envoi.
+
+Chaque envoi est chiffré et signé avec la clé de l'ordinateur appairé (AES-256-GCM) : une autre
+copie de l'app, dans un autre lieu, ne peut ni envoyer à votre ordinateur ni lire votre aperçu.
+« Nouvelle clé… » sur l'ordinateur révoque tous les iPhones appairés.
 
 Débit : environ 15 ko par image, une image par seconde (~0,1 Mbit/s en montée). Réglages :
 `apercu_direct` de capture_defaults.json. Chaque session est gardée sur l'ordinateur dans

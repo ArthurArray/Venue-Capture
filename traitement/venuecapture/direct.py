@@ -13,11 +13,24 @@ Réseau : l'iPhone en 4G et l'ordinateur sur un autre réseau ne se voient pas d
 Tailscale (gratuit, iPhone + ordinateur sur le même compte) les relie, et l'iPhone vise
 l'adresse Tailscale de l'ordinateur (100.x.y.z). Sur un même Wi-Fi, l'adresse locale suffit.
 
-Paquet : b"VCD1", longueur du JSON (uint32 gros-boutiste), JSON, puis JPEG éventuel.
+Sécurité et appairage : chaque ordinateur a sa propre clé secrète (256 bits, tirée au hasard,
+gardée dans ~/.venuecapture/apercu_cle.json). L'application bureau la montre en QR code ; l'iPhone
+la reçoit en scannant ce QR code avec l'appareil photo et la garde dans son trousseau. Chaque
+envoi est chiffré et signé avec cette clé (AES-256-GCM) : un iPhone qui n'a pas la clé de CET
+ordinateur (une autre copie de l'app, un autre lieu) est refusé, personne sur le réseau ne peut
+lire ni modifier les images, un envoi rejoué est refusé (compteur par session, heure à ± 10 min).
+La réponse de l'ordinateur est chiffrée de même. La vue 3D n'est servie qu'à l'ordinateur
+lui-même (127.0.0.1). « Nouvelle clé » révoque tous les iPhones appairés.
 
-Ligne de commande : python -m venuecapture.direct [--port 8765] [--code ABC123] [--dossier D]
+Paquet chiffré : b"VCD2", identifiant de la clé (8 octets), nonce (12), texte chiffré + étiquette
+(16). En clair dedans : b"VCD1", longueur du JSON (uint32 gros-boutiste), JSON, puis JPEG éventuel.
+Réponse : b"VCR2", identifiant, nonce, JSON chiffré. Données associées : les 12 premiers octets.
+
+Ligne de commande : python -m venuecapture.direct [--port 8765] [--dossier D] [--nouvelle-cle]
 """
 import argparse
+import base64
+import hashlib
 import io
 import ipaddress
 import json
@@ -31,13 +44,14 @@ import threading
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import numpy as np
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 PORT = 8765
 TAILLE_MAX = 16 * 1024 * 1024
-ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 ETATS = ["hors", "sombre", "faible", "ok", "masque", "lisse"]
 # Réglages du coloriage : distance maximale d'une vue utile, taille du tampon de profondeur,
 # tolérance de profondeur (en cubes), grille des points.
@@ -48,8 +62,86 @@ POINTS_PAS_M = 0.05
 IMAGES_GARDEES = 40
 
 
-def nouveau_code(n=6):
-    return "".join(secrets.choice(ALPHABET) for _ in range(n))
+ECART_HEURE_MAX_S = 600
+FICHIER_CLE = os.path.join(os.path.expanduser("~"), ".venuecapture", "apercu_cle.json")
+
+
+def _b64(b: bytes) -> str:
+    return base64.urlsafe_b64encode(b).decode("ascii").rstrip("=")
+
+
+def _deb64(s: str) -> bytes:
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+class Cle:
+    """Clé secrète de cet ordinateur pour l'aperçu en direct (une seule, partagée par ses iPhones)."""
+
+    def __init__(self, ident: bytes, secret: bytes, nom=""):
+        if len(ident) != 8 or len(secret) != 32:
+            raise ValueError("clé invalide")
+        self.ident, self.secret, self.nom = ident, secret, nom
+        self._aead = AESGCM(secret)
+
+    @classmethod
+    def nouvelle(cls, nom=None):
+        return cls(secrets.token_bytes(8), secrets.token_bytes(32), nom or socket.gethostname())
+
+    @classmethod
+    def charger(cls, fichier=FICHIER_CLE, nouvelle=False):
+        """Clé gardée sur l'ordinateur ; créée au premier usage (ou si nouvelle=True)."""
+        if not nouvelle:
+            try:
+                with open(fichier, encoding="utf-8") as fh:
+                    d = json.load(fh)
+                return cls(bytes.fromhex(d["id"]), _deb64(d["cle"]), d.get("nom", ""))
+            except (OSError, ValueError, KeyError):
+                pass
+        c = cls.nouvelle()
+        os.makedirs(os.path.dirname(fichier), exist_ok=True)
+        tmp = fichier + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"id": c.ident.hex(), "cle": _b64(c.secret), "nom": c.nom,
+                       "cree": time.strftime("%Y-%m-%d %H:%M:%S")}, fh)
+        os.replace(tmp, fichier)
+        return c
+
+    @property
+    def empreinte(self):
+        """Empreinte courte, affichée des deux côtés pour vérifier l'appairage (pas secrète)."""
+        h = hashlib.sha256(b"venuecapture-apercu" + self.secret).hexdigest()[:8].upper()
+        return f"{h[:4]}-{h[4:]}"
+
+    def lien(self, adresses, port):
+        """Lien d'appairage, mis dans le QR code : l'appareil photo de l'iPhone ouvre l'app avec."""
+        q = urlencode({"v": 1, "id": self.ident.hex(), "k": _b64(self.secret),
+                       "a": ",".join(adresses), "p": port, "n": self.nom})
+        return "venuecapture://apparier?" + q
+
+    def chiffrer(self, en_clair: bytes, magie=b"VCD2") -> bytes:
+        nonce = secrets.token_bytes(12)
+        tete = magie + self.ident
+        return tete + nonce + self._aead.encrypt(nonce, en_clair, tete)
+
+    def dechiffrer(self, data: bytes, magie=b"VCD2") -> bytes:
+        if len(data) < 4 + 8 + 12 + 16 or data[:4] != magie:
+            raise PermissionError("paquet non chiffré")
+        if not secrets.compare_digest(data[4:12], self.ident):
+            raise PermissionError("autre clé (iPhone appairé à un autre ordinateur)")
+        try:
+            return self._aead.decrypt(data[12:24], data[24:], data[:12])
+        except InvalidTag:
+            raise PermissionError("signature invalide") from None
+
+
+def qr_image(texte, taille_module=6):
+    """QR code (image PIL) du lien d'appairage."""
+    import qrcode
+    q = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=taille_module, border=3)
+    q.add_data(texte)
+    q.make(fit=True)
+    return q.make_image(fill_color="black", back_color="white").get_image().convert("RGB")
 
 
 def lire_paquet(data: bytes):
@@ -274,12 +366,15 @@ class Scene:
 class Direct:
     """État partagé du serveur : scènes, sessions connues, enregistrement sur disque."""
 
-    def __init__(self, code=None, dossier=None):
-        self.code = code or nouveau_code()
+    def __init__(self, cle: Cle, dossier=None):
+        self.cle = cle
+        self.compteurs: dict[str, int] = {}
+        self.refus = 0
         self.lock = threading.Lock()
         self.scenes: dict[tuple, Scene] = {}
         self.courante = None
         self.sessions = set()
+        self.dernier_refus = None
         self.erreurs = 0
         self.dossier = dossier
         if dossier:
@@ -293,7 +388,16 @@ class Direct:
         return self.courante
 
     def recevoir(self, data: bytes) -> dict:
-        meta, jpeg = lire_paquet(data)
+        """Paquet chiffré de l'iPhone. PermissionError si la clé, la signature ou le compteur ne vont pas."""
+        meta, jpeg = lire_paquet(self.cle.dechiffrer(data))
+        sess = str(meta.get("session") or "")
+        n = int(meta.get("compteur") or 0)
+        if abs(float(meta.get("heure") or 0) - time.time()) > ECART_HEURE_MAX_S:
+            raise PermissionError("heure de l'iPhone trop éloignée (envoi rejoué ?)")
+        with self.lock:
+            if n <= self.compteurs.get(sess, 0):
+                raise PermissionError("envoi rejoué")
+            self.compteurs[sess] = n
         img = None
         if jpeg is not None and meta.get("type") in ("image", "photo"):
             try:
@@ -301,8 +405,8 @@ class Direct:
             except Exception:  # noqa: BLE001 — image illisible : on garde la pose et les points
                 img = None
         rep = {"ok": True}
+        rep["compteur"] = n
         with self.lock:
-            sess = meta.get("session")
             if sess and sess not in self.sessions:
                 self.sessions.add(sess)
                 if not meta.get("voxels"):
@@ -422,10 +526,8 @@ def faire_handler(direct: Direct):
             self._envoyer(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
 
         def _autorise(self, q):
-            if _local(self.client_address[0]):
-                return True
-            c = self.headers.get("X-VC-Code") or (q.get("code") or [""])[0]
-            return secrets.compare_digest(c.strip().upper(), direct.code)
+            # la vue 3D et les images ne sortent pas de l'ordinateur
+            return _local(self.client_address[0])
 
         def do_POST(self):
             u = urlparse(self.path)
@@ -435,25 +537,27 @@ def faire_handler(direct: Direct):
             if n <= 0 or n > TAILLE_MAX:
                 return self._json({"erreur": "taille"}, 413)
             data = self.rfile.read(n)
-            c = (self.headers.get("X-VC-Code") or "").strip().upper()
-            if not secrets.compare_digest(c, direct.code):
-                return self._json({"erreur": "code"}, 401)
             try:
                 rep = direct.recevoir(data)
-            except Exception as e:  # noqa: BLE001
+            except PermissionError as e:
+                direct.refus += 1
+                direct.dernier_refus = (time.time(), self.client_address[0], str(e))
+                return self._json({"erreur": "refusé"}, 401)
+            except Exception:  # noqa: BLE001
                 direct.erreurs += 1
-                return self._json({"erreur": str(e)}, 400)
-            self._json(rep)
+                return self._json({"erreur": "paquet illisible"}, 400)
+            corps = direct.cle.chiffrer(json.dumps(rep).encode("utf-8"), b"VCR2")
+            self._envoyer(200, corps, "application/octet-stream")
 
         def do_GET(self):
             u = urlparse(self.path)
             q = parse_qs(u.query)
             if u.path in ("/", "/index.html"):
+                if not _local(self.client_address[0]):
+                    return self._json({"erreur": "vue réservée à cet ordinateur"}, 403)
                 return self._envoyer(200, page_viewer(), "text/html; charset=utf-8")
-            if u.path == "/api/ping":
-                return self._json({"ok": True, "app": "Venue Capture", "apercu": 1})
             if not self._autorise(q):
-                return self._json({"erreur": "code"}, 401)
+                return self._json({"erreur": "vue réservée à cet ordinateur"}, 403)
             sid = (q.get("scene") or [None])[0]
             with direct.lock:
                 s = direct.scene(sid)
@@ -532,8 +636,8 @@ def _tailscale_ip():
 class Serveur:
     """Serveur d'aperçu dans un fil à part (utilisé par la fenêtre et la ligne de commande)."""
 
-    def __init__(self, port=PORT, code=None, dossier=None):
-        self.direct = Direct(code=code, dossier=dossier)
+    def __init__(self, port=PORT, cle=None, dossier=None):
+        self.direct = Direct(cle or Cle.charger(), dossier=dossier)
         self.httpd = ThreadingHTTPServer(("0.0.0.0", port), faire_handler(self.direct))
         self.httpd.daemon_threads = True
         self.port = self.httpd.server_address[1]
@@ -566,15 +670,25 @@ def dossier_session(racine=None):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Aperçu en direct du scan Venue Capture (iPhone → ordinateur)")
     ap.add_argument("--port", type=int, default=PORT)
-    ap.add_argument("--code", help="code à saisir dans l'app (par défaut : tiré au hasard)")
+    ap.add_argument("--nouvelle-cle", action="store_true",
+                    help="nouvelle clé : les iPhones déjà appairés devront scanner le nouveau QR code")
     ap.add_argument("--dossier", help="dossier où garder le journal, les vignettes et les PLY")
     ap.add_argument("--sans-navigateur", action="store_true")
     a = ap.parse_args(argv)
     d = a.dossier or dossier_session()
-    srv = Serveur(a.port, (a.code or "").upper() or None, d).demarrer()
-    print(f"Aperçu en direct : port {srv.port}, code {srv.direct.code}")
-    for nom, ip in adresses():
+    srv = Serveur(a.port, Cle.charger(nouvelle=a.nouvelle_cle), d).demarrer()
+    adr = adresses()
+    cle = srv.direct.cle
+    print(f"Aperçu en direct : port {srv.port}, clé {cle.empreinte}")
+    for nom, ip in adr:
         print(f"  adresse {nom} : {ip}")
+    lien = cle.lien([ip for _, ip in adr], srv.port)
+    qr = os.path.join(d, "appairage_qr.png")
+    try:
+        qr_image(lien).save(qr)
+        print(f"  QR code d'appairage (à scanner avec l'appareil photo de l'iPhone) : {qr}")
+    except ImportError:
+        print(f"  lien d'appairage (module qrcode absent) : {lien}")
     print(f"  page : {srv.url_locale}   (enregistrement : {d})")
     if not a.sans_navigateur:
         webbrowser.open(srv.url_locale)

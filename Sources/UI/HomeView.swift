@@ -8,6 +8,7 @@ struct HomeView: View {
     @State private var lidar = false
     @State private var kind: VenueKind? = nil
     @State private var active: CaptureStore?
+    @ObservedObject private var pairing = LivePairingStore.shared
 
     private var lidarSupported: Bool { ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) }
 
@@ -67,6 +68,12 @@ struct HomeView: View {
                 CaptureView(store: store)
             }
             .onAppear { library.refresh() }
+            .alert("Aperçu en direct", isPresented: Binding(get: { pairing.message != nil },
+                                                             set: { if !$0 { pairing.message = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(pairing.message ?? "")
+            }
         }
     }
 }

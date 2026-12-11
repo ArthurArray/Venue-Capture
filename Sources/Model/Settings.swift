@@ -148,11 +148,11 @@ struct CaptureSettings: Codable {
 
     /// Aperçu en direct sur un ordinateur (app ≥ 0.11.0), facultatif et désactivé par défaut.
     /// La capture complète reste sur l'iPhone ; seul un aperçu allégé part sur le réseau.
-    /// L'adresse et le code saisis sur l'écran d'accueil remplacent adresse et code.
+    /// Appairage et clé : QR code de l'application bureau (LivePairing). adresse : facultative,
+    /// essayée avant celles du QR code (l'adresse saisie sur l'écran d'accueil passe en premier).
     struct ApercuDirect: Codable {
         var actif: Bool
         var adresse: String
-        var code: String
         var port_defaut: Int
         var images_par_s: Double
         var largeur_image_px: Int

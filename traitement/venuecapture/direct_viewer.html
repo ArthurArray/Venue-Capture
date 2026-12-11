@@ -46,7 +46,7 @@
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="attente">En attente de l'iPhone…<br><small>Activer « Aperçu en direct » sur l'écran d'accueil de l'app, avec l'adresse et le code de cet ordinateur.</small></div>
+<div id="attente">En attente de l'iPhone…<br><small>Appairer l'iPhone (QR code de la fenêtre « Aperçu en direct »), puis activer l'aperçu sur l'écran d'accueil de l'app.</small></div>
 
 <div class="panneau" id="infos">
   <h1>Aperçu en direct</h1>
@@ -252,7 +252,7 @@ function frustum(p) {
 async function sonder() {
   try {
     const r = await fetch(api("/api/etat", { depuis: rev }), { cache: "no-store" });
-    if (r.status === 401) { etat("coupe", "Code manquant : ouvrir la page avec ?code=…"); return; }
+    if (r.status === 403) { etat("coupe", "Vue réservée à l'ordinateur qui reçoit le scan"); return; }
     const d = await r.json();
     if (d.attente) { etat("", "En attente de l'iPhone"); return; }
     document.getElementById("attente").style.display = "none";

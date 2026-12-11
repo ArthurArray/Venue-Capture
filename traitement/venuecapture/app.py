@@ -604,59 +604,95 @@ class App:
 
 
 class FenetreDirect:
-    """Aperçu en direct du scan (facultatif) : l'iPhone envoie un aperçu allégé pendant la capture."""
+    """Aperçu en direct du scan (facultatif) : l'iPhone appairé envoie un aperçu chiffré pendant la capture."""
 
     def __init__(self, root):
         self.srv = None
+        self.qr = None
         self.win = tk.Toplevel(root)
         self.win.title("Aperçu en direct du scan")
-        self.win.minsize(520, 340)
+        self.win.minsize(640, 420)
         f = ttk.Frame(self.win, padding=12)
         f.pack(fill="both", expand=True)
         ttk.Label(f, text="L'iPhone garde tout le scan en pleine qualité ; il envoie en plus un aperçu "
-                          "allégé que cet ordinateur affiche en 3D pendant la capture.",
-                  wraplength=480, foreground="#666").pack(anchor="w")
+                          "allégé, chiffré avec la clé de cet ordinateur, affiché en 3D pendant la capture.",
+                  wraplength=600, foreground="#666").pack(anchor="w")
+        haut = ttk.Frame(f)
+        haut.pack(fill="x", pady=10)
+        self.l_qr = ttk.Label(haut)
+        self.l_qr.pack(side="left", padx=(0, 12))
+        droite = ttk.Frame(haut)
+        droite.pack(side="left", fill="both", expand=True)
+        ttk.Label(droite, text="Appairer un iPhone : viser ce QR code avec l'appareil photo de l'iPhone, "
+                               "puis toucher « Ouvrir dans Venue Capture ». À faire une seule fois par iPhone.",
+                  wraplength=380).pack(anchor="w")
         self.infos = tk.StringVar(value="Arrêté.")
-        ttk.Label(f, textvariable=self.infos, font="TkFixedFont", justify="left").pack(anchor="w", pady=10)
+        ttk.Label(droite, textvariable=self.infos, font="TkFixedFont", justify="left").pack(anchor="w", pady=8)
         self.stats = tk.StringVar(value="")
-        ttk.Label(f, textvariable=self.stats, justify="left").pack(anchor="w")
+        ttk.Label(f, textvariable=self.stats, justify="left", wraplength=600).pack(anchor="w")
         b = ttk.Frame(f)
         b.pack(fill="x", pady=(10, 0))
         self.b_go = ttk.Button(b, text="Démarrer", command=self.basculer)
         self.b_go.pack(side="left")
         ttk.Button(b, text="Ouvrir la vue 3D", command=self.page).pack(side="left", padx=6)
         ttk.Button(b, text="Dossier de l'aperçu", command=self.dossier).pack(side="left")
+        ttk.Button(b, text="Nouvelle clé…", command=self.nouvelle_cle).pack(side="right")
         ttk.Label(f, text="En 4G : installer Tailscale (gratuit) sur l'iPhone et sur cet ordinateur, avec le "
-                          "même compte, puis saisir dans l'app l'adresse Tailscale ci-dessus et le code. "
-                          "Sur le même Wi-Fi, l'adresse du réseau local suffit.",
-                  wraplength=480, foreground="#666").pack(anchor="w", pady=(12, 0))
+                          "même compte. Le QR code contient aussi les adresses de l'ordinateur.",
+                  wraplength=600, foreground="#666").pack(anchor="w", pady=(12, 0))
         self.win.protocol("WM_DELETE_WINDOW", self.fermer)
         self.basculer()
         self.win.after(1000, self.tic)
 
-    def basculer(self):
+    def basculer(self, cle=None):
         from . import direct
         if self.srv:
             fichiers = self.arreter()
-            self.infos.set("Arrêté." + (f"\nÉcrit : {len(fichiers)} fichiers PLY dans le dossier de l'aperçu."
+            self.infos.set("Arrêté." + (f"\n{len(fichiers)} fichiers PLY écrits\ndans le dossier de l'aperçu."
                                          if fichiers else ""))
+            self.l_qr.configure(image="")
             self.b_go.configure(text="Démarrer")
             return
         try:
-            self.srv = direct.Serveur(direct.PORT, None, direct.dossier_session()).demarrer()
+            self.srv = direct.Serveur(direct.PORT, cle or direct.Cle.charger(), direct.dossier_session()).demarrer()
         except OSError as e:
-            self.infos.set(f"Impossible d'ouvrir le port {direct.PORT} : {e}")
+            self.infos.set(f"Impossible d'ouvrir le port {direct.PORT} :\n{e}")
             return
-        lignes = [f"Code à saisir dans l'app :  {self.srv.direct.code}", ""]
+        c = self.srv.direct.cle
         adr = direct.adresses()
+        lignes = [f"Clé de cet ordinateur : {c.empreinte}", "(la même s'affiche sur l'iPhone appairé)", ""]
         for nom, ip in adr:
             lignes.append(f"Adresse {nom:<13} {ip}")
         if not any(n == "Tailscale" for n, _ in adr):
-            lignes.append("Tailscale non détecté : nécessaire si l'iPhone est en 4G.")
-        lignes.append(f"Port : {self.srv.port}")
+            lignes.append("Tailscale non détecté : nécessaire en 4G.")
+        lignes.append(f"Port {self.srv.port}")
         self.infos.set("\n".join(lignes))
+        self._qr(c.lien([ip for _, ip in adr], self.srv.port))
         self.b_go.configure(text="Arrêter")
         self.page()
+
+    def _qr(self, lien):
+        import base64
+        import io
+        from . import direct
+        try:
+            buf = io.BytesIO()
+            direct.qr_image(lien, 5).save(buf, "PNG")
+            self.qr = tk.PhotoImage(data=base64.b64encode(buf.getvalue()).decode("ascii"))
+            self.l_qr.configure(image=self.qr)
+        except Exception as e:  # noqa: BLE001 — sans QR code, l'appairage reste possible par le lien
+            self.l_qr.configure(text=f"QR code indisponible ({e})")
+
+    def nouvelle_cle(self):
+        from . import direct
+        if not messagebox.askyesno("Nouvelle clé", "Créer une nouvelle clé pour cet ordinateur ?\n\n"
+                                   "Les iPhones déjà appairés ne pourront plus envoyer d'aperçu tant qu'ils "
+                                   "n'auront pas scanné le nouveau QR code.", parent=self.win):
+            return
+        cle = direct.Cle.charger(nouvelle=True)
+        if self.srv:
+            self.arreter()
+        self.basculer(cle)
 
     def arreter(self):
         if not self.srv:
@@ -687,12 +723,15 @@ class FenetreDirect:
             d = self.srv.direct
             with d.lock:
                 s = d.courante.resume() if d.courante else None
+            txt = "En attente de l'iPhone…"
             if s:
                 age = s["dernier_paquet_s"]
-                self.stats.set(f"{s['capture']} · repère {s['repere']} : {s['photos']} photos, {s['images']} images, "
-                               f"{s['cubes']} cubes ; dernier envoi il y a {age:.0f} s, {s['debit_ko_s']} ko/s")
-            else:
-                self.stats.set("En attente de l'iPhone…")
+                txt = (f"{s['capture']} · repère {s['repere']} : {s['photos']} photos, {s['images']} images, "
+                       f"{s['cubes']} cubes ; dernier envoi il y a {age:.0f} s, {s['debit_ko_s']} ko/s")
+            if d.refus and d.dernier_refus:
+                t, ip, why = d.dernier_refus
+                txt += f"\n{d.refus} envoi(s) refusé(s), dernier de {ip} il y a {time.time() - t:.0f} s : {why}"
+            self.stats.set(txt)
         self.win.after(1000, self.tic)
 
     def fermer(self):

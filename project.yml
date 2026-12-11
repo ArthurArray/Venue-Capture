@@ -21,6 +21,9 @@ targets:
         NSCameraUsageDescription: La caméra sert à photographier le lieu et à le situer en réalité augmentée.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        CFBundleURLTypes:
+          - CFBundleURLName: fr.venuecapture.apparier
+            CFBundleURLSchemes: [venuecapture]
         NSLocalNetworkUsageDescription: L'aperçu en direct (facultatif) envoie une image allégée du scan à votre ordinateur.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
@@ -36,7 +39,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: fr.venuecapture.app
         MARKETING_VERSION: "0.11.0"
-        CURRENT_PROJECT_VERSION: "17"
+        CURRENT_PROJECT_VERSION: "18"
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
         CODE_SIGN_STYLE: Automatic

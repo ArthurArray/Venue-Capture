@@ -24,18 +24,30 @@ Mettre à jour le tableau ci-dessus si une compatibilité change.
   scanner dentaire, l'iPhone en 4G et l'ordinateur sur un autre réseau (Wi-Fi ou partage) ;
   fonction facultative, l'iPhone garde tout le scan en pleine qualité pour la fin.
 - Application bureau 0.8.0 : bouton **Aperçu en direct…** (`venuecapture/direct.py`,
-  `direct_viewer.html`). Serveur HTTP sur le port 8765, protégé par un code de 6 caractères tiré
-  au hasard ; reçoit les paquets de l'app iPhone ≥ 0.11.0 (`VCD1` + JSON + JPEG) ; colore les
+  `direct_viewer.html`). Serveur HTTP sur le port 8765 ; reçoit les paquets chiffrés de l'app
+  iPhone ≥ 0.11.0 ; colore les
   cubes du lieu avec les images (vue la plus proche et la plus frontale, cubes cachés écartés par
   un tampon de profondeur 96 × 72) ; points suivis et LiDAR colorés par leur image. Vue 3D dans
   le navigateur (WebGL, sans dépendance) : couleurs du lieu ou couverture (mêmes couleurs que
   l'app), trajet, photos, dernière image, hauteur de coupe, suivi de l'iPhone, export PLY.
   Chaque session est gardée dans `~/VenueCapture/apercu_direct/<date>/` (journal des paquets,
   vignettes des photos, PLY des cubes et des points à l'arrêt).
-- Réseau : Tailscale (gratuit) sur l'iPhone et l'ordinateur ; la fenêtre affiche l'adresse
-  Tailscale (100.x) et celle du réseau local. Hors exécutable : `python -m venuecapture.direct`.
+- **Sécurité et appairage** (demande d'Arthur : sécuriser la liaison et associer « mon » iPhone à
+  « mon » ordinateur sans gêner une autre copie de l'app ailleurs) : chaque ordinateur a sa clé
+  secrète de 256 bits (`~/.venuecapture/apercu_cle.json`, droits 600), montrée en **QR code**
+  dans la fenêtre avec ses adresses ; l'iPhone la reçoit en scannant ce QR code. Chaque envoi est
+  chiffré et signé (AES-256-GCM, paquet `VCD2` + identifiant de clé + nonce) ; refusés : paquet en
+  clair, autre clé, paquet modifié, rejoué (compteur par session) ou d'heure à plus de 10 min ; la
+  réponse est chiffrée de même (`VCR2`). La vue 3D et les images ne sont servies qu'à
+  l'ordinateur lui-même. Empreinte de clé (ex. `2660-4A3C`) affichée des deux côtés ; « Nouvelle
+  clé… » révoque les iPhones appairés ; envois refusés comptés dans la fenêtre. Dépendances
+  ajoutées : `cryptography`, `qrcode` (requirements-build.txt).
+- Réseau : Tailscale (gratuit, chiffré aussi de son côté) sur l'iPhone et l'ordinateur ; le QR
+  code contient l'adresse Tailscale (100.x) et celle du réseau local. Hors exécutable :
+  `python -m venuecapture.direct` (QR code écrit dans le dossier de la session).
 - Essai (`tests/direct_test.py`, faux iPhone dans une salle de synthèse 24 × 9 × 32 m, 60 pas) :
-  code exigé, 60/60 paquets reçus, 21 477 cubes, 96 % colorés, 87 % à la bonne couleur (les
+  6 refus attendus (en clair, autre clé, même identifiant et autre secret, modifié, heure
+  ancienne, rejoué) et réponse illisible sans la clé ; 60/60 paquets reçus, 21 477 cubes, 96 % colorés, 87 % à la bonne couleur (les
   autres sur les arêtes du damier et les angles), points 100 % ; 13 ko par image 640 × 480,
   soit environ 0,1 Mbit/s en montée à une image par seconde ; serveur relancé → l'iPhone renvoie
   tout. Non essayé avec un vrai iPhone ni en 4G.

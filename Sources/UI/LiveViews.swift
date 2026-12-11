@@ -32,24 +32,46 @@ struct LiveBadge: View {
 struct LiveSettingsSection: View {
     @AppStorage(LiveLink.defaultsEnabled) private var enabled = false
     @AppStorage(LiveLink.defaultsAddress) private var address = ""
-    @AppStorage(LiveLink.defaultsCode) private var code = ""
+    @ObservedObject private var store = LivePairingStore.shared
+    @State private var pasted = ""
     let port: Int
 
     var body: some View {
         Section("Aperçu en direct sur ordinateur (facultatif)") {
             Toggle("Envoyer un aperçu pendant le scan", isOn: $enabled)
             if enabled {
-                TextField("Adresse de l'ordinateur (ex. 100.101.102.103)", text: $address)
+                if let p = store.pairing {
+                    LabeledContent("Appairé à", value: p.name)
+                    LabeledContent("Clé", value: p.fingerprint)
+                    if !p.addresses.isEmpty {
+                        Text("Adresses : " + p.addresses.joined(separator: ", "))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Button("Oublier cet ordinateur", role: .destructive) { store.forget() }
+                } else {
+                    Text("Pas encore appairé. Sur l'ordinateur : application bureau > « Aperçu en direct… ». Viser son QR code avec l'appareil photo de l'iPhone et toucher « Ouvrir dans Venue Capture ».")
+                        .font(.caption)
+                    HStack {
+                        TextField("…ou coller le lien d'appairage", text: $pasted)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button("OK") {
+                            if let u = URL(string: pasted.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                                store.handle(u)
+                            }
+                            pasted = ""
+                        }
+                        .disabled(pasted.isEmpty)
+                    }
+                }
+                TextField("Autre adresse (facultatif)", text: $address)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
-                TextField("Code affiché par l'ordinateur", text: $code)
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
                 if !address.isEmpty, LiveLink.endpointURL(address, port: port) == nil {
                     Text("Adresse illisible.").font(.caption).foregroundStyle(.orange)
                 }
-                Text("Ouvrir « Aperçu en direct » dans l'application bureau : elle affiche son adresse et son code. En 4G, installer Tailscale sur l'iPhone et l'ordinateur (même compte) et saisir l'adresse Tailscale de l'ordinateur (100.x.x.x). Le scan complet reste enregistré sur l'iPhone en pleine qualité ; une coupure réseau ne le gêne pas.")
+                Text("Chaque envoi est chiffré avec la clé de l'ordinateur appairé : une autre copie de l'app ne peut ni l'utiliser ni lire l'aperçu. En 4G, installer Tailscale sur l'iPhone et l'ordinateur (même compte). Le scan complet reste enregistré sur l'iPhone en pleine qualité ; une coupure réseau ne le gêne pas.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

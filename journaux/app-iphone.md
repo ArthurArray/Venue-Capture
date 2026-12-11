@@ -14,11 +14,19 @@ fichiers) et ajoute ici, en haut, un titre `## <version> — <date>`. La CI refu
 ## 0.11.0 — 2026-12-11
 - Demande d'Arthur : aperçu du scan en direct sur l'ordinateur, iPhone en 4G ; fonction
   facultative, l'iPhone garde tout le scan en pleine qualité pour la fin. App iPhone 0.11.0
-  build 17 (0.10.0 est pris par le siège modèle, PR #12) : **aperçu en direct**
+  build 18 (0.10.0 est pris par le siège modèle, PR #12) : **aperçu en direct**
   (`Sources/Live/LiveLink.swift`, `Sources/UI/LiveViews.swift`, réglages `apercu_direct` de
   capture_defaults.json), désactivé par défaut.
-  - Écran d'accueil : interrupteur, adresse de l'ordinateur (Tailscale 100.x, ou réseau local) et
-    code affichés par l'application bureau ≥ 0.8.0.
+  - **Appairage** (`Sources/Live/LivePairing.swift`) : l'appareil photo de l'iPhone scanne le QR
+    code de l'application bureau ≥ 0.8.0 (lien `venuecapture://apparier?…`, schéma d'URL de
+    l'app) ; la clé de 256 bits de l'ordinateur va dans le trousseau de l'iPhone (jamais sur le
+    réseau), ses adresses dans les réglages. Écran d'accueil : interrupteur, ordinateur appairé,
+    empreinte de clé à comparer avec l'ordinateur, « Oublier cet ordinateur », lien à coller si
+    besoin, autre adresse facultative.
+  - **Chiffrement** : chaque envoi est chiffré et signé avec cette clé (AES-256-GCM, CryptoKit),
+    avec un compteur et l'heure contre le rejeu ; une réponse qui n'est pas chiffrée avec la même
+    clé est ignorée. Une autre copie de l'app, appairée à un autre ordinateur, ne peut pas envoyer
+    à celui-ci ni lire son aperçu. Adresses du QR code essayées tour à tour, Tailscale d'abord.
   - Pendant la capture : une image par seconde réduite à 640 px (JPEG 0,5, ~15 ko) avec la pose
     ARKit, les intrinsèques, 400 points suivis et 1 500 points LiDAR au plus ; une vignette
     1 024 px de chaque photo prise ; toutes les 2 s les cubes du lieu dont l'état ou les risques
