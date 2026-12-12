@@ -52,9 +52,14 @@ def matching_mode(cap, cfg, poses):
     if mode != "auto":
         return mode
     n = len(cap["images"])
-    if n <= al["seuil_exhaustif"]:
+    vrac = cap.get("mode") == "vrac"
+    # photos en vrac (internet…) : aucun ordre de prise de vue, aucune pose AR pour guider
+    if n <= al["seuil_exhaustif"] or (vrac and n <= al.get("seuil_exhaustif_vrac", 300)):
         return "exhaustive"
-    return "ar" if len(poses) >= 0.8 * n else "sequential"
+    if len(poses) >= 0.8 * n:
+        return "ar"
+    video = sum(1 for e in cap["images"] if e.get("groupe_camera"))
+    return "semblables" if vrac and video < 0.5 * n else "sequential"
 
 
 def vocab_tree(src):
@@ -281,6 +286,14 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
                          lambda: pycolmap.match_vocabtree(db, matching_options=mopt, pairing_options=vo,
                                                           device=dev))
                 log(f"raccord entre repères AR : {vo.num_images} images semblables par photo")
+    elif mode == "semblables" and vocab_tree(al["arbre_vocabulaire"]):
+        # photos sans ordre : chaque photo comparée aux plus semblables (arbre de vocabulaire)
+        vo = pycolmap.VocabTreePairingOptions()
+        vo.vocab_tree_path = vocab_tree(al["arbre_vocabulaire"])
+        vo.num_images = max(30, al["raccord_images_semblables"] * 2)
+        log(f"appariement par images semblables : {vo.num_images} par photo")
+        apparier(lambda: cmx.apparier_semblables(gpu, db, vo.vocab_tree_path, vo.num_images, log, gi),
+                 lambda: pycolmap.match_vocabtree(db, matching_options=mopt, pairing_options=vo, device=dev))
     elif mode == "sequential":
         po = pycolmap.SequentialPairingOptions()
         po.overlap = al["recouvrement_sequentiel"]

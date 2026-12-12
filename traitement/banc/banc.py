@@ -1,15 +1,17 @@
 """Banc de mesure de la qualité des scans : chaque version du moteur notée sur les mêmes scènes.
 
     python banc/banc.py preparer --donnees D [--scenes a,b | --court]
-    python banc/banc.py lancer   --donnees D --sortie R [--scenes a,b | --court]
-    python banc/banc.py comparer R/resultats.json banc/reference.json [--md R/resume.md]
+    python banc/banc.py lancer   --donnees D --sortie R [--scenes a,b | --court] [--rapide]
+    python banc/banc.py comparer R/resultats.json [--md R/resume.md]
 
 preparer : rend les salles de synthèse (Blender en module Python : variable BANC_BLENDER_PY = le
            python qui a `bpy`, sinon celui-ci), les dégrade, télécharge les scènes ETH3D ;
            tout est gardé dans D (cache de la CI) et n'est refait que s'il manque.
 lancer   : pour chaque scène, prépare le dossier de capture, lance `python -m vcap`, note le
            paquet (banc/noter.py) ; écrit R/resultats.json.
-comparer : tableau de la version mesurée face à la référence ; code de sortie 1 si la qualité
+comparer : tableau de la version mesurée face à la référence du même profil (banc/reference.json
+           pour le traitement complet, banc/reference_rapide.json pour --rapide, le profil du
+           contrôle rapide sur place, 4 à 5 fois plus court) ; code de sortie 1 si la qualité
            baisse au-delà des tolérances de banc/tolerances.toml.
 """
 import argparse
@@ -239,9 +241,7 @@ def capture_de(s, donnees, dossier):
             c = _cote_eth3d(d, facteur, rng)
             if c:
                 reglages["echelle"]["cotes"] = [c]
-    if s.get("rapide"):
-        reglages.setdefault("banc", {})["rapide"] = True
-    _ecrire_toml(os.path.join(cap, "vcap.toml"), {k: v for k, v in reglages.items() if k != "banc"})
+    _ecrire_toml(os.path.join(cap, "vcap.toml"), reglages)
     return cap, gt
 
 
@@ -254,11 +254,11 @@ def version_moteur():
     return vcap.__version__
 
 
-def lancer(sc, donnees, sortie):
+def lancer(sc, donnees, sortie, rapide=False):
     os.makedirs(sortie, exist_ok=True)
     res_path = os.path.join(sortie, "resultats.json")
     res = json.load(open(res_path)) if os.path.exists(res_path) else {}
-    res.update(version=version_moteur(), date=time.strftime("%Y-%m-%d"))
+    res.update(version=version_moteur(), date=time.strftime("%Y-%m-%d"), profil="rapide" if rapide else "complet")
     res.setdefault("scenes", {})
     from noter import noter
     for s in sc:
@@ -272,7 +272,7 @@ def lancer(sc, donnees, sortie):
         work = os.path.join(d, "travail")
         shutil.rmtree(work, ignore_errors=True)
         cmd = [sys.executable, "-m", "vcap", cap, "-o", out, "--work", work]
-        if s.get("rapide"):
+        if rapide or s.get("rapide"):
             cmd.append("--rapide")
         journal(f"scène {s['nom']} : {' '.join(cmd)}")
         t0 = time.time()
@@ -309,8 +309,8 @@ COLONNES = [("photos_alignees_pct", "photos alignées %", +1), ("echelle_erreur_
 
 
 def comparer(res, ref, tol):
-    lignes = [f"Moteur vcap {res.get('version')} ({res.get('date')}) face à la référence "
-              f"vcap {ref.get('version', '—')} ({ref.get('date', '—')})", "",
+    lignes = [f"Moteur vcap {res.get('version')} ({res.get('date')}, profil {res.get('profil', 'complet')}) "
+              f"face à la référence vcap {ref.get('version', '—')} ({ref.get('date', '—')})", "",
               "| scène | " + " | ".join(c[1] for c in COLONNES) + " |",
               "|---|" + "---|" * len(COLONNES)]
     baisses = []
@@ -344,7 +344,8 @@ def comparer(res, ref, tol):
     if baisses:
         lignes.append("**Baisse de qualité au-delà des tolérances :** " + " ; ".join(baisses))
     else:
-        lignes.append("Aucune baisse au-delà des tolérances (banc/tolerances.toml).")
+        lignes.append("Aucune baisse au-delà des tolérances (banc/tolerances.toml)."
+                      if ref else "Pas encore de référence pour ce profil : ce run la fournit.")
     return "\n".join(lignes), baisses
 
 
@@ -356,16 +357,20 @@ def main():
     ap.add_argument("--sortie", default="banc_resultats")
     ap.add_argument("--scenes")
     ap.add_argument("--court", action="store_true", help="seulement les scènes « court = true »")
+    ap.add_argument("--rapide", action="store_true", help="(lancer) profil du contrôle rapide sur place")
     ap.add_argument("--md", help="(comparer) écrit le tableau en Markdown dans ce fichier")
     a = ap.parse_args()
     if a.commande == "preparer":
         preparer(scenes(a.scenes, a.court), a.donnees)
     elif a.commande == "lancer":
-        lancer(scenes(a.scenes, a.court), a.donnees, a.sortie)
+        lancer(scenes(a.scenes, a.court), a.donnees, a.sortie, a.rapide)
     else:
         res = json.load(open(a.fichiers[0], encoding="utf-8"))
-        ref = json.load(open(a.fichiers[1], encoding="utf-8")) if len(a.fichiers) > 1 and os.path.exists(
-            a.fichiers[1]) else {}
+        ref_path = a.fichiers[1] if len(a.fichiers) > 1 else os.path.join(
+            ICI, "reference_rapide.json" if res.get("profil") == "rapide" else "reference.json")
+        ref = json.load(open(ref_path, encoding="utf-8")) if os.path.exists(ref_path) else {}
+        if ref and ref.get("profil", "complet") != res.get("profil", "complet"):
+            raise SystemExit(f"référence {ref_path} d'un autre profil ({ref.get('profil')})")
         with open(os.path.join(ICI, "tolerances.toml"), "rb") as f:
             tol = tomllib.load(f)
         md, baisses = comparer(res, ref, tol)
