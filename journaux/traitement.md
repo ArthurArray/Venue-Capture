@@ -35,6 +35,12 @@ Mettre à jour le tableau ci-dessus si une compatibilité change.
 - Limites : service d'essai de Cloudflare, sans garantie de disponibilité ; une requête au plus
   100 Mo (nos envois font ~15 ko). Essai (`tests/direct_test.py`) : adresse lue avec un faux
   cloudflared, vue refusée à travers le tunnel ; vrai tunnel non essayé ici (réseau fermé).
+- Arthur : l'aperçu doit s'ouvrir dans une fenêtre de l'application, pas dans le navigateur.
+  **Fenêtre d'aperçu 3D** native (`venuecapture/vue_apercu.py`, pywebview : WebKit sur Mac,
+  WebView2 d'Edge sur Windows), même page et même design ; processus à part (l'exécutable relancé
+  avec `--vue-apercu <adresse>`, car Tk garde le fil principal), fermée avec l'aperçu. Sans
+  pywebview (hors exécutable), le navigateur reste le repli. La CI vérifie
+  `--vue-apercu --verifier` dans chaque exécutable. Dépendance ajoutée : `pywebview`.
 - Embarque le moteur vcap 0.13.0, inchangé.
 
 ## bureau 0.8.0 · vcap 0.13.0 — 2026-12-12

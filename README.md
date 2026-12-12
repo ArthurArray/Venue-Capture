@@ -25,7 +25,7 @@ avant. Une coupure réseau ne gêne jamais la capture.
 
 1. Aucun compte ni logiciel à installer. Application bureau ≥ 0.9.0 : **Aperçu en direct…**
    ouvre un tunnel Cloudflare temporaire (sans compte), affiche un QR code et ouvre la vue 3D
-   dans le navigateur. L'iPhone peut être en 4G et l'ordinateur sur n'importe quel Wi-Fi ou
+   dans une fenêtre de l'application. L'iPhone peut être en 4G et l'ordinateur sur n'importe quel Wi-Fi ou
    partage de connexion. L'adresse du tunnel change à chaque démarrage de l'aperçu : rescanner
    le QR code (la clé reste la même, l'app met juste l'adresse à jour).
 2. (Facultatif) Tailscale ou le même Wi-Fi marchent aussi : leurs adresses sont dans le QR code.

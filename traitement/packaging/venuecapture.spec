@@ -40,7 +40,14 @@ def analyse(script, extra_hidden=()):
                     hiddenimports=hidden + list(extra_hidden), excludes=excludes, noarchive=False)
 
 
-a_app = analyse("packaging/entree_app.py", ["tkinter", "venuecapture.app", "venuecapture.direct"])
+# fenêtre de l'aperçu en direct : pywebview (WebKit sur Mac, WebView2 sur Windows)
+VUE = ["venuecapture.vue_apercu", "webview"]
+for pkg in ["webview"] + (["pythonnet", "clr_loader"] if os.name == "nt" else []):
+    d, b, h = collect_all(pkg)
+    datas += d
+    binaries += b
+    VUE += h
+a_app = analyse("packaging/entree_app.py", ["tkinter", "venuecapture.app", "venuecapture.direct"] + VUE)
 a_cli = analyse("packaging/entree_cli.py")
 
 exe_app = EXE(PYZ(a_app.pure), a_app.scripts, [], exclude_binaries=True,

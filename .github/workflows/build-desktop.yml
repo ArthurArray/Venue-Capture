@@ -106,6 +106,9 @@ jobs:
             CLI="dist/VenueCapture/venuecapture-cli.exe"
           fi
           "$CLI" --version
+          # fenêtre de l'aperçu en direct (pywebview) : bibliothèques présentes
+          if [ "$RUNNER_OS" = "macOS" ]; then APP="dist/Venue Capture.app/Contents/MacOS/VenueCapture"; else APP="dist/VenueCapture/VenueCapture.exe"; fi
+          "$APP" --vue-apercu --verifier && echo "fenêtre d'aperçu : OK"
           cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/traitement/$CLI" --verifier
 
       - name: Paquet zip

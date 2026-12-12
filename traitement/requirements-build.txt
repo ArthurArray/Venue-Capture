@@ -4,3 +4,4 @@ certifi
 pyinstaller==6.22.3
 cryptography>=44
 qrcode>=8
+pywebview>=5

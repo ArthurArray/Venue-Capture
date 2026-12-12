@@ -611,6 +611,7 @@ class FenetreDirect:
         self.qr = None
         self.tunnel = None
         self.tunnel_vu = None
+        self.vue = None
         self.adr = []
         self.win = tk.Toplevel(root)
         self.win.title("Aperçu en direct du scan")
@@ -637,7 +638,7 @@ class FenetreDirect:
         b.pack(fill="x", pady=(10, 0))
         self.b_go = ttk.Button(b, text="Démarrer", command=self.basculer)
         self.b_go.pack(side="left")
-        ttk.Button(b, text="Ouvrir la vue 3D", command=self.page).pack(side="left", padx=6)
+        ttk.Button(b, text="Fenêtre d'aperçu 3D", command=self.page).pack(side="left", padx=6)
         ttk.Button(b, text="Dossier de l'aperçu", command=self.dossier).pack(side="left")
         ttk.Button(b, text="Nouvelle clé…", command=self.nouvelle_cle).pack(side="right")
         ttk.Label(f, text="iPhone en 4G : cet ordinateur ouvre un tunnel Cloudflare temporaire, sans compte. "
@@ -712,6 +713,9 @@ class FenetreDirect:
         self.basculer(cle)
 
     def arreter(self):
+        if self.vue and self.vue.poll() is None:
+            self.vue.terminate()
+        self.vue = None
         if self.tunnel:
             self.tunnel.arreter()
             self.tunnel = None
@@ -724,9 +728,22 @@ class FenetreDirect:
             return []
 
     def page(self):
-        if self.srv:
+        """Vue 3D dans une fenêtre de l'application (processus à part, voir vue_apercu.py)."""
+        if not self.srv:
+            return
+        if self.vue and self.vue.poll() is None:
+            return  # déjà ouverte
+        url = self.srv.url_locale
+        if FROZEN:
+            cmd = [sys.executable, "--vue-apercu", url]
+        else:
+            cmd = [sys.executable, "-m", "venuecapture.vue_apercu", url]
+        try:
+            self.vue = subprocess.Popen(cmd, cwd=None if FROZEN else os.path.dirname(os.path.dirname(
+                os.path.abspath(__file__))))
+        except OSError:
             import webbrowser
-            webbrowser.open(self.srv.url_locale)
+            webbrowser.open(url)
 
     def dossier(self):
         if self.srv and self.srv.direct.dossier:
