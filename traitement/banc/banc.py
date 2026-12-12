@@ -60,7 +60,7 @@ def rendre_synthese(source, env, donnees):
         return out
     py = os.environ.get("BANC_BLENDER_PY", sys.executable)
     e = dict(os.environ, **env)
-    journal(f"rendu de la salle de synthèse « {source} » (Blender, environ 30 s par photo)")
+    journal(f"rendu de la salle de synthèse « {source} » (Blender, quelques minutes)")
     subprocess.run([py, os.path.join(TRAITEMENT, "tests", "synth_venue.py"), out], env=e, check=True,
                    stdout=subprocess.DEVNULL)
     return out
@@ -270,7 +270,8 @@ def lancer(sc, donnees, sortie, rapide=False):
         cap, gt = capture_de(s, donnees, d)
         out = os.path.join(d, "paquet.vcap")
         work = os.path.join(d, "travail")
-        shutil.rmtree(work, ignore_errors=True)
+        if os.environ.get("BANC_GARDER_TRAVAIL") != "1":   # 1 : réutilise l'alignement (mise au point)
+            shutil.rmtree(work, ignore_errors=True)
         cmd = [sys.executable, "-m", "vcap", cap, "-o", out, "--work", work]
         if rapide or s.get("rapide"):
             cmd.append("--rapide")

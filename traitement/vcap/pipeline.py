@@ -959,8 +959,8 @@ def build(cap_dir, out_path, cfg, work=None):
                                                          else "pas de poses AR"))
         # sans mire ni app (photos en vrac, vidéo) : cotes connues, plan coté, sinon estimation
         s0 = esm.normaliser(rec, cams)
-        A0, t0, dims0, _ = room_frame(rec, cams, cap, s0, cfg)
-        f0 = Frame(s0, A0, t0)
+        A0, tr0, dims0, _ = room_frame(rec, cams, cap, s0, cfg)
+        f0 = Frame(s0, A0, tr0)
         facteurs, cotes_echelle = esm.mesurer_cotes(ec.get("cotes") or [], cap, cams, f0, dims0, log)
         scale_resid = 0.0
         if facteurs:
