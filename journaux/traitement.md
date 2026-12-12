@@ -53,6 +53,9 @@ mire, photos difficiles, et un banc de mesure qui note chaque version.
   mur, un gradin coupait la salle (6 x 3,2 m au lieu de 6 x 8) : la paroi la plus éloignée fait le
   mur, F-score à 5 cm de 24 à 79 sur les photos seules (comme avec l'app).
 - Essais : `tests/video_test.py` conforme (34 images gardées sur 8 s, aucune floue, 8/8 vues).
+  Salle difficile (profil rapide) : masques des zones brûlées + éclaircissement 120/145 photos
+  alignées, modèle complet (F-score 74 à 5 cm) ; sans eux 101/145 et traitement arrêté (« sol ou
+  murs introuvables »).
 
 ## bureau 0.10.0 · vcap 0.13.0 — 2026-12-12
 
