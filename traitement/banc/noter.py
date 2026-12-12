@@ -54,6 +54,8 @@ def centres_paquet(work, man):
     """Centres des photos alignées dans le repère salle : {nom source (minuscules, sans ext.): C}."""
     import pycolmap
 
+    if not os.path.isdir(os.path.join(work, "sparse")) and os.path.isdir(os.path.join(work, "rapide")):
+        work = os.path.join(work, "rapide")   # contrôle rapide : dossier de travail séparé
     sp = os.path.join(work, "sparse")
     recs = [pycolmap.Reconstruction(os.path.join(sp, d)) for d in sorted(os.listdir(sp))
             if os.path.exists(os.path.join(sp, d, "images.bin"))]
@@ -215,6 +217,10 @@ def noter(scene, vcap_path, work, dossier_note):
                 photos_alignees_pct=round(100 * q.get("images_aligned", 0) / max(1, q.get("images_total") or 1), 1),
                 echelle_methode=man["scale"]["method"], temps_s=q.get("processing_s"),
                 statut=q.get("status"), avertissements=len(q.get("warnings") or []))
+    # échelle par la hauteur de prise de vue (contrôle d'une cote connue) : sa justesse sur vraies photos
+    for c in man["scale"].get("cotes") or []:
+        if c.get("etat") == "contrôle" and c.get("ecart_pct") is not None:
+            note["echelle_hauteur_ecart_pct"] = c["ecart_pct"]
     C_rec = centres_paquet(work, man)
     if scene["type"] == "synthese":
         meta, C_gt = gt_synthese(scene["gt"])
@@ -228,6 +234,9 @@ def noter(scene, vcap_path, work, dossier_note):
         note["maillage"] = "absent"
         return note
     rec = trimesh.load(maillage, force="mesh", process=False)
+    if maillage.endswith(".glb"):   # glTF : Y haut (x, z, -y) -> repère salle Z haut
+        V = np.asarray(rec.vertices)
+        rec = trimesh.Trimesh(np.stack([V[:, 0], -V[:, 2], V[:, 1]], 1), rec.faces, process=False)
     note["faces"] = int(len(rec.faces))
     R_pts = _echantillons(rec, 600_000, 1)
     R_pts = c * R_pts @ R.T + t
