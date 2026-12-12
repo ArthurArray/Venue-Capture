@@ -53,6 +53,9 @@ devinée.
   (2) sans photo maîtresse (vrac, lieu seul), le plan vertical le plus proche du centre faisait le
   mur, un gradin coupait la salle (6 x 3,2 m au lieu de 6 x 8) : la paroi la plus éloignée fait le
   mur, F-score à 5 cm de 24 à 79 sur les photos seules (comme avec l'app).
+- Sans plan horizontal ou vertical dans le nuage clairsemé (murs unis, ETH3D kicker : « Sol ou murs
+  introuvables »), le repère se replie sur le bas du nuage (sol) et ses axes vus de dessus au lieu
+  de s'arrêter ; jusqu'à 20 plans cherchés (10 avant).
 - Essais : `tests/video_test.py` conforme (34 images gardées sur 8 s, aucune floue, 8/8 vues).
   Salle difficile (profil rapide) : masques des zones brûlées + éclaircissement 120/145 photos
   alignées, modèle complet (F-score 74 à 5 cm) ; sans eux 101/145 et traitement arrêté (« sol ou

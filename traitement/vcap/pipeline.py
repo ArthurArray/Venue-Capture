@@ -477,7 +477,7 @@ def surface_points(rec, image_ids):
     return np.array(pts)
 
 
-def segment_planes(P, Z, tol, iters, min_pts, max_planes=10):
+def segment_planes(P, Z, tol, iters, min_pts, max_planes=10):  # noqa: D401
     """Plans dominants d'un nuage sans surfaces étiquetées : RANSAC successif.
 
     Renvoie [(n, c, points, horizontal)] du plus grand au plus petit.
@@ -640,11 +640,30 @@ def _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method, complexe=
     """
     g = cfg["geometrie"]
     P = np.array([p.xyz for p in rec.points3D.values()]) * s
-    segs = segment_planes(P, Z, g["tolerance_plan_m"], g["iterations_ransac"], g["points_min_plan"])
+    segs = segment_planes(P, Z, g["tolerance_plan_m"], g["iterations_ransac"], g["points_min_plan"],
+                          max_planes=g.get("plans_max_segmentation", 20))
     hz = [x for x in segs if x[3]]
     vt = [x for x in segs if not x[3]]
-    if not hz or not vt:
-        raise SystemExit("Sol ou murs introuvables dans le nuage de points")
+    replis = []
+    log(f"repère : {len(segs)} plans ({len(hz)} horizontaux, {len(vt)} verticaux) dans {len(P)} points")
+    if not hz:
+        # sol peu texturé (pas de plan dans le nuage clairsemé) : le bas du nuage fait le sol
+        hz_all = P @ Z
+        z1 = float(np.percentile(hz_all, 1.0))
+        hz = [(Z, None, P[np.abs(hz_all - z1) < 0.05], True)]
+        replis.append("sol pris au bas du nuage (aucun plan horizontal)")
+    if not vt and hero is None:
+        # murs unis (ETH3D kicker : aucun plan vertical) : axes du nuage vu de dessus
+        Q = P - P.mean(0)
+        Qh = Q - np.outer(Q @ Z, Z)
+        w_, v_ = np.linalg.eigh(Qh.T @ Qh)
+        d0 = v_[:, -1] - (v_[:, -1] @ Z) * Z
+        vt_axe = d0 / np.linalg.norm(d0)
+        replis.append("axes de la salle tirés de l'étendue du nuage (aucun mur plan)")
+    elif not vt:
+        raise SystemExit("Murs introuvables dans le nuage de points")
+    if replis:
+        log("repère : " + " ; ".join(replis))
     heights = [float(np.median(x[2] @ Z)) for x in hz]
     z_floor = min(heights)
     floor = hz[int(np.argmin(heights))]
@@ -653,15 +672,18 @@ def _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method, complexe=
     if hero is not None:
         fwd = hero.R.T @ np.array([0.0, 0.0, 1.0])
         axis_method = "visée de la photo maîtresse (mur LED devant)"
-    else:
+    elif vt:
         n0 = vt[0][0]
         fwd = n0
         axis_method = "plus grand mur (pas de mur LED désigné)"
+    else:
+        fwd = vt_axe
+        axis_method = "étendue du nuage (aucun mur plan)"
     yh = fwd - (fwd @ Z) * Z
     Y = yh / np.linalg.norm(yh)
     # aligne Y sur le mur vertical le plus proche de cette direction
-    best = max(vt, key=lambda x: abs(x[0] @ Y) * len(x[2]) if abs(x[0] @ Y) > 0.9 else 0)
-    if abs(best[0] @ Y) > 0.9:
+    best = max(vt, key=lambda x: abs(x[0] @ Y) * len(x[2]) if abs(x[0] @ Y) > 0.9 else 0) if vt else None
+    if best is not None and abs(best[0] @ Y) > 0.9:
         nb = best[0] - (best[0] @ Z) * Z
         nb /= np.linalg.norm(nb)
         Y = nb if nb @ Y > 0 else -nb
@@ -707,7 +729,7 @@ def _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method, complexe=
     t = -np.array([(xl + xr) / 2, ye, z0])
     dims = dict(width=float(xr - xl), height=float(Hh), depth=float(yb - ye))
     return A, t, dims, dict(entry=me, back_wall=mb, vertical=vertical_method, axis=axis_method,
-                            segmentation="géométrique (surfaces non étiquetées)",
+                            segmentation="géométrique (surfaces non étiquetées)", replis=replis,
                             plane_points={f"plan_{i}": int(len(x[2])) for i, x in enumerate(segs)})
 
 
