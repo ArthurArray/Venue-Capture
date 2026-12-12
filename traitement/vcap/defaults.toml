@@ -34,8 +34,30 @@ marqueur_m = 0.0375             # marqueur = 75 % du carré, pour toutes les mir
 mires = [0, 17, 34, 51, 68, 85, 102, 119]
 # Côté de carré de chaque mire, dans l'ordre de `mires` (m).
 carres_m_par_mire = [0.050, 0.050, 0.050, 0.050, 0.050, 0.050, 0.035, 0.035]
-# Source de l'échelle : "auto" (mires, sinon poses AR de l'app), "mires" ou "ar".
+# Source de l'échelle : "auto" (mires, sinon poses AR de l'app, sinon cotes connues ou plan coté,
+# sinon estimation), "mires", "ar" ou "cotes".
 source = "auto"
+# Sans mire ni app (photos en vrac, internet, vidéo de drone ; vcap ≥ 0.14.0) : cotes connues.
+# Une cote = une distance réelle entre deux points A et B pointés sur les photos : chaque point
+# est donné par [photo, x, y] (pixels de la photo telle qu'elle s'affiche, coin haut gauche = 0).
+# Vu sur 2 photos ou plus, il est triangulé ; vu sur une seule, il doit être AU SOL (posé sur le
+# plan du sol). Ou une dimension du lieu : dimension = "largeur" / "profondeur" / "hauteur".
+# Exemple (dans le vcap.toml du lieu) :
+#   [[echelle.cotes]]
+#   nom = "longueur du terrain de basket"
+#   metres = 28.0
+#   a = [["IMG_0012.jpg", 412, 1630], ["IMG_0015.jpg", 220, 1702]]
+#   b = [["IMG_0012.jpg", 3550, 1588]]
+# L'application bureau a un outil pour les pointer (« Cote connue… »).
+cotes = []
+# Sans mire, ni app, ni cote, ni plan coté : échelle ESTIMÉE par la hauteur médiane des photos
+# au-dessus du sol (photos prises debout : 1,55 m), à 10-20 % près, signalée « à vérifier ».
+hauteur_prise_m = 1.55
+# Avec une cote connue, l'échelle par la hauteur de prise de vue sert de contrôle : au-delà de
+# cet écart (%), la cote est signalée « à vérifier » (pointage faux ?).
+controle_hauteur_max_pct = 30.0
+# Échelle estimée + plan coté : plage de recherche de l'échelle du calage du plan (%).
+plan_ecart_estimee_pct = 35.0
 # Écart toléré entre l'échelle des mires et celle des poses AR (%), au-delà : « à vérifier ».
 ecart_ar_max_pct = 3.0
 # Au-delà de ce résidu, le paquet est marqué « à vérifier ».
@@ -75,6 +97,18 @@ raccord_photos = 15
 # Nombre d'images semblables comparées à chaque photo ; 0 = désactivé.
 raccord_images_semblables = 25
 arbre_vocabulaire = "https://github.com/colmap/colmap/releases/download/3.11.1/vocab_tree_faiss_flickr100K_words32K.bin"
+# Photos pour la recherche des points seulement (les textures gardent les originales, vcap ≥ 0.14.0) :
+# photos sombres (luminance médiane < sombre_luminance) éclaircies par CLAHE ;
+# zones brûlées (LED allumées, projecteurs, reflets spéculaires : pixels ≥ 250, taches de plus
+# de saturees_aire_min_pct % de l'image) masquées avec une marge, si elles couvrent moins de
+# saturees_part_max_pct % de la photo.
+eclaircir_sombres = true
+sombre_luminance = 0.18
+clahe_limite = 3.0
+masquer_saturees = true
+saturees_aire_min_pct = 0.05
+saturees_marge_pct = 1.0
+saturees_part_max_pct = 30.0
 # Utiliser le GPU (CUDA) si disponible : "auto", "cuda" ou "cpu".
 calcul = "auto"
 # Windows : pycolmap n'a pas CUDA ; l'extraction et l'appariement passent alors par COLMAP CUDA
@@ -82,6 +116,22 @@ calcul = "auto"
 # Chemin d'un autre colmap.exe (vide = celui de l'application) et numéro de la carte à utiliser.
 colmap_exe = ""
 gpu_index = 0
+
+[video]
+# Vidéos (.mp4, .mov…) dans le dossier de capture (vcap ≥ 0.14.0) : drone, GoPro, téléphone.
+# Une image est gardée chaque fois que la vue s'est déplacée de deplacement_pct % de la largeur
+# (ou après ecart_max_s secondes), la plus nette des candidates ; les images plus floues que
+# nettete_min_rel × la médiane de leurs voisines sont écartées. Une caméra par vidéo.
+# GoPro : préférer un champ « Moyen » ou « Étroit » (ou « Linéaire ») ; le très grand angle
+# (fisheye) se corrige moins bien.
+analyse_ips = 4.0
+deplacement_pct = 6.0
+ecart_max_s = 4.0
+nettete_min_rel = 0.45
+images_max = 400
+taille_max_px = 0
+luminance_min = 0.04
+qualite_jpeg = 95
 
 [ar]
 # Recalage des poses AR de l'app sur l'alignement photo (un recalage par repère AR).

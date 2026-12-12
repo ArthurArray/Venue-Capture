@@ -24,12 +24,24 @@ Deux formes sont acceptées :
    (« echelle », « maitresse », « bandes », « liaison », « entree »).
    Gauche et droite s'entendent face au mur LED.
 
+3. Mode vrac (vcap ≥ 0.14.0) : des photos et/ou des vidéos sans rangement particulier
+   (photos trouvées sur internet, appareil photo, vidéo de drone ou de GoPro), dans le
+   dossier ou ses sous-dossiers. Pas de photo maîtresse : paquet « lieu entier ». Sans mire
+   ni app, l'échelle vient d'une cote connue ([echelle] cotes), d'un plan coté, ou à défaut
+   d'une estimation grossière (hauteur de prise de vue), signalée « à vérifier ».
+
+Les vidéos (.mp4, .mov…) sont acceptées dans les deux derniers modes : une image est gardée à
+chaque fois que la vue a assez changé, la plus nette (vcap/video.py) ; les images d'une même
+vidéo partagent une caméra.
+
 Dans les deux cas, les photos sont préparées dans le dossier de travail :
 orientation EXIF appliquée, HEIC converti en JPEG, noms à plat.
 """
 import json
 import os
 import unicodedata
+
+from .video import VIDEO_EXT, est_video, extraire as extraire_video
 
 IMG_EXT = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".tif", ".tiff"}
 SURFACES = ("sol", "plafond", "mur_gauche", "mur_droit", "mur_fond")
@@ -72,7 +84,25 @@ def _surface_of(dirname):
 
 def _images_in(d):
     return sorted(f for f in os.listdir(d)
-                  if os.path.splitext(f)[1].lower() in IMG_EXT and not f.startswith("."))
+                  if os.path.splitext(f)[1].lower() in IMG_EXT | VIDEO_EXT and not f.startswith("."))
+
+
+# dossiers jamais lus comme photos en mode vrac (plan coté, sorties, travail)
+VRAC_EXCLUS = ("plan", "plans", "travail", "work", "sortie", "fidelite", "rapide")
+
+
+def scan_vrac(cap_dir):
+    """Toutes les photos et vidéos du dossier et de ses sous-dossiers (mode vrac)."""
+    items = []
+    for root, dirs, files in os.walk(cap_dir):
+        dirs[:] = sorted(d for d in dirs if not d.startswith((".", "_")) and _norm(d) not in VRAC_EXCLUS)
+        for f in sorted(files):
+            if f.startswith(".") or os.path.splitext(f)[1].lower() not in IMG_EXT | VIDEO_EXT:
+                continue
+            if _norm(os.path.splitext(f)[0]).startswith("plan"):
+                continue
+            items.append((os.path.join(root, f), "link", None))
+    return items
 
 
 def scan_folders(cap_dir):
@@ -164,16 +194,42 @@ def load_capture(cap_dir, work, cfg, log=print):
         return img_out, cap
 
     items, unknown = scan_folders(cap_dir)
+    mode = "dossiers"
+    if not items:
+        items, unknown = scan_vrac(cap_dir), []
+        mode = "vrac"
+        if items:
+            log(f"mode vrac : {len(items)} photo(s) ou vidéo(s) sans rangement par passe")
     if unknown:
         log("dossiers ignorés (nom non reconnu) :", ", ".join(unknown))
     if not items:
         raise SystemExit("Aucune photo trouvée : ni capture.json, ni dossiers 1_echelle, "
-                         "2_photo_maitresse, 3_bandes/..., 4_liaison")
+                         "2_photo_maitresse, 3_bandes/..., 4_liaison, ni photos ou vidéos en vrac")
     images = []
     from . import avancement as av
+    vcfg = cfg.get("video") or {}
     for i, (src, role, surface) in enumerate(items):
         av.progres(i, len(items))
         tag = role if surface is None else f"{role}_{surface}"
+        stem = _norm(os.path.splitext(os.path.basename(src))[0]).replace(".", "_")
+        if est_video(src):
+            # images tirées de la vidéo : une caméra commune (groupe), rôle de son dossier
+            pref = f"{i:04d}_{tag}_{stem}"
+            marque = os.path.join(img_out, f".{pref}.fait")
+            if os.path.exists(marque):
+                with open(marque, encoding="utf-8") as f:
+                    tirees = json.load(f)
+            else:
+                tirees = extraire_video(src, img_out, pref, vcfg, log)
+                with open(marque, "w", encoding="utf-8") as f:
+                    json.dump(tirees, f)
+            for nom, t, _ in tirees:
+                e = dict(file=nom, role="link" if role in ("scale", "hero") else role,
+                         source=os.path.relpath(src, cap_dir), video_t=t, groupe_camera=pref)
+                if surface:
+                    e["surface"] = surface
+                images.append(e)
+            continue
         name = f"{i:04d}_{tag}_{os.path.splitext(os.path.basename(src))[0]}.jpg"
         dst = os.path.join(img_out, name)
         if not os.path.exists(dst):
@@ -186,13 +242,13 @@ def load_capture(cap_dir, work, cfg, log=print):
         images.append(e)
     counts = {}
     for e in images:
-        k = e.get("surface") or e.get("pass") or e["role"]
+        k = e.get("surface") or e.get("pass") or ("vidéo" if e.get("groupe_camera") else e["role"])
         counts[k] = counts.get(k, 0) + 1
     log("photos par passe :", ", ".join(f"{k} {v}" for k, v in counts.items()))
-    if not any(e["role"] == "hero" for e in images):
-        raise SystemExit("Il manque la photo maîtresse (dossier 2_photo_maitresse)")
+    if mode == "dossiers" and not any(e["role"] == "hero" for e in images):
+        log("pas de photo maîtresse (dossier 2_photo_maitresse) : paquet « lieu entier » seulement")
     sc = cfg["echelle"]
-    cap = dict(format="vcap-capture", version=1, mode="dossiers", led_wall=cfg["lieu"]["mur_led"],
+    cap = dict(format="vcap-capture", version=1, mode=mode, led_wall=cfg["lieu"]["mur_led"],
                scale=dict(charuco=dict(squares=sc["carres"], square_m=sc["carre_m"],
                                        marker_m=sc["marqueur_m"], dictionary=sc["dictionnaire"],
                                        boards=sc["mires"])),

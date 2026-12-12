@@ -24,6 +24,7 @@ from . import ar as arm
 from . import colmap_exe as cmx
 from . import plan as planm
 from . import avancement as av
+from . import echelle_sans_mire as esm
 from .dossier import load_capture
 
 SURFACES = ("sol", "plafond", "mur_gauche", "mur_droit", "mur_fond")
@@ -90,6 +91,94 @@ def app_intrinsics(cap):
     return float(np.median((K[:, 0] + K[:, 1]) / 2)), float(np.median(K[:, 2])), float(np.median(K[:, 3]))
 
 
+def groupes_camera(cap):
+    """Photos qui partagent un objectif connu : images d'une même vidéo (vcap ≥ 0.14.0)."""
+    g = {}
+    for e in (cap or {}).get("images", []):
+        if e.get("groupe_camera"):
+            g.setdefault(e["groupe_camera"], []).append(e["file"])
+    return g
+
+
+def preparer_sfm(image_dir, work, cfg, cap=None):
+    """Copies des photos pour la recherche des points (les textures gardent les originales) :
+    photos sombres éclaircies (CLAHE), zones brûlées (LED allumées, projecteurs, reflets
+    spéculaires) masquées. Renvoie (dossier des photos, dossier des masques ou "")."""
+    al = cfg["alignement"]
+    masks = os.path.join(work, "masques")
+    eclaircir = al.get("eclaircir_sombres", True)
+    saturees = al.get("masquer_saturees", True)
+    if not (eclaircir or saturees):
+        return image_dir, masks if os.path.isdir(masks) else ""
+    out = os.path.join(work, "images_alignement")
+    out_m = os.path.join(work, "masques_alignement")
+    fait = os.path.join(out, ".fait.json")
+    noms = sorted(f for f in os.listdir(image_dir) if f.lower().endswith((".jpg", ".jpeg", ".png")))
+    if os.path.exists(fait):
+        with open(fait, encoding="utf-8") as f:
+            st = json.load(f)
+        return out, out_m if st.get("masques") else ""
+    os.makedirs(out, exist_ok=True)
+    os.makedirs(out_m, exist_ok=True)
+    seuil = al.get("sombre_luminance", 0.18) * 255
+    n_sombres, n_masques, frac = 0, 0, []
+    for i, nom in enumerate(noms):
+        av.progres(i, len(noms))
+        src = os.path.join(image_dir, nom)
+        im = cv2.imread(src)
+        dst = os.path.join(out, nom)
+        if im is None:
+            shutil.copy2(src, dst)
+            continue
+        h, w = im.shape[:2]
+        mpeople = os.path.join(masks, nom + ".png")
+        m = cv2.imread(mpeople, cv2.IMREAD_GRAYSCALE) if os.path.exists(mpeople) else None
+        m = np.full((h, w), 255, np.uint8) if m is None else m
+        modif = False
+        if saturees:
+            v = im.max(-1)
+            sat = (v >= 250).astype(np.uint8)
+            n_, lab, stats, _ = cv2.connectedComponentsWithStats(sat, connectivity=8)
+            gros = np.zeros(n_, bool)
+            gros[1:] = stats[1:, cv2.CC_STAT_AREA] >= al.get("saturees_aire_min_pct", 0.05) / 100 * h * w
+            zone = gros[lab]
+            part = float(zone.mean())
+            if zone.any() and part <= al.get("saturees_part_max_pct", 30.0) / 100:
+                r = max(2, int(w * al.get("saturees_marge_pct", 1.0) / 100))
+                k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+                zone = cv2.dilate(zone.astype(np.uint8), k) > 0
+                m = np.where(zone, 0, m).astype(np.uint8)
+                n_masques += 1
+                frac.append(part)
+        cv2.imwrite(os.path.join(out_m, nom + ".png"), m)
+        g = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
+        if eclaircir and float(np.median(g)) < seuil:
+            lab_ = cv2.cvtColor(im, cv2.COLOR_BGR2LAB)
+            cl = cv2.createCLAHE(clipLimit=al.get("clahe_limite", 3.0), tileGridSize=(8, 8))
+            lab_[..., 0] = cl.apply(lab_[..., 0])
+            im = cv2.cvtColor(lab_, cv2.COLOR_LAB2BGR)
+            modif = True
+            n_sombres += 1
+        if modif:
+            cv2.imwrite(dst, im, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        else:
+            try:
+                os.link(src, dst)
+            except OSError:
+                shutil.copy2(src, dst)
+    if n_sombres:
+        log(f"alignement : {n_sombres} photo(s) sombre(s) éclaircie(s) pour la recherche des points")
+    if n_masques:
+        log(f"alignement : zones brûlées masquées sur {n_masques} photo(s) "
+            f"(LED, projecteurs, reflets ; {np.mean(frac) * 100:.1f} % de l'image en moyenne)")
+    avec_masques = bool(n_masques) or os.path.isdir(masks)
+    if not avec_masques:
+        shutil.rmtree(out_m, ignore_errors=True)
+    with open(fait, "w", encoding="utf-8") as f:
+        json.dump(dict(sombres=n_sombres, masques=avec_masques, saturees=n_masques), f)
+    return out, out_m if avec_masques else ""
+
+
 def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
     al = cfg["alignement"]
     poses = arm.ar_poses(cap) if cap else {}
@@ -100,9 +189,10 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
     os.makedirs(sparse, exist_ok=True)
     reader = pycolmap.ImageReaderOptions()
     reader.camera_model = al["modele_camera"]
-    masks = os.path.join(work, "masques")
-    if os.path.isdir(masks):
-        reader.mask_path = masks  # zones à 0 (personnes) ignorées par l'alignement
+    # photos pour la recherche des points : sombres éclaircies, zones brûlées masquées
+    sfm_dir, masks = preparer_sfm(image_dir, work, cfg, cap)
+    if masks:
+        reader.mask_path = masks  # zones à 0 (personnes, zones brûlées) ignorées par l'alignement
     camera_mode = al["mode_camera"]
     known = app_intrinsics(cap) if (cap and al["intrinseques_app"]) else None
     if known:
@@ -118,11 +208,27 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
     n_img = len(cap["images"]) if cap else len(os.listdir(image_dir))
     av.etape("points")  # avancement : lignes « Processed file [i/n] » de COLMAP, lues par l'appli
     gi = al.get("gpu_index", 0)
+    # une caméra par vidéo (même objectif pour toutes ses images), le reste selon mode_camera
+    groupes = groupes_camera(cap)
+    dans_groupes = {f for v in groupes.values() for f in v}
+    reste = [e["file"] for e in (cap or {}).get("images", []) if e["file"] not in dans_groupes]
+    lots = [(sorted(v), "SINGLE") for v in groupes.values()]
+    if not groupes:
+        lots = [([], camera_mode)]
+    elif reste:
+        lots.append((reste, camera_mode))
+    if groupes:
+        log(f"{len(groupes)} vidéo(s) : une caméra par vidéo")
     if gpu:
         try:
-            cmx.extraire(gpu, db, image_dir, al["modele_camera"], camera_mode,
-                        reader.camera_params, masks if os.path.isdir(masks) else "",
-                        al["points_par_photo"], log, gi)
+            for k, (noms, mode_c) in enumerate(lots):
+                liste = ""
+                if noms:
+                    liste = os.path.join(work, f"liste_photos_{k}.txt")
+                    with open(liste, "w", encoding="utf-8") as f:
+                        f.writelines(n + "\n" for n in noms)
+                cmx.extraire(gpu, db, sfm_dir, al["modele_camera"], mode_c, reader.camera_params, masks,
+                             al["points_par_photo"], log, gi, image_list=liste)
         except Exception as e:  # noqa: BLE001
             log(f"COLMAP CUDA en échec ({e}) : extraction refaite sur le processeur")
             gpu = None
@@ -134,8 +240,9 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
         ext.sift.max_num_features = al["points_par_photo"]
         if al.get("taille_max_px", 0) > 0:  # photos réduites pour l'extraction (contrôle rapide)
             ext.max_image_size = int(al["taille_max_px"])
-        pycolmap.extract_features(db, image_dir, camera_mode=getattr(pycolmap.CameraMode, camera_mode),
-                                  reader_options=reader, extraction_options=ext, device=dev)
+        for noms, mode_c in lots:
+            pycolmap.extract_features(db, sfm_dir, image_names=noms, camera_mode=getattr(pycolmap.CameraMode, mode_c),
+                                      reader_options=reader, extraction_options=ext, device=dev)
     log("points d'intérêt extraits" + (" (GPU)" if gpu else ""))
     av.etape("appariement")
     mopt = pycolmap.FeatureMatchingOptions()
@@ -410,8 +517,7 @@ def room_frame(rec, cams, cap, s, cfg):
             downs.append(cam.R.T @ np.array(grav))
     hero = next((cams[by_name[e["file"]]] for e in cap["images"]
                  if e["role"] == "hero" and e["file"] in by_name), None)
-    if hero is None and not downs:
-        raise SystemExit("Ni photo maîtresse ni gravité mesurée : impossible de trouver la verticale")
+    verticale_photos = hero is None and not downs
 
     def ids_for(surface):
         return [by_name[e["file"]] for e in cap["images"]
@@ -424,6 +530,9 @@ def room_frame(rec, cams, cap, s, cfg):
         down = np.mean(downs, 0)
         Z = -down / np.linalg.norm(down)
         vertical_method = "gravité mesurée (IMU)"
+    elif verticale_photos:
+        # ni app ni photo maîtresse (photos en vrac, vidéo) : haut moyen des photos, puis le sol
+        Z, vertical_method, _ = esm.verticale_photos(rec, cams, s, cfg, ransac_plane)
     else:
         # sans app : la photo maîtresse est prise de niveau (fiche P1), puis le sol affine
         up = -(hero.R.T @ np.array([0.0, 1.0, 0.0]))
@@ -824,13 +933,54 @@ def build(cap_dir, out_path, cfg, work=None):
     if ec["source"] in ("auto", "mires"):
         s, scale_resid, n_corners, corners = charuco_scale(image_dir, cams, spec, ec["vues_min_par_coin"])
     scale_method = "charuco"
-    if s is None:
-        if ec["source"] == "mires" or s_ar is None:
-            raise SystemExit("Échelle introuvable : aucune mire ChArUco triangulée"
-                             + ("" if s_ar is not None else " et pas de poses AR"))
+    echelle_sure = True          # False : estimation grossière, à remplacer par un plan coté
+    cotes_echelle = None
+    pc = cfg.get("plan", {})
+    if s is None and ec["source"] in ("auto", "ar") and s_ar is not None:
         s, scale_resid, scale_method = s_ar, 0.0, "poses AR"
         warnings.append("Échelle tirée des poses AR de l'app (sans mire) : précision de l'ordre de 1 à 2 %.")
         log(f"échelle par les poses AR : {s:.4f}")
+    elif s is None:
+        if ec["source"] in ("mires", "ar"):
+            raise SystemExit("Échelle introuvable : " + ("aucune mire ChArUco triangulée" if ec["source"] == "mires"
+                                                         else "pas de poses AR"))
+        # sans mire ni app (photos en vrac, vidéo) : cotes connues, plan coté, sinon estimation
+        s0 = esm.normaliser(rec, cams)
+        A0, t0, dims0, _ = room_frame(rec, cams, cap, s0, cfg)
+        f0 = Frame(s0, A0, t0)
+        facteurs, cotes_echelle = esm.mesurer_cotes(ec.get("cotes") or [], cap, cams, f0, dims0, log)
+        scale_resid = 0.0
+        if facteurs:
+            s = s0 * float(np.median(facteurs))
+            scale_method = f"cotes connues ({len(facteurs)})"
+            if len(facteurs) > 1:
+                scale_resid = float(np.std(facteurs) / np.mean(facteurs) * 100)
+            log(f"échelle par {len(facteurs)} cote(s) connue(s) : {s:.4f}, dispersion {scale_resid:.2f} %")
+            # contrôle : la hauteur de prise de vue qu'implique cette échelle (photos prises debout ?)
+            kh, _ = esm.estimer_par_hauteur(cams, f0, ec.get("hauteur_prise_m", 1.55))
+            if kh is not None:
+                ecart_h = (s0 * kh / s - 1) * 100
+                cotes_echelle.append(dict(nom="contrôle : hauteur de prise de vue", etat="contrôle",
+                                          ecart_pct=round(ecart_h, 2)))
+                log(f"contrôle : l'échelle par la hauteur de prise de vue diffère de {ecart_h:+.1f} %")
+                if abs(ecart_h) > ec.get("controle_hauteur_max_pct", 30.0):
+                    warnings.append(f"Cote connue et hauteur de prise de vue en désaccord ({ecart_h:+.0f} %) : "
+                                    "vérifier le pointage de la cote (ou photos prises en hauteur, drone).")
+        else:
+            k, h = esm.estimer_par_hauteur(cams, f0, ec.get("hauteur_prise_m", 1.55))
+            if k is None:
+                k, h = 1.0, None
+            s, echelle_sure = s0 * k, False
+            scale_method = "estimée (hauteur de prise de vue)"
+            if pc.get("fichier"):
+                log("échelle provisoire par la hauteur de prise de vue : le plan coté la fixera")
+            else:
+                warnings.append(
+                    "Échelle ESTIMÉE (ni mire, ni app, ni cote connue, ni plan coté) : photos supposées prises "
+                    f"à {ec.get('hauteur_prise_m', 1.55):.2f} m du sol, erreur possible de 10 à 20 %. "
+                    "Ajouter une cote connue ([[echelle.cotes]] dans vcap.toml) ou un plan coté.")
+                log(f"échelle ESTIMÉE par la hauteur de prise de vue ({h if h else 0:.2f} unités → "
+                    f"{ec.get('hauteur_prise_m', 1.55):.2f} m) : à vérifier")
     else:
         log(f"échelle {s:.4f}, résidu {scale_resid:.2f} %, {n_corners} coins")
     scale_ar_diff = None
@@ -844,7 +994,9 @@ def build(cap_dir, out_path, cfg, work=None):
     # plan coté (facultatif, vcap ≥ 0.9.0) : lu en traits, calé automatiquement sur le scan
     # (surfaces verticales du nuage SfM vues de dessus) ; s'il fait foi, l'échelle de la capture
     # est recalée sur lui AVANT tout export (paquet Blender, modèle propre Depence)
-    pc = cfg.get("plan", {})
+    if not echelle_sure:
+        # échelle estimée : le calage du plan cherche l'échelle sur une plage large et la recale
+        pc = dict(pc, ecart_max_pct=max(pc.get("ecart_max_pct", 5.0), ec.get("plan_ecart_estimee_pct", 35.0)))
     plan_info, plan_lu, plan_p = None, None, None
     if pc.get("fichier"):
         try:
@@ -874,9 +1026,10 @@ def build(cap_dir, out_path, cfg, work=None):
                 plan_lu = None
             else:
                 log(f"plan : la capture diffère de {gap:+.2f} % du plan")
-                if pc["recaler_echelle"] and abs(gap) <= pc["ecart_max_pct"]:
+                if (pc["recaler_echelle"] or not echelle_sure) and abs(gap) <= pc["ecart_max_pct"]:
                     s /= plan_p[1]
-                    scale_method += " recalée sur le plan coté"
+                    scale_method = ("plan coté" if not echelle_sure else scale_method + " recalée sur le plan coté")
+                    echelle_sure = True
                     plan_info["echelle_recalee"] = True
                     A, t, dims, geo_q = room_frame(rec, cams, cap, s, cfg)
                     plan_p, st = planm.caler(plan_lu, nuage(s, A, t), pc, init=None, echelle_libre=False, log=log)
@@ -888,6 +1041,9 @@ def build(cap_dir, out_path, cfg, work=None):
                 plan_info["etat"] = "calé"
                 plan_info["correction"] = dict(rotation_deg=round(math.degrees(plan_p[0]) % 360, 3),
                                                echelle=round(float(plan_p[1]), 5))
+    if not echelle_sure and pc.get("fichier"):
+        warnings.append("Échelle ESTIMÉE : le plan coté n'a pas pu la fixer (calage incertain) ; erreur possible "
+                        "de 10 à 20 %. Ajouter une cote connue ([[echelle.cotes]]).")
     frame = Frame(s, A, t)
     W, H, D = dims["width"], dims["height"], dims["depth"]
     log(f"salle W={W:.3f} H={H:.3f} D={D:.3f} m")
@@ -1167,7 +1323,7 @@ def build(cap_dir, out_path, cfg, work=None):
         color_gain_bgr=gain.round(4).tolist(), textures=tex_quality,
         geometry=geo_q, detailed_model=detail_q, checks=checks, warnings=warnings, ar=ar_q, zones=zone_stats, pieces=pieces_q, processing_s=round(time.time() - t0, 1),
         app_vigilance=vigilance_app(cap),
-        status="ok" if scale_resid <= ec["residu_max_pct"] and not warnings else "à vérifier",
+        status="ok" if scale_resid <= ec["residu_max_pct"] and not warnings and echelle_sure else "à vérifier",
     )
     manifest = dict(
         format="vcap", version=FORMAT_VERSION, format_version=FORMAT_VERSION,
@@ -1180,7 +1336,10 @@ def build(cap_dir, out_path, cfg, work=None):
         led_wall=cap.get("led_wall", cfg["lieu"]["mur_led"]) if led_mode else None,
         content="mur_led" if led_mode else "lieu",
         band_depth=band,
-        scale=dict(method=scale_method, residual_pct=round(scale_resid, 3)),
+        scale=dict(method=scale_method, residual_pct=round(scale_resid, 3), sure=echelle_sure,
+                   cotes=cotes_echelle,
+                   # passage COLMAP -> salle (salle = A @ (s * p) + t) : banc de mesure, débogage
+                   repere=dict(s=float(s), A=np.asarray(A).round(9).tolist(), t=np.asarray(t).round(6).tolist())),
         zones=zones,
         rigging=rigging,
         cotes=cotes,

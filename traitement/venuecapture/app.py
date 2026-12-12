@@ -98,6 +98,8 @@ class App:
         ttk.Label(bl, textvariable=self.plan_info, foreground="#666").pack(side="left", padx=(16, 6))
         self.b_echelle = ttk.Button(bl, text="Pointer l'échelle du plan…", command=self.pointer_echelle)
         self.b_echelle.pack(side="right")
+        # photos sans mire (internet, appareil, drone) : distance connue pointée sur une photo
+        ttk.Button(bl, text="Cote connue sur une photo…", command=self.cote_photo).pack(side="right", padx=6)
         self._plan_maj()
         ttk.Label(f, text="Le dossier de travail garde l'alignement : relancer avec d'autres réglages "
                           "ne refait pas COLMAP.", foreground="#666").grid(row=r + 1, column=0, columnspan=3,
@@ -452,6 +454,49 @@ class App:
             return
         PointerEchelle(self.root, img, self._echelle_pointee)
 
+    def cote_photo(self):
+        """Cote connue (vcap ≥ 0.14.0) : deux points AU SOL sur une photo et leur distance réelle,
+        ajoutés au vcap.toml du dossier de capture ([[echelle.cotes]])."""
+        cap = self.v["capture"].get().strip()
+        if not cap or not os.path.isdir(cap):
+            messagebox.showinfo("Venue Capture", "Choisissez d'abord le dossier de capture.")
+            return
+        photo = filedialog.askopenfilename(
+            title="Photo où l'on voit une distance connue AU SOL (lignes du terrain, carrelage…)",
+            initialdir=cap, filetypes=[("Photos", "*.jpg *.jpeg *.png *.heic *.tif *.tiff"), ("Tous", "*")])
+        if not photo:
+            return
+        try:
+            from PIL import Image, ImageOps
+            try:
+                import pillow_heif
+                pillow_heif.register_heif_opener()
+            except ImportError:
+                pass
+            with Image.open(photo) as im:
+                img = ImageOps.exif_transpose(im).convert("RGB")
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror("Venue Capture", f"Photo illisible : {e}")
+            return
+
+        def fini(pts, d):
+            (x1, y1), (x2, y2) = pts
+            nom = os.path.basename(photo)
+            toml = os.path.join(cap, "vcap.toml")
+            bloc = ("\n[[echelle.cotes]]\n"
+                    f'nom = "cote pointée sur {nom}"\n'
+                    f"metres = {d:g}\n"
+                    f'a = [["{nom}", {x1:.1f}, {y1:.1f}]]\n'
+                    f'b = [["{nom}", {x2:.1f}, {y2:.1f}]]\n')
+            with open(toml, "a", encoding="utf-8") as f:
+                f.write(bloc)
+            self.ecrire(f"Cote connue ajoutée à {toml} : {d:g} m sur {nom} (points au sol).\n")
+
+        PointerEchelle(self.root, img, fini,
+                       titre="Cote connue : cliquez deux points AU SOL dont vous connaissez la distance",
+                       invite="Point 1 : un point au sol (coin du terrain, bout d'une ligne…), puis précisez dans la loupe.",
+                       question="Distance réelle entre les deux points au sol (m) :")
+
     def _echelle_pointee(self, pts, d):
         (x1, y1), (x2, y2) = pts
         self.v["plan_echelle"].set(f"{x1:.1f},{y1:.1f},{x2:.1f},{y2:.1f},{d:g}")
@@ -722,18 +767,20 @@ def image_plan(path):
 class PointerEchelle:
     """Deux clics sur le plan (chacun affiné dans une loupe), puis la distance réelle."""
 
-    def __init__(self, root, img, fini):
+    def __init__(self, root, img, fini, titre=None, invite=None, question=None):
         from PIL import ImageTk
         self.img, self.fini, self.pts = img, fini, []
+        self.question = question or "Distance réelle entre les deux points (m) :"
         self.w = tk.Toplevel(root)
-        self.w.title("Échelle du plan : cliquez deux points dont vous connaissez la distance")
+        self.w.title(titre or "Échelle du plan : cliquez deux points dont vous connaissez la distance")
         W, H = img.size
         self.f = min(1.0, 1100 / W, 720 / H)
         self.tkimg = ImageTk.PhotoImage(img.resize((max(1, int(W * self.f)), max(1, int(H * self.f)))))
         self.c = tk.Canvas(self.w, width=self.tkimg.width(), height=self.tkimg.height(), cursor="crosshair")
         self.c.pack()
         self.c.create_image(0, 0, anchor="nw", image=self.tkimg)
-        self.msg = tk.StringVar(value="Point 1 : cliquez près d'un coin ou d'un bout de cote, puis précisez dans la loupe.")
+        self.msg = tk.StringVar(value=invite or "Point 1 : cliquez près d'un coin ou d'un bout de cote, "
+                                                  "puis précisez dans la loupe.")
         ttk.Label(self.w, textvariable=self.msg).pack(anchor="w", padx=8, pady=6)
         self.c.bind("<Button-1>", self.clic)
 
@@ -766,8 +813,7 @@ class PointerEchelle:
             (a, b), (c2, d2) = self.pts
             self.c.create_line(a * self.f, b * self.f, c2 * self.f, d2 * self.f, fill="#e0201e", width=2)
             from tkinter import simpledialog
-            dist = simpledialog.askfloat("Échelle du plan", "Distance réelle entre les deux points (m) :",
-                                         parent=self.w, minvalue=0.01)
+            dist = simpledialog.askfloat("Distance connue", self.question, parent=self.w, minvalue=0.01)
             if dist:
                 self.fini(self.pts, dist)
                 self.w.destroy()

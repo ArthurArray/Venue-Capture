@@ -85,7 +85,7 @@ def lancer(exe, commande, args, log):
 
 
 def extraire(exe, db, image_dir, camera_model, camera_mode, camera_params, mask_path, max_features, log,
-             gpu_index=0, gpu=True):
+             gpu_index=0, gpu=True, image_list=""):
     args = ["--database_path", db, "--image_path", image_dir,
             "--ImageReader.camera_model", camera_model,
             "--FeatureExtraction.use_gpu", int(gpu), "--FeatureExtraction.gpu_index", gpu_index,
@@ -96,6 +96,8 @@ def extraire(exe, db, image_dir, camera_model, camera_mode, camera_params, mask_
         args += ["--ImageReader.camera_params", camera_params]
     if mask_path:
         args += ["--ImageReader.mask_path", mask_path]
+    if image_list:  # seulement ces photos (une caméra par vidéo, vcap ≥ 0.14.0)
+        args += ["--ImageReader.image_list_path", image_list]
     lancer(exe, "feature_extractor", args, log)
 
 

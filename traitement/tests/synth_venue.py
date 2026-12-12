@@ -13,6 +13,11 @@ Variables d'environnement (facultatives) :
                     l'app 0.4 : tours complets du pilier et de la régie à deux hauteurs, marche
                     le long des gradins, murs de face en marchant, sol vu de haut.
   SYNTH_LIMIT=n   : seulement les n premières photos.
+  SYNTH_RES=LxH   : taille des photos (2000x1500 par défaut ; banc de la CI : 1600x1200).
+  SYNTH_RAPIDE=1  : rendu rapide (2 échantillons, sans débruitage : la scène n'est faite que de
+                    matériaux émissifs, le débruitage n'y apporte rien) ; environ 3 fois plus vite.
+  SYNTH_UNI=1     : murs, mur du fond et plafond peints d'une couleur unie (grain très faible,
+                    comme une peinture mate) : surfaces sans texture, cas difficile du banc.
 """
 import json
 import math
@@ -25,10 +30,11 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 W, H, D = 6.0, 3.0, 8.0
-RES = (2000, 1500)
+RES = tuple(int(v) for v in os.environ.get("SYNTH_RES", "2000x1500").split("x"))
 VOLUMES = os.environ.get("SYNTH_VOLUMES") == "1"
 DENSE = os.environ.get("SYNTH_DENSE") == "1"
 LIDAR = os.environ.get("SYNTH_LIDAR") == "1"
+UNI = os.environ.get("SYNTH_UNI") == "1"
 DEPTH_RES = (256, 192)
 LENS, SENSOR = 24.0, 36.0
 SQUARE, MARKER = 0.06, 0.045
@@ -90,7 +96,16 @@ def floor_color(nt, vec):
     return _mix(nt, br.outputs["Color"], (0.12, 0.06, 0.03, 1), n.outputs["Fac"])
 
 
+def _uni(nt, vec, color):
+    # peinture mate : une couleur, un grain à peine visible (± 1,5 %)
+    n = _noise(nt, vec, 80.0, 2.0)
+    dark = tuple(c * 0.97 for c in color[:3]) + (1,)
+    return _mix(nt, dark, color, n.outputs["Fac"])
+
+
 def wall_color(nt, vec):
+    if UNI:
+        return _uni(nt, vec, (0.78, 0.76, 0.72, 1))
     n1 = _noise(nt, vec, 6.0)
     n2 = _noise(nt, vec, 60.0)
     vor = nt.nodes.new("ShaderNodeTexVoronoi")
@@ -102,6 +117,8 @@ def wall_color(nt, vec):
 
 
 def ceiling_color(nt, vec):
+    if UNI:
+        return _uni(nt, vec, (0.85, 0.85, 0.84, 1))
     chk = nt.nodes.new("ShaderNodeTexChecker")
     chk.inputs["Scale"].default_value = 3.3
     chk.inputs["Color1"].default_value = (0.85, 0.85, 0.82, 1)
@@ -112,6 +129,8 @@ def ceiling_color(nt, vec):
 
 
 def back_color(nt, vec):
+    if UNI:
+        return _uni(nt, vec, (0.30, 0.30, 0.33, 1))
     n = _noise(nt, vec, 3.0)
     wave = nt.nodes.new("ShaderNodeTexWave")
     wave.inputs["Scale"].default_value = 2.0
@@ -281,6 +300,9 @@ def build_venue(depth, workdir, boards=True):
     sc.render.engine = "CYCLES"
     sc.cycles.samples = 4
     sc.cycles.device = "CPU"
+    if os.environ.get("SYNTH_RAPIDE") == "1":
+        sc.cycles.samples = 2
+        sc.cycles.use_denoising = False
     sc.view_settings.view_transform = "Standard"
     sc.render.resolution_x, sc.render.resolution_y = RES
     sc.render.resolution_percentage = 100
