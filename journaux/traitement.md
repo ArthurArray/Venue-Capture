@@ -47,6 +47,11 @@ mire, photos difficiles, et un banc de mesure qui note chaque version.
   poses, précision / complétude / F-score à 2, 5, 10 cm ; échec si baisse au-delà de
   `banc/tolerances.toml` par rapport à `banc/reference.json`. Synthèse : `SYNTH_UNI`, `SYNTH_RES`,
   `SYNTH_RAPIDE` (rendu 10 fois plus rapide, sans débruitage). Dégradations : `banc/degrader.py`.
+- Corrigé grâce au banc : (1) sans poses AR, le contrôle rapide appariait en séquentiel dès
+  60 photos et perdait 26 % des photos : exhaustif jusqu'à 300 photos (`seuil_exhaustif_vrac`) ;
+  (2) sans photo maîtresse (vrac, lieu seul), le plan vertical le plus proche du centre faisait le
+  mur, un gradin coupait la salle (6 x 3,2 m au lieu de 6 x 8) : la paroi la plus éloignée fait le
+  mur, F-score à 5 cm de 24 à 79 sur les photos seules (comme avec l'app).
 - Essais : `tests/video_test.py` conforme (34 images gardées sur 8 s, aucune floue, 8/8 vues).
 
 ## bureau 0.10.0 · vcap 0.13.0 — 2026-12-12

@@ -682,7 +682,10 @@ def _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method, complexe=
         if cand:
             return (min if sign > 0 else max)(cand), "plan"
         return float(np.percentile(qa[:, coord], 99.5 if sign > 0 else 0.5)), "extrémité du nuage"
-    if complexe:
+    # lieu complexe, ou pas de photo maîtresse (photos en vrac, vidéo) : rien ne dit où est le public,
+    # le plan vertical le plus proche du centre des photos est souvent un volume (gradin, régie) ;
+    # la paroi la plus éloignée fait le mur (salle de synthèse en vrac : profondeur 3,2 m au lieu de 8)
+    if complexe or hero is None:
         pe = g.get("percentile_enveloppe", 99.8)
 
         def side(vals, c, sign, coord):  # noqa: F811  la paroi la plus éloignée, sinon l'étendue
@@ -690,7 +693,7 @@ def _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method, complexe=
             cand = [v for v in vals if (v - c) * sign > 0.3 and (v - ext) * sign > -0.5]
             if cand:
                 return (max if sign > 0 else min)(cand), "paroi la plus éloignée"
-            return ext, "étendue du nuage (lieu complexe)"
+            return ext, "étendue du nuage" + (" (lieu complexe)" if complexe else "")
     xl, ml = side(xs, centre[0], -1, 0)
     xr, mr = side(xs, centre[0], 1, 0)
     yb, mb = side(ys, centre[1], 1, 1)
