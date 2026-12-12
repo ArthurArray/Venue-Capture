@@ -32,10 +32,10 @@ jobs:
       COLMAP_VERSION: "4.2.1"
       COLMAP_SHA256: "e9c5cbd84c2ea986d2e970a2473fc2d2e6b34a2cdcf5d3df2765c319a63af881"
       # cloudflared (Apache 2.0) : tunnel Cloudflare sans compte pour l'aperçu en direct en 4G.
-      # Empreintes vides : la CI affiche celles téléchargées, à reporter ici pour les figer.
+      # Empreintes relevées au premier téléchargement (CI du 2026-12-12) : toute autre copie est refusée.
       CLOUDFLARED_VERSION: "2026.11.2"
-      CLOUDFLARED_SHA256_MAC: ""
-      CLOUDFLARED_SHA256_WIN: ""
+      CLOUDFLARED_SHA256_MAC: "f6d58eeec91ad1ec5fd1f7e4a587303772929b2625be5d24068033851c36ff55"
+      CLOUDFLARED_SHA256_WIN: "555b46c85582461d189cac30d14ad05480d612613801be9f110b8ce08c5b2113"
     defaults:
       run:
         shell: bash
