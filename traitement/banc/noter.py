@@ -217,10 +217,6 @@ def noter(scene, vcap_path, work, dossier_note):
                 photos_alignees_pct=round(100 * q.get("images_aligned", 0) / max(1, q.get("images_total") or 1), 1),
                 echelle_methode=man["scale"]["method"], temps_s=q.get("processing_s"),
                 statut=q.get("status"), avertissements=len(q.get("warnings") or []))
-    # échelle par la hauteur de prise de vue (contrôle d'une cote connue) : sa justesse sur vraies photos
-    for c in man["scale"].get("cotes") or []:
-        if c.get("etat") == "contrôle" and c.get("ecart_pct") is not None:
-            note["echelle_hauteur_ecart_pct"] = c["ecart_pct"]
     C_rec = centres_paquet(work, man)
     if scene["type"] == "synthese":
         meta, C_gt = gt_synthese(scene["gt"])

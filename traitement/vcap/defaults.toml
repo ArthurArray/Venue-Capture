@@ -34,10 +34,10 @@ marqueur_m = 0.0375             # marqueur = 75 % du carré, pour toutes les mir
 mires = [0, 17, 34, 51, 68, 85, 102, 119]
 # Côté de carré de chaque mire, dans l'ordre de `mires` (m).
 carres_m_par_mire = [0.050, 0.050, 0.050, 0.050, 0.050, 0.050, 0.035, 0.035]
-# Source de l'échelle : "auto" (mires, sinon poses AR de l'app, sinon cotes connues ou plan coté,
-# sinon estimation), "mires", "ar" ou "cotes".
+# Source de l'échelle : "auto" (mires, sinon poses AR de l'app, sinon cotes connues, sinon plan
+# coté ; sans rien de tout cela, le traitement s'arrête), "mires", "ar" ou "cotes".
 source = "auto"
-# Sans mire ni app (photos en vrac, internet, vidéo de drone ; vcap ≥ 0.14.0) : cotes connues.
+# Sans mire ni app (photos d'appareil en vrac, vidéo de drone ; vcap ≥ 0.14.0) : cotes connues.
 # Une cote = une distance réelle entre deux points A et B pointés sur les photos : chaque point
 # est donné par [photo, x, y] (pixels de la photo telle qu'elle s'affiche, coin haut gauche = 0).
 # Vu sur 2 photos ou plus, il est triangulé ; vu sur une seule, il doit être AU SOL (posé sur le
@@ -50,13 +50,7 @@ source = "auto"
 #   b = [["IMG_0012.jpg", 3550, 1588]]
 # L'application bureau a un outil pour les pointer (« Cote connue… »).
 cotes = []
-# Sans mire, ni app, ni cote, ni plan coté : échelle ESTIMÉE par la hauteur médiane des photos
-# au-dessus du sol (photos prises debout : 1,55 m), à 10-20 % près, signalée « à vérifier ».
-hauteur_prise_m = 1.55
-# Avec une cote connue, l'échelle par la hauteur de prise de vue sert de contrôle : au-delà de
-# cet écart (%), la cote est signalée « à vérifier » (pointage faux ?).
-controle_hauteur_max_pct = 30.0
-# Échelle estimée + plan coté : plage de recherche de l'échelle du calage du plan (%).
+# Sans mire ni cote, avec un plan coté : plage de recherche de l'échelle du calage du plan (%).
 plan_ecart_estimee_pct = 35.0
 # Écart toléré entre l'échelle des mires et celle des poses AR (%), au-delà : « à vérifier ».
 ecart_ar_max_pct = 3.0

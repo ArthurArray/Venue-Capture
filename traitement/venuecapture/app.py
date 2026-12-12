@@ -98,7 +98,7 @@ class App:
         ttk.Label(bl, textvariable=self.plan_info, foreground="#666").pack(side="left", padx=(16, 6))
         self.b_echelle = ttk.Button(bl, text="Pointer l'échelle du plan…", command=self.pointer_echelle)
         self.b_echelle.pack(side="right")
-        # photos sans mire (internet, appareil, drone) : distance connue pointée sur une photo
+        # photos sans mire (appareil photo, drone) : distance connue pointée sur une photo
         ttk.Button(bl, text="Cote connue sur une photo…", command=self.cote_photo).pack(side="right", padx=6)
         self._plan_maj()
         ttk.Label(f, text="Le dossier de travail garde l'alignement : relancer avec d'autres réglages "

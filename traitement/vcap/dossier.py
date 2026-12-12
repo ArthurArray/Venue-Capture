@@ -25,10 +25,9 @@ Deux formes sont acceptées :
    Gauche et droite s'entendent face au mur LED.
 
 3. Mode vrac (vcap ≥ 0.14.0) : des photos et/ou des vidéos sans rangement particulier
-   (photos trouvées sur internet, appareil photo, vidéo de drone ou de GoPro), dans le
-   dossier ou ses sous-dossiers. Pas de photo maîtresse : paquet « lieu entier ». Sans mire
-   ni app, l'échelle vient d'une cote connue ([echelle] cotes), d'un plan coté, ou à défaut
-   d'une estimation grossière (hauteur de prise de vue), signalée « à vérifier ».
+   (appareil photo, vidéo de drone ou de GoPro), dans le dossier ou ses sous-dossiers. Pas de
+   photo maîtresse : paquet « lieu entier ». Sans mire ni app, l'échelle vient d'une cote
+   connue ([echelle] cotes) ou d'un plan coté.
 
 Les vidéos (.mp4, .mov…) sont acceptées dans les deux derniers modes : une image est gardée à
 chaque fois que la vue a assez changé, la plus nette (vcap/video.py) ; les images d'une même

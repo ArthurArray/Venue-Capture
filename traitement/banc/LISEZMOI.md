@@ -10,7 +10,7 @@ précédente, sans iPhone, sur des scènes dont on connaît la vraie forme.
 | `salle_app` | salle de synthèse 6 × 8 m (gradin, régie, pilier), capture de l'app : la référence | oui |
 | `salle_difficile` | la même avec écran LED allumé dont l'image change, sol brillant, 30 % de photos sombres, 20 % bougées | oui |
 | `salle_unie` | murs et plafond peints unis (presque sans texture) | non |
-| `salle_sans_app` | photos seules (ni gravité, ni AR, mires ignorées) + une cote connue : le cas « photos internet » | oui |
+| `salle_sans_app` | photos seules (ni gravité, ni AR, mires ignorées) + une cote connue : le cas « appareil photo ou drone » | oui |
 | `eth3d_office`, `eth3d_kicker`, `eth3d_terrains` | vraies pièces ETH3D : photos d'appareil reflex, scan laser comme vérité ; photos seules + une cote | kicker |
 
 ETH3D : www.eth3d.net (Schöps et al., CVPR 2017), données sous licence CC BY-NC-SA 4.0 ;

@@ -7,7 +7,7 @@
 # type = "eth3d" : vraie salle photographiée et scannée au laser (ETH3D, www.eth3d.net,
 #        licence CC BY-NC-SA 4.0, usage de recherche/évaluation), photos DSLR.
 # mode = "app"  : capture de l'app (capture.json : gravité, poses AR, mires) ;
-#        "vrac" : les photos seules, sans rien d'autre (comme des photos trouvées sur internet).
+#        "vrac" : les photos seules, sans rien d'autre (comme un appareil photo ou un drone).
 # cote = "auto" : une cote connue (distance réelle entre deux points vus sur les photos), tirée
 #        de la vérité terrain, donnée au moteur comme le ferait Arthur avec l'outil « Cote connue ».
 # rapide = true : profil « contrôle rapide » (banc court des PR).
@@ -30,6 +30,7 @@ source = "salle"
 env = { SYNTH_VOLUMES = "1" }
 effets = ["led", "reflets", "sombre", "flou"]
 mode = "app"
+cote = "auto"     # les photos bougées font perdre les mires : une cote connue en secours
 court = true
 
 [[scene]]

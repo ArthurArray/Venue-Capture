@@ -9,10 +9,10 @@ s'appelle `vcap` et le paquet produit a l'extension `.vcap`, lue par l'add-on Bl
 « ledcap » : les anciens paquets `.ledcap`, l'ancien `ledcap.toml` d'un lieu et la variable
 `LEDCAP_GARDER_CONTROLE` restent lus.
 
-## Sans iPhone ni mire : photos en vrac, internet, vidéo de drone (0.14.0)
+## Sans iPhone ni mire : photos d'appareil en vrac, vidéo de drone (0.14.0)
 
-Le moteur accepte maintenant un dossier de **photos et/ou vidéos en vrac** (mode vrac) : photos
-trouvées sur internet, appareil photo, vidéo de drone (Phantom + GoPro) ou de téléphone. Aucun
+Le moteur accepte maintenant un dossier de **photos et/ou vidéos en vrac** (mode vrac) : appareil
+photo, vidéo de drone (Phantom + GoPro) ou de téléphone. Aucun
 rangement : toutes les photos (.jpg, .heic…) et vidéos (.mp4, .mov…) du dossier et de ses
 sous-dossiers sont lues (sauf les dossiers `plan`, `travail`). Pas de photo maîtresse : paquet
 « lieu entier » (mur LED choisi plus tard, `--photo-maitresse`).
@@ -22,16 +22,13 @@ sous-dossiers sont lues (sauf les dossiers `plan`, `travail`). Pas de photo maî
   distorsion communes). GoPro : préférer le champ « Moyen » ou « Étroit » ; le très grand angle se
   corrige moins bien. Essai : `python tests/video_test.py <images>`.
 - **Verticale** sans gravité mesurée ni photo maîtresse : haut moyen des photos, puis plan du sol.
-- **Échelle** sans mire ni app, de la plus sûre à la moins sûre :
+- **Échelle** sans mire ni app (jamais devinée : sans cote ni plan, le traitement s'arrête) :
   1. **cote connue** : bouton « Cote connue sur une photo… » de l'application bureau (deux points
      AU SOL sur une photo, par exemple les coins du terrain de basket, et leur distance réelle),
      ou à la main dans `vcap.toml` (`[[echelle.cotes]]`, voir `defaults.toml`) : un point vu sur
      2 photos ou plus est triangulé, n'importe où ; vu sur une seule, il doit être au sol ;
      `dimension = "largeur"` / `"profondeur"` / `"hauteur"` donne une dimension du lieu ;
-  2. **plan coté** (`[plan]`) : son échelle fait foi, cherchée sur ±35 % ;
-  3. sinon **estimation** par la hauteur de prise de vue (photos prises debout, 1,55 m), à 10-20 %
-     près, rapport « à vérifier ».
-  Avec une cote, l'échelle par la hauteur de prise de vue sert de contrôle (désaccord > 30 % signalé).
+  2. sinon **plan coté** (`[plan]`) : son échelle fait foi, cherchée sur ±35 %.
 - **Photos difficiles**, pour l'alignement seulement (les textures gardent les originales) : photos
   sombres éclaircies (CLAHE), zones brûlées (écran LED allumé, projecteurs, reflets) masquées
   (`[alignement] eclaircir_sombres`, `masquer_saturees`).

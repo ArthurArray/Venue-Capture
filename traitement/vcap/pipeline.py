@@ -53,7 +53,7 @@ def matching_mode(cap, cfg, poses):
         return mode
     n = len(cap["images"])
     vrac = cap.get("mode") == "vrac"
-    # sans poses AR pour guider (photos en vrac, internet, ancienne capture) : rien ne dit quelles
+    # sans poses AR pour guider (photos d'appareil, vidéo, ancienne capture) : rien ne dit quelles
     # photos se recouvrent ; l'ordre de prise de vue ne suffit pas (contrôle rapide : 107/145 photos
     # alignées en séquentiel contre 145 en exhaustif sur la salle de synthèse)
     if n <= al["seuil_exhaustif"] or (len(poses) < 0.8 * n and n <= al.get("seuil_exhaustif_vrac", 300)):
@@ -951,7 +951,7 @@ def build(cap_dir, out_path, cfg, work=None):
     if ec["source"] in ("auto", "mires"):
         s, scale_resid, n_corners, corners = charuco_scale(image_dir, cams, spec, ec["vues_min_par_coin"])
     scale_method = "charuco"
-    echelle_sure = True          # False : estimation grossière, à remplacer par un plan coté
+    echelle_sure = True          # False : échelle provisoire, que le plan coté doit fixer
     cotes_echelle = None
     pc = cfg.get("plan", {})
     if s is None and ec["source"] in ("auto", "ar") and s_ar is not None:
@@ -962,7 +962,7 @@ def build(cap_dir, out_path, cfg, work=None):
         if ec["source"] in ("mires", "ar"):
             raise SystemExit("Échelle introuvable : " + ("aucune mire ChArUco triangulée" if ec["source"] == "mires"
                                                          else "pas de poses AR"))
-        # sans mire ni app (photos en vrac, vidéo) : cotes connues, plan coté, sinon estimation
+        # sans mire ni app (photos d'appareil, vidéo de drone) : cotes connues, sinon plan coté
         s0 = esm.normaliser(rec, cams)
         A0, tr0, dims0, _ = room_frame(rec, cams, cap, s0, cfg)
         f0 = Frame(s0, A0, tr0)
@@ -974,31 +974,17 @@ def build(cap_dir, out_path, cfg, work=None):
             if len(facteurs) > 1:
                 scale_resid = float(np.std(facteurs) / np.mean(facteurs) * 100)
             log(f"échelle par {len(facteurs)} cote(s) connue(s) : {s:.4f}, dispersion {scale_resid:.2f} %")
-            # contrôle : la hauteur de prise de vue qu'implique cette échelle (photos prises debout ?)
-            kh, _ = esm.estimer_par_hauteur(cams, f0, ec.get("hauteur_prise_m", 1.55))
-            if kh is not None:
-                ecart_h = (s0 * kh / s - 1) * 100
-                cotes_echelle.append(dict(nom="contrôle : hauteur de prise de vue", etat="contrôle",
-                                          ecart_pct=round(ecart_h, 2)))
-                log(f"contrôle : l'échelle par la hauteur de prise de vue diffère de {ecart_h:+.1f} %")
-                if abs(ecart_h) > ec.get("controle_hauteur_max_pct", 30.0):
-                    warnings.append(f"Cote connue et hauteur de prise de vue en désaccord ({ecart_h:+.0f} %) : "
-                                    "vérifier le pointage de la cote (ou photos prises en hauteur, drone).")
+        elif pc.get("fichier"):
+            # échelle provisoire (photos supposées prises debout), seulement pour amorcer le calage du
+            # plan coté qui fixe l'échelle ; s'il n'y arrive pas, le traitement s'arrête
+            k, _ = esm.estimer_par_hauteur(cams, f0, 1.55)
+            s, echelle_sure = s0 * (k or 1.0), False
+            scale_method = "provisoire (avant plan coté)"
+            log("échelle provisoire : le plan coté va la fixer")
         else:
-            k, h = esm.estimer_par_hauteur(cams, f0, ec.get("hauteur_prise_m", 1.55))
-            if k is None:
-                k, h = 1.0, None
-            s, echelle_sure = s0 * k, False
-            scale_method = "estimée (hauteur de prise de vue)"
-            if pc.get("fichier"):
-                log("échelle provisoire par la hauteur de prise de vue : le plan coté la fixera")
-            else:
-                warnings.append(
-                    "Échelle ESTIMÉE (ni mire, ni app, ni cote connue, ni plan coté) : photos supposées prises "
-                    f"à {ec.get('hauteur_prise_m', 1.55):.2f} m du sol, erreur possible de 10 à 20 %. "
-                    "Ajouter une cote connue ([[echelle.cotes]] dans vcap.toml) ou un plan coté.")
-                log(f"échelle ESTIMÉE par la hauteur de prise de vue ({h if h else 0:.2f} unités → "
-                    f"{ec.get('hauteur_prise_m', 1.55):.2f} m) : à vérifier")
+            raise SystemExit("Échelle introuvable : ni mire ChArUco, ni poses AR de l'app, ni cote connue, ni plan "
+                             "coté. Ajouter une cote connue (application bureau : « Cote connue sur une photo… », "
+                             "ou [[echelle.cotes]] dans vcap.toml) ou un plan coté.")
     else:
         log(f"échelle {s:.4f}, résidu {scale_resid:.2f} %, {n_corners} coins")
     scale_ar_diff = None
@@ -1013,7 +999,7 @@ def build(cap_dir, out_path, cfg, work=None):
     # (surfaces verticales du nuage SfM vues de dessus) ; s'il fait foi, l'échelle de la capture
     # est recalée sur lui AVANT tout export (paquet Blender, modèle propre Depence)
     if not echelle_sure:
-        # échelle estimée : le calage du plan cherche l'échelle sur une plage large et la recale
+        # échelle provisoire : le calage du plan cherche l'échelle sur une plage large et la recale
         pc = dict(pc, ecart_max_pct=max(pc.get("ecart_max_pct", 5.0), ec.get("plan_ecart_estimee_pct", 35.0)))
     plan_info, plan_lu, plan_p = None, None, None
     if pc.get("fichier"):
@@ -1059,9 +1045,9 @@ def build(cap_dir, out_path, cfg, work=None):
                 plan_info["etat"] = "calé"
                 plan_info["correction"] = dict(rotation_deg=round(math.degrees(plan_p[0]) % 360, 3),
                                                echelle=round(float(plan_p[1]), 5))
-    if not echelle_sure and pc.get("fichier"):
-        warnings.append("Échelle ESTIMÉE : le plan coté n'a pas pu la fixer (calage incertain) ; erreur possible "
-                        "de 10 à 20 %. Ajouter une cote connue ([[echelle.cotes]]).")
+    if not echelle_sure:
+        raise SystemExit("Échelle introuvable : le plan coté n'a pas pu être calé sur le scan (sans mire ni cote, "
+                         "c'est lui qui devait donner l'échelle). Ajouter une cote connue ou vérifier le plan.")
     frame = Frame(s, A, t)
     W, H, D = dims["width"], dims["height"], dims["depth"]
     log(f"salle W={W:.3f} H={H:.3f} D={D:.3f} m")

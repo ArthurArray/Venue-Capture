@@ -1,19 +1,18 @@
 """Verticale et échelle sans mire ni iPhone (vcap ≥ 0.14.0).
 
-Photos trouvées sur internet, appareil photo, vidéo de drone : pas de mire ChArUco, pas de
+Photos d'appareil photo, vidéo de drone : pas de mire ChArUco, pas de
 gravité mesurée, pas de poses AR. On s'en sort ainsi :
 
 Verticale : les photos sont presque toujours prises « droites » ; le haut moyen des photos
 donne la verticale à quelques degrés près, puis le plus grand plan horizontal du nuage
 (le sol) la rend exacte.
 
-Échelle, de la plus sûre à la moins sûre :
+Échelle (jamais devinée : sans l'une ou l'autre, le traitement s'arrête) :
 1. cotes connues ([[echelle.cotes]]) : une distance réelle entre deux points pointés sur les
    photos (vus sur 2 photos ou plus : triangulés ; vus sur une seule : posés sur le sol), ou
    une dimension du lieu (largeur, profondeur, hauteur) ;
-2. plan coté ([plan]) : son échelle fait foi (le calage cherche alors l'échelle sur ±35 %) ;
-3. estimation : hauteur médiane de prise de vue au-dessus du sol (`hauteur_prise_m`, 1,55 m
-   pour des photos prises debout), précision de l'ordre de 10 à 20 %, signalée « à vérifier ».
+2. plan coté ([plan]) : son échelle fait foi (le calage cherche alors l'échelle sur ±35 % autour
+   d'une échelle provisoire tirée de la hauteur des photos, supposées prises debout).
 """
 import math
 import os
@@ -173,7 +172,7 @@ def mesurer_cotes(cotes, cap, cams, frame, dims, log=print):
 
 
 def estimer_par_hauteur(cams, frame, hauteur_m):
-    """Facteur d'échelle si les photos ont été prises debout (hauteur médiane hauteur_m au-dessus
+    """Amorce du calage du plan coté seulement (jamais une échelle de sortie). Facteur d'échelle si les photos ont été prises debout (hauteur médiane hauteur_m au-dessus
     du sol, z = 0 du repère salle). None si les photos ne sont pas au-dessus du sol."""
     z = np.array([frame.to_room(c.C[None])[0][2] for c in cams.values()])
     z = z[z > 0]

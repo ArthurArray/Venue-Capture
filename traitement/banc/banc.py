@@ -32,7 +32,7 @@ sys.path.insert(0, ICI)
 sys.path.insert(0, TRAITEMENT)
 
 ETH3D_URL = "https://www.eth3d.net/data/{scene}_dslr_{partie}.7z"
-TAILLE_MAX_ETH3D = 3200   # px, grand côté (photos internet ou appareil : 3000 à 4000 px)
+TAILLE_MAX_ETH3D = 3200   # px, grand côté (appareil photo : 3000 à 4000 px)
 
 
 def scenes(choix=None, court=False):
@@ -212,12 +212,16 @@ def capture_de(s, donnees, dossier):
         if s["mode"] == "app":
             os.symlink(os.path.join(src, "images"), os.path.join(cap, "images"))
             shutil.copy(os.path.join(src, "capture.json"), cap)
+            if s.get("cote") == "auto":   # secours si les mires ne sont pas retrouvées
+                c = _cote_synthese(src, rng)
+                if c:
+                    reglages["echelle"] = dict(cotes=[c])
         else:
             os.makedirs(os.path.join(cap, "photos"))
             for f in sorted(os.listdir(os.path.join(src, "images"))):
                 if f.endswith(".jpg"):
                     os.symlink(os.path.join(src, "images", f), os.path.join(cap, "photos", f))
-            reglages["echelle"] = dict(source="cotes")   # mires ignorées (photos « internet »)
+            reglages["echelle"] = dict(source="cotes")   # mires ignorées (photos d'appareil sans mire)
             if s.get("cote") == "auto":
                 c = _cote_synthese(src, rng)
                 if c:

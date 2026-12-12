@@ -21,10 +21,12 @@ Mettre à jour le tableau ci-dessus si une compatibilité change.
 
 ## bureau 0.11.0 · vcap 0.14.0 — 2026-12-12
 
-Améliorer les scans sans iPhone (demande d'Arthur) : photos en vrac, vidéo de drone, échelle sans
-mire, photos difficiles, et un banc de mesure qui note chaque version.
-- **Mode vrac** (`dossier.py`) : un dossier de photos et/ou vidéos sans rangement (internet,
-  appareil photo, drone) est accepté ; sans photo maîtresse, paquet « lieu entier » (aussi en mode
+Améliorer les scans sans iPhone (demande d'Arthur) : photos d'appareil en vrac, vidéo de drone,
+échelle sans mire, photos difficiles, et un banc de mesure qui note chaque version. Photos
+trouvées sur internet écartées (Arthur : jamais à la précision voulue) : l'échelle n'est jamais
+devinée.
+- **Mode vrac** (`dossier.py`) : un dossier de photos et/ou vidéos sans rangement (appareil
+  photo, drone) est accepté ; sans photo maîtresse, paquet « lieu entier » (aussi en mode
   dossiers, qui l'exigeait).
 - **Vidéos** (`video.py`, `[video]`) : images gardées tous les 6 % de déplacement (flux optique),
   la plus nette des candidates, images bougées écartées ; une caméra par vidéo (`groupe_camera`,
@@ -33,8 +35,7 @@ mire, photos difficiles, et un banc de mesure qui note chaque version.
   plan du sol (avant : arrêt « impossible de trouver la verticale »).
 - **Échelle sans mire ni app** : cotes connues `[[echelle.cotes]]` (points triangulés sur 2 photos
   ou plus, ou posés au sol sur une seule ; ou une dimension du lieu), sinon plan coté (échelle
-  cherchée sur ±35 %), sinon estimation par la hauteur de prise de vue (1,55 m, « à vérifier »).
-  Contrôle de la cote par la hauteur de prise de vue (désaccord > 30 % signalé). Manifeste :
+  cherchée sur ±35 %), sinon arrêt « Échelle introuvable » (comme avant). Manifeste :
   `scale.sure`, `scale.cotes`, `scale.repere` (passage COLMAP -> salle). `source = "cotes"` ignore
   mires et poses AR.
 - **Photos difficiles** (`preparer_sfm`) : pour l'alignement seulement, photos sombres éclaircies
