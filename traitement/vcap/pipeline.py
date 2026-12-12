@@ -53,8 +53,10 @@ def matching_mode(cap, cfg, poses):
         return mode
     n = len(cap["images"])
     vrac = cap.get("mode") == "vrac"
-    # photos en vrac (internet…) : aucun ordre de prise de vue, aucune pose AR pour guider
-    if n <= al["seuil_exhaustif"] or (vrac and n <= al.get("seuil_exhaustif_vrac", 300)):
+    # sans poses AR pour guider (photos en vrac, internet, ancienne capture) : rien ne dit quelles
+    # photos se recouvrent ; l'ordre de prise de vue ne suffit pas (contrôle rapide : 107/145 photos
+    # alignées en séquentiel contre 145 en exhaustif sur la salle de synthèse)
+    if n <= al["seuil_exhaustif"] or (len(poses) < 0.8 * n and n <= al.get("seuil_exhaustif_vrac", 300)):
         return "exhaustive"
     if len(poses) >= 0.8 * n:
         return "ar"

@@ -86,7 +86,7 @@ intrinseques_app = true
 # sequential : photos voisines dans l'ordre de prise de vue.
 appariement = "auto"
 seuil_exhaustif = 300
-# Photos en vrac (sans app, sans ordre) : exhaustive jusqu'à ce nombre, même en contrôle rapide ;
+# Sans poses AR (photos en vrac, ancienne capture) : exhaustive jusqu'à ce nombre, même en contrôle rapide ;
 # au-delà, comparaison aux images les plus semblables (arbre de vocabulaire), séquentielle pour la vidéo.
 seuil_exhaustif_vrac = 300
 recouvrement_sequentiel = 15
