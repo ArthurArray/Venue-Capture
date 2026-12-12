@@ -6,10 +6,26 @@ Release : tag `ios-v<version>` (IPA non signée, à installer avec Sideloadly).
 
 Compatible avec : écrit le format de capture 2 (champs LiDAR ajoutés), lu par le moteur ≥ 0.3.0 ;
 confiance et pose LiDAR utilisées par ≥ 0.5.0 ; couverture_lieu.json lue et reprise.json écrit
-par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0 ; siège modèle et cote Entraxe lus par ≥ 0.12.0.
+par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0 ; siège modèle et cote Entraxe lus par ≥ 0.12.0 ; pièces et passages lus par ≥ 0.13.0.
 
 Règle : toute modification de `Sources/`, `Resources/` ou `project.yml` monte la version (les deux
 fichiers) et ajoute ici, en haut, un titre `## <version> — <date>`. La CI refuse sinon.
+
+## 0.11.0 — 2026-12-11
+- Demande d'Arthur : un lieu a souvent **plusieurs pièces et des cages d'escalier** ; la salle de
+  concert avec ses gradins reste l'élément clé. Les zones ont maintenant un type : partie de la
+  salle (fosse, gradins : comme avant), **autre pièce** (hall, couloir, loges…), **cage
+  d'escalier**. Noms proposés : `zones.modeles_pieces`, `zones.modeles_cages`.
+- En changeant de pièce **sans redémarrer le suivi**, l'app note le **passage** (porte, ou
+  escalier pour une cage) : position et sens de marche, dans capture.json `passages` (un
+  passage déjà noté à moins de 2 m entre les mêmes pièces est repris).
+- Un passage est **relié** quand il a, de près (3 m), au moins 3 photos qui visent dans le sens de
+  marche (aller) et 3 dans l'autre sens (retour). Tant qu'il ne l'est pas : point de vigilance
+  « Porte à relier » / « Escalier à relier », la flèche y conduit ; bilan dans la feuille Zones et
+  dans l'écran de fin. Pièce sans passage (commencée après un redémarrage du suivi) : signalée.
+- Cage d'escalier : paliers comptés par tranches de 1,5 m de hauteur (4 photos au moins) ; conseil
+  tant qu'il y en a moins de 2.
+- Réglages : section `pieces` de capture_defaults.json.
 
 ## 0.10.0 — 2026-12-10
 - Idée d'Arthur : scanner très précisément UN siège, qui servira pour tous les autres. Nouvelle

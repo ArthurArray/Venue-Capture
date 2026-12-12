@@ -68,7 +68,9 @@
 
   "zones": {
     "modeles": ["Salle", "Fosse", "Scène", "Gradins bas", "Gradins haut", "Grill", "Passerelles", "Extérieur"],
-    "_aide": "Noms proposés pour les zones d'un lieu sur plusieurs niveaux. Un nom libre reste possible."
+    "modeles_pieces": ["Hall", "Couloir", "Loges", "Coulisses", "Régie", "Bar"],
+    "modeles_cages": ["Cage d'escalier", "Escalier de secours"],
+    "_aide": "Noms proposés pour les zones : parties de la salle (modeles), autres pièces reliées par une porte (modeles_pieces), cages d'escalier (modeles_cages). Un nom libre reste possible."
   },
 
   "accroches": {
@@ -205,5 +207,16 @@
     "derive_parcours_min_m": 15,
     "derive_alerte_m": 0.10,
     "_aide": "Points de vigilance (app 0.9.0). Chaque cube du lieu reçoit des risques : relief (cube non plan : marches, sièges, arêtes, au moins normales_points_min points), fin (au moins fin_points_min points, et cubes voisins à ± 2 cubes alignés sur une ligne : deuxième valeur propre ≤ fin_linearite_max × la première, au plus fin_voisins_max voisins : garde-corps, câble, tube ou poutre de pont), motif répété (dans au moins repetition_part_vues des bonnes vues, score d'autocorrélation de l'image ≥ repetition_seuil : sièges identiques, grilles), reflet (luminance relative à l'image qui varie d'un facteur reflet_rapport entre les vues et dépasse reflet_luminance_rel_min fois la moyenne : sol verni, vitres). Un cube à risque n'est vert qu'avec plus de vues (…_vues_min, 4 au plus), plus écartées (…_parallaxe_deg), une précision relief_precision_mm pour le relief et une vue à fin_mm_par_px_max pour les éléments fins ; il est jaune tant qu'il manque quelque chose, il compte poids_cible fois pour la flèche et pour le déclenchement automatique. Un type de risque apparaît dans la liste à partir de alerte_cubes_min cubes à compléter. Raccords (lieu complexe) : deux zones voisines (blocs côte à côte, niveaux l'un au-dessus de l'autre, terrain et bas des tribunes) doivent être vues ensemble par raccord_photos_min photos, chacune avec au moins raccord_cubes_min cubes (estimés sur raccord_echantillon cubes par photo). Scintillement : variation périodique de plus de scintillement_pct % entre deux images successives, téléphone immobile, testée toutes les scintillement_intervalle_s. Mires : reconnues par ARKit (images Resources/mires, côté de carré mires_formats_carre_m) ; une photo compte pour une mire si elle la voit à moins de mires_distance_photo_par_carre fois le côté du carré (4 m en A3) ; après derive_parcours_min_m de marche, un nouveau passage devant une mire mesure la dérive du suivi (alerte au-delà de derive_alerte_m). Seuils réglés sur des images de synthèse, à vérifier sur iPhone."
+  },
+
+  "pieces": {
+    "passage_rayon_m": 3.0,
+    "passage_hauteur_max_m": 2.0,
+    "passage_angle_max_deg": 50.0,
+    "passage_photos_sens_min": 3,
+    "passage_fusion_m": 2.0,
+    "cage_palier_ecart_m": 1.5,
+    "cage_photos_palier_min": 4,
+    "_aide": "Pièces et passages (app 0.11.0). En changeant de pièce sans redémarrer le suivi, l'app note le passage (porte, ou escalier pour une cage) : position de l'appareil et sens de marche ; un passage déjà noté à moins de passage_fusion_m entre les deux mêmes pièces est repris. Un passage est relié quand passage_photos_sens_min photos au moins, prises à moins de passage_rayon_m (et passage_hauteur_max_m en hauteur), visent dans le sens de marche à moins de passage_angle_max_deg (aller), et autant dans l'autre sens (retour). Cage d'escalier : un palier = une tranche de cage_palier_ecart_m de hauteur avec au moins cage_photos_palier_min photos."
   }
 }

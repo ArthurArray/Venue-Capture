@@ -76,6 +76,8 @@ struct CaptureSettings: Codable {
 
     struct Zones: Codable {
         var modeles: [String]
+        var modeles_pieces: [String]
+        var modeles_cages: [String]
     }
 
     struct Accroches: Codable {
@@ -152,6 +154,7 @@ struct CaptureSettings: Codable {
     var niveaux: Niveaux
     var lieu_complexe: LieuComplexe
     var vigilance: Vigilance
+    var pieces: Pieces
 
     /// Points de vigilance (app ≥ 0.9.0) : pièges de la photogrammétrie repérés pendant la capture,
     /// exigences renforcées, raccords entre zones, mires repérées, éclairage qui scintille.
@@ -187,6 +190,17 @@ struct CaptureSettings: Codable {
         var mires_redetection_s: Double
         var derive_parcours_min_m: Double
         var derive_alerte_m: Double
+    }
+
+    /// Pièces et passages (app ≥ 0.11.0) : portes et escaliers entre pièces, paliers des cages.
+    struct Pieces: Codable {
+        var passage_rayon_m: Double
+        var passage_hauteur_max_m: Double
+        var passage_angle_max_deg: Double
+        var passage_photos_sens_min: Int
+        var passage_fusion_m: Double
+        var cage_palier_ecart_m: Double
+        var cage_photos_palier_min: Int
     }
 
     /// Lieu complexe (arène, Zénith) : couverture par bloc et par niveau, passes du protocole (app ≥ 0.8.0).
