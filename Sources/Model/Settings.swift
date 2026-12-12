@@ -155,6 +155,26 @@ struct CaptureSettings: Codable {
     var lieu_complexe: LieuComplexe
     var vigilance: Vigilance
     var pieces: Pieces
+    var apercu_direct: ApercuDirect
+
+    /// Aperçu en direct sur un ordinateur (app ≥ 0.12.0), facultatif et désactivé par défaut.
+    /// La capture complète reste sur l'iPhone ; seul un aperçu allégé part sur le réseau.
+    /// Appairage et clé : QR code de l'application bureau (LivePairing). adresse : facultative,
+    /// essayée avant celles du QR code (l'adresse saisie sur l'écran d'accueil passe en premier).
+    struct ApercuDirect: Codable {
+        var actif: Bool
+        var adresse: String
+        var port_defaut: Int
+        var images_par_s: Double
+        var largeur_image_px: Int
+        var largeur_photo_px: Int
+        var qualite_jpeg: Double
+        var points_ar_max: Int
+        var points_lidar_max: Int
+        var voxels_toutes_les_s: Double
+        var delai_max_s: Double
+        var photos_en_attente_max: Int
+    }
 
     /// Points de vigilance (app ≥ 0.9.0) : pièges de la photogrammétrie repérés pendant la capture,
     /// exigences renforcées, raccords entre zones, mires repérées, éclairage qui scintille.

@@ -208,7 +208,21 @@
     "derive_alerte_m": 0.10,
     "_aide": "Points de vigilance (app 0.9.0). Chaque cube du lieu reçoit des risques : relief (cube non plan : marches, sièges, arêtes, au moins normales_points_min points), fin (au moins fin_points_min points, et cubes voisins à ± 2 cubes alignés sur une ligne : deuxième valeur propre ≤ fin_linearite_max × la première, au plus fin_voisins_max voisins : garde-corps, câble, tube ou poutre de pont), motif répété (dans au moins repetition_part_vues des bonnes vues, score d'autocorrélation de l'image ≥ repetition_seuil : sièges identiques, grilles), reflet (luminance relative à l'image qui varie d'un facteur reflet_rapport entre les vues et dépasse reflet_luminance_rel_min fois la moyenne : sol verni, vitres). Un cube à risque n'est vert qu'avec plus de vues (…_vues_min, 4 au plus), plus écartées (…_parallaxe_deg), une précision relief_precision_mm pour le relief et une vue à fin_mm_par_px_max pour les éléments fins ; il est jaune tant qu'il manque quelque chose, il compte poids_cible fois pour la flèche et pour le déclenchement automatique. Un type de risque apparaît dans la liste à partir de alerte_cubes_min cubes à compléter. Raccords (lieu complexe) : deux zones voisines (blocs côte à côte, niveaux l'un au-dessus de l'autre, terrain et bas des tribunes) doivent être vues ensemble par raccord_photos_min photos, chacune avec au moins raccord_cubes_min cubes (estimés sur raccord_echantillon cubes par photo). Scintillement : variation périodique de plus de scintillement_pct % entre deux images successives, téléphone immobile, testée toutes les scintillement_intervalle_s. Mires : reconnues par ARKit (images Resources/mires, côté de carré mires_formats_carre_m) ; une photo compte pour une mire si elle la voit à moins de mires_distance_photo_par_carre fois le côté du carré (4 m en A3) ; après derive_parcours_min_m de marche, un nouveau passage devant une mire mesure la dérive du suivi (alerte au-delà de derive_alerte_m). Seuils réglés sur des images de synthèse, à vérifier sur iPhone."
   },
-
+  "apercu_direct": {
+    "actif": false,
+    "adresse": "",
+    "port_defaut": 8765,
+    "images_par_s": 1.0,
+    "largeur_image_px": 640,
+    "largeur_photo_px": 1024,
+    "qualite_jpeg": 0.5,
+    "points_ar_max": 400,
+    "points_lidar_max": 1500,
+    "voxels_toutes_les_s": 2.0,
+    "delai_max_s": 6.0,
+    "photos_en_attente_max": 30,
+    "_aide": "Aperçu en direct sur un ordinateur (app 0.12.0), facultatif : l'iPhone envoie images_par_s images allégées (largeur_image_px de large, qualité qualite_jpeg) avec la pose ARKit, au plus points_ar_max points suivis et points_lidar_max points LiDAR par image, une vignette de chaque photo prise (largeur_photo_px), et toutes les voxels_toutes_les_s secondes les cubes du lieu dont l'état a changé. Une seule requête à la fois, abandonnée après delai_max_s ; si le réseau ne suit pas, les images de l'aperçu sont sautées et au plus photos_en_attente_max vignettes attendent. La capture complète reste toujours sur l'iPhone, en pleine qualité, comme sans aperçu. Appairage : scanner avec l'appareil photo de l'iPhone le QR code de l'application bureau (« Aperçu en direct ») ; il donne la clé de cet ordinateur (gardée dans le trousseau, chaque envoi est chiffré et signé avec, AES-256-GCM) et ses adresses. adresse (facultative, par ex. 100.101.102.103 avec Tailscale) est essayée avant celles du QR code ; port_defaut sert si aucun port n'est donné."
+  },
   "pieces": {
     "passage_rayon_m": 3.0,
     "passage_hauteur_max_m": 2.0,

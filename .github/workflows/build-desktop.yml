@@ -20,6 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # macos-14 est retiré par GitHub ; l'exécutable Apple Silicon exige un Mac arm64 : macos-15
           - os: macos-15        # Apple Silicon (arm64) : M1 à M4 et suivants
             nom: mac-arm64
           - os: windows-2025

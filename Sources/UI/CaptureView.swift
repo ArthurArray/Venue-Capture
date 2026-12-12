@@ -131,6 +131,9 @@ struct CaptureView: View {
             } else if !controller.trackingOK {
                 Text("Suivi : \(controller.trackingText)").font(.caption).foregroundStyle(.orange)
             }
+            if let link = controller.live {
+                LiveBadge(link: link)
+            }
             if controller.pass != .preparation && controller.pass != .maitresse {
                 HStack(spacing: 10) {
                     legend(controller.pass == .completer ? Color.red : Color(white: 0.1), "non couvert")

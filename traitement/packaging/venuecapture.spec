@@ -14,6 +14,7 @@ from venuecapture.packaging_info import APP_VERSION  # noqa: E402
 datas = [(os.path.join(ROOT, "vcap", "defaults.toml"), "vcap"),
          (os.path.join(ROOT, "vcap", "rapide.toml"), "vcap"),
          (os.path.join(ROOT, "impression", "*.pdf"), "impression"),
+         (os.path.join(ROOT, "venuecapture", "direct_viewer.html"), "venuecapture"),
          (os.path.join(ROOT, "packaging", "icones", "VenueCapture-256.png"), "icones")]
 ICONES = os.path.join(ROOT, "packaging", "icones")
 if sys.platform == "darwin":  # icône des paquets .vcap dans le Finder (Contents/Resources)
@@ -39,7 +40,7 @@ def analyse(script, extra_hidden=()):
                     hiddenimports=hidden + list(extra_hidden), excludes=excludes, noarchive=False)
 
 
-a_app = analyse("packaging/entree_app.py", ["tkinter", "venuecapture.app"])
+a_app = analyse("packaging/entree_app.py", ["tkinter", "venuecapture.app", "venuecapture.direct"])
 a_cli = analyse("packaging/entree_cli.py")
 
 exe_app = EXE(PYZ(a_app.pure), a_app.scripts, [], exclude_binaries=True,

@@ -8,6 +8,7 @@ struct HomeView: View {
     @State private var lidar = false
     @State private var kind: VenueKind? = nil
     @State private var active: CaptureStore?
+    @ObservedObject private var pairing = LivePairingStore.shared
 
     private var lidarSupported: Bool { ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) }
 
@@ -52,6 +53,8 @@ struct HomeView: View {
                     }
                 }
 
+                LiveSettingsSection(port: library.settings.apercu_direct.port_defaut)
+
                 Section("Version et réglages") {
                     LabeledContent("App", value: "\(AppVersion.name) \(AppVersion.app)")
                     LabeledContent("Format de capture", value: "\(AppVersion.captureFormat)")
@@ -65,6 +68,12 @@ struct HomeView: View {
                 CaptureView(store: store)
             }
             .onAppear { library.refresh() }
+            .alert("Aperçu en direct", isPresented: Binding(get: { pairing.message != nil },
+                                                             set: { if !$0 { pairing.message = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(pairing.message ?? "")
+            }
         }
     }
 }
