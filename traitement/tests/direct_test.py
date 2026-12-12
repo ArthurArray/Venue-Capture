@@ -1,7 +1,7 @@
 """Test de l'aperçu en direct : un faux iPhone parcourt une salle de synthèse et envoie ses paquets.
 
 Salle 24 × 9 × 32 m, murs texturés (damier de couleurs par mur). Le faux iPhone envoie,
-comme l'app 0.11.0 : une image allégée par pas (pose ARKit, intrinsèques, points suivis),
+comme l'app 0.12.0 : une image allégée par pas (pose ARKit, intrinsèques, points suivis),
 une « photo » tous les 4 pas, et les cubes dont l'état change, chiffrés avec la clé de
 l'ordinateur (AES-256-GCM). Contrôles :
 - refus d'un paquet en clair, d'un iPhone appairé à un autre ordinateur (autre clé), d'un paquet

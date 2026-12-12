@@ -485,6 +485,7 @@ struct ZoneSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var restart = false
     @State private var custom = ""
+    @State private var customKind: ZoneKind = .piece
 
     var body: some View {
         NavigationStack {
@@ -505,6 +506,8 @@ struct ZoneSheet: View {
                             dismiss()
                         } label: {
                             HStack {
+                                Image(systemName: z.type == .cage ? "stairs" : z.type == .piece ? "door.left.hand.open" : "square.stack.3d.up")
+                                    .foregroundStyle(.secondary)
                                 Text(z.name)
                                 Spacer()
                                 Text("\(store.photos.filter { ($0.zone ?? 0) == z.id }.count) photos")
@@ -514,16 +517,49 @@ struct ZoneSheet: View {
                         }
                     }
                 }
-                Section("Nouvelle zone") {
+                if !controller.passageStatus.isEmpty {
+                    Section {
+                        ForEach(controller.passageStatus, id: \.passage.id) { st in
+                            HStack {
+                                Image(systemName: st.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                    .foregroundStyle(st.ok ? .green : .orange)
+                                VStack(alignment: .leading) {
+                                    Text("\(st.passage.type == "escalier" ? "Escalier" : "Porte") : "
+                                         + "\(controller.zoneLabel(st.passage.de)) ↔ \(controller.zoneLabel(st.passage.vers))")
+                                    Text("aller \(st.aller)/\(st.need) · retour \(st.retour)/\(st.need) photos de près")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    } header: { Text("Passages") } footer: {
+                        Text("Un passage relie deux pièces quand il est photographié de près dans les deux sens. Une mire de chaque côté aide beaucoup.")
+                    }
+                }
+                Section("Nouvelle zone de la salle (fosse, gradins…)") {
                     ForEach(store.settings.zones.modeles.filter { m in !store.zones.contains { $0.name == m } },
                             id: \.self) { m in
-                        Button(m) { add(m) }
+                        Button(m) { add(m, .zone) }
                     }
-                    HStack {
-                        TextField("Autre nom", text: $custom)
-                        Button("Ajouter") { add(custom) }
-                            .disabled(custom.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                Section {
+                    ForEach(store.settings.zones.modeles_pieces.filter { m in !store.zones.contains { $0.name == m } },
+                            id: \.self) { m in
+                        Button(m) { add(m, .piece) }
                     }
+                    ForEach(store.settings.zones.modeles_cages.filter { m in !store.zones.contains { $0.name == m } },
+                            id: \.self) { m in
+                        Button(m) { add(m, .cage) }
+                    }
+                } header: { Text("Autre pièce, cage d'escalier") } footer: {
+                    Text("Choisissez-la au moment de passer la porte ou de prendre l'escalier, en continuant à marcher : l'app note le passage.")
+                }
+                Section("Autre nom") {
+                    TextField("Nom", text: $custom)
+                    Picker("Type", selection: $customKind) {
+                        ForEach(ZoneKind.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    Button("Ajouter") { add(custom, customKind) }
+                        .disabled(custom.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
                 Section {
                     Text("Pour relier des zones sans passage continu (ascenseur), photographiez depuis chaque zone une mire ou un détail commun, visible des deux côtés.")
@@ -535,8 +571,8 @@ struct ZoneSheet: View {
         }
     }
 
-    private func add(_ name: String) {
-        let z = store.addZone(name.trimmingCharacters(in: .whitespaces))
+    private func add(_ name: String, _ kind: ZoneKind) {
+        let z = store.addZone(name.trimmingCharacters(in: .whitespaces), kind: kind)
         controller.setZone(z.id, restart: restart)
         dismiss()
     }

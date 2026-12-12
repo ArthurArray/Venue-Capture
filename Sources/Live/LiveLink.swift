@@ -4,7 +4,7 @@ import Foundation
 import ImageIO
 import UIKit
 
-/// Aperçu en direct sur un ordinateur (app ≥ 0.11.0), facultatif.
+/// Aperçu en direct sur un ordinateur (app ≥ 0.12.0), facultatif.
 ///
 /// L'iPhone continue d'enregistrer toute la capture en pleine qualité, exactement comme sans
 /// aperçu. En plus, il envoie à l'application bureau (« Aperçu en direct ») :

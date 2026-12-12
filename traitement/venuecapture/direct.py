@@ -1,4 +1,4 @@
-"""Aperçu en direct du scan (application bureau ≥ 0.8.0, app iPhone ≥ 0.11.0), facultatif.
+"""Aperçu en direct du scan (application bureau ≥ 0.8.0, app iPhone ≥ 0.12.0), facultatif.
 
 L'iPhone garde toute la capture en pleine qualité ; pendant le scan, il envoie en plus un aperçu
 allégé : environ une image par seconde avec sa pose ARKit et ses points (suivis, LiDAR), une

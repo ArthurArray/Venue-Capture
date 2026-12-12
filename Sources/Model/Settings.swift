@@ -76,6 +76,8 @@ struct CaptureSettings: Codable {
 
     struct Zones: Codable {
         var modeles: [String]
+        var modeles_pieces: [String]
+        var modeles_cages: [String]
     }
 
     struct Accroches: Codable {
@@ -152,9 +154,10 @@ struct CaptureSettings: Codable {
     var niveaux: Niveaux
     var lieu_complexe: LieuComplexe
     var vigilance: Vigilance
+    var pieces: Pieces
     var apercu_direct: ApercuDirect
 
-    /// Aperçu en direct sur un ordinateur (app ≥ 0.11.0), facultatif et désactivé par défaut.
+    /// Aperçu en direct sur un ordinateur (app ≥ 0.12.0), facultatif et désactivé par défaut.
     /// La capture complète reste sur l'iPhone ; seul un aperçu allégé part sur le réseau.
     /// Appairage et clé : QR code de l'application bureau (LivePairing). adresse : facultative,
     /// essayée avant celles du QR code (l'adresse saisie sur l'écran d'accueil passe en premier).
@@ -207,6 +210,17 @@ struct CaptureSettings: Codable {
         var mires_redetection_s: Double
         var derive_parcours_min_m: Double
         var derive_alerte_m: Double
+    }
+
+    /// Pièces et passages (app ≥ 0.11.0) : portes et escaliers entre pièces, paliers des cages.
+    struct Pieces: Codable {
+        var passage_rayon_m: Double
+        var passage_hauteur_max_m: Double
+        var passage_angle_max_deg: Double
+        var passage_photos_sens_min: Int
+        var passage_fusion_m: Double
+        var cage_palier_ecart_m: Double
+        var cage_photos_palier_min: Int
     }
 
     /// Lieu complexe (arène, Zénith) : couverture par bloc et par niveau, passes du protocole (app ≥ 0.8.0).

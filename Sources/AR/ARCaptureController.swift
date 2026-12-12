@@ -315,13 +315,61 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
 
     /// Change de zone (fosse, gradins, grill…). restart : le suivi est redémarré.
     func setZone(_ id: Int, restart: Bool) {
+        let from = store.zone
+        if !restart, from != id { notePassage(from: from, to: id) }
         store.zone = id
         if restart { restartTracking() }
+        refreshPassages()
         store.writeJSON()
     }
 
+    /// Bilan des passages entre pièces (portes, escaliers), ≥ 0.11.0.
+    @Published var passageStatus: [PassageStatus] = []
+
+    /// Passage d'une pièce à une autre en marchant (suivi continu) : l'app note l'endroit et le
+    /// sens de marche ; il faudra des photos de près dans les deux sens pour relier les pièces.
+    private func notePassage(from: Int, to: Int) {
+        let zs = store.zones
+        let kf = zs.first { $0.id == from }?.type ?? .zone
+        let kt = zs.first { $0.id == to }?.type ?? .zone
+        guard kf != .zone || kt != .zone, let cam = latestCamera else { return }
+        let r = settings.pieces
+        let pos = cameraPosition
+        // sens de marche : derniers mètres parcourus, sinon la visée
+        var d = SIMD3<Float>(0, 0, 0)
+        if let last = store.photos.last(where: { ($0.zone ?? 0) == from && ($0.ar_frame ?? 0) == store.arFrame }),
+           let c = PhotoCamera(record: last) {
+            d = SIMD3(pos.x - c.position.x, 0, pos.z - c.position.z)
+        }
+        if simd_length(d) < 0.5 {
+            let t = cam.transform
+            d = -SIMD3(t.columns.2.x, 0, t.columns.2.z)
+        }
+        guard simd_length(d) > 1e-3 else { return }
+        d = simd_normalize(d)
+        if store.passages.contains(where: { Set([$0.de, $0.vers]) == Set([from, to]) && $0.ar_frame == store.arFrame
+                                           && simd_distance($0.p, pos) <= Float(r.passage_fusion_m) }) { return }
+        let p = Passage(id: (store.passages.map(\.id).max() ?? -1) + 1, de: from, vers: to,
+                        type: (kf == .cage || kt == .cage) ? "escalier" : "porte", ar_frame: store.arFrame,
+                        position: [Double(pos.x), Double(pos.y), Double(pos.z)],
+                        direction: [Double(d.x), 0, Double(d.z)])
+        store.passages.append(p)
+        let n = r.passage_photos_sens_min
+        message = p.type == "escalier"
+            ? "Escalier noté : photographiez-le de près, \(n) photos en montant et \(n) en redescendant, puis chaque palier."
+            : "Porte notée : \(n) photos de près à travers la porte, puis \(n) en vous retournant vers la pièce d'où vous venez."
+    }
+
+    func refreshPassages() {
+        let r = settings.pieces
+        passageStatus = store.passages.map { Pieces.status($0, photos: store.photos, rules: r) }
+    }
+
+    func zoneLabel(_ id: Int) -> String { store.zones.first { $0.id == id }?.name ?? "Zone \(id)" }
+
     /// Recalcule la carte de couverture à partir des photos du repère courant.
     private func rebuildCoverage() {
+        refreshPassages()
         frameCameras = store.photos(inFrame: store.arFrame).compactMap { PhotoCamera(record: $0) }
         let occ = Array(coverages.values)
         for c in coverages.values {
@@ -774,6 +822,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             self.venue.integrate(cam, lidar: depthView, lidarTolerance: self.rules.occlusionTolerance,
                                  photo: self.store.photos.count - 1, detail: detail)
             self.mires.countPhoto(cam)
+            if !self.store.passages.isEmpty { self.refreshPassages() }
             self.recentGains.append(Double(self.venueScore() - before))
             if self.recentGains.count > 15 { self.recentGains.removeFirst() }
             self.aimGain = 0
@@ -1884,6 +1933,32 @@ extension ARCaptureController {
                 title: "Raccord faible : \(a.name) ↔ \(b.name) (\(l.photos) / \(vg.raccord_photos_min) photos)",
                 detail: "Placez-vous face à la limite entre les deux zones, assez loin pour cadrer les deux à la fois, et faites quelques pas de côté. Touchez ce point : la flèche y conduit et l'app déclenche dès que les deux zones sont dans le cadre (passe Compléter).",
                 target: (a.centroid + b.centroid) / 2))
+        }
+        // passages entre pièces (≥ 0.11.0)
+        for st in passageStatus where !st.ok {
+            let p = st.passage
+            let nom = "\(zoneLabel(p.de)) ↔ \(zoneLabel(p.vers))"
+            out.append(VigilanceItem(id: "passage:\(p.id)", level: .important,
+                title: "\(p.type == "escalier" ? "Escalier" : "Porte") à relier : \(nom) (aller \(st.aller)/\(st.need), retour \(st.retour)/\(st.need))",
+                detail: p.type == "escalier"
+                    ? "Sans photos de l'escalier dans les deux sens, le traitement ne sait pas où placer l'autre niveau. Montez et descendez lentement en photographiant les marches et le palier devant vous, puis derrière vous. Une mire sur chaque palier aide beaucoup."
+                    : "Sans photos qui voient à travers la porte dans les deux sens, le traitement ne sait pas placer une pièce par rapport à l'autre. Tenez-vous à 1-2 m de la porte : photos vers la pièce suivante, puis retournez-vous. Une mire de chaque côté de la porte aide beaucoup.",
+                target: p.p))
+        }
+        let pieces = store.zones.filter { $0.type != .zone }
+        for z in pieces where !store.passages.contains(where: { $0.de == z.id || $0.vers == z.id }) {
+            guard store.photos.contains(where: { ($0.zone ?? 0) == z.id }) else { continue }
+            out.append(VigilanceItem(id: "piece-seule:\(z.id)", level: .important,
+                title: "\(z.name) : aucun passage noté",
+                detail: "Cette pièce a été commencée après un redémarrage du suivi : rien ne la relie au reste. Photographiez depuis chaque côté une mire ou un détail commun visible des deux pièces (porte ouverte), ou refaites le chemin en marchant, sans redémarrer, en changeant de pièce au passage de la porte."))
+        }
+        for z in store.zones where z.type == .cage {
+            let n = Pieces.paliers(zone: z.id, photos: store.photos, rules: settings.pieces).count
+            if store.photos.contains(where: { ($0.zone ?? 0) == z.id }) && n < 2 {
+                out.append(VigilanceItem(id: "cage:\(z.id)", level: .conseil,
+                    title: "\(z.name) : \(n) palier photographié",
+                    detail: "Dans une cage d'escalier, photographiez chaque palier (sol, murs, départ des deux volées), en montant puis en descendant : c'est ce qui fixe la hauteur de chaque niveau."))
+            }
         }
         // mires
         if mires.enabled {

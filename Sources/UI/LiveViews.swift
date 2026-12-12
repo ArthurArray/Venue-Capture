@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// État de l'aperçu en direct, en haut de l'écran de capture (app ≥ 0.11.0).
+/// État de l'aperçu en direct, en haut de l'écran de capture (app ≥ 0.12.0).
 struct LiveBadge: View {
     @ObservedObject var link: LiveLink
 

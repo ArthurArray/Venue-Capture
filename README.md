@@ -1,4 +1,4 @@
-# Venue Capture — app iPhone 0.11.0
+# Venue Capture — app iPhone 0.12.0
 
 Venue Capture regroupe l'app iPhone (ce dépôt) et le traitement sur le media server
 (moteur `vcap`, commande `python -m vcap` ou `python -m venuecapture`). Le paquet produit a
@@ -16,7 +16,7 @@ App de capture guidée pour l'add-on Blender LED Wall. Elle produit un dossier
 - `addon/` : add-on Blender LED Wall (workflow « Build add-on Blender », zip installable dans
   les artefacts du run).
 
-## Nouveautés de la 0.11 (aperçu en direct sur l'ordinateur, facultatif)
+## Nouveautés de la 0.12 (aperçu en direct sur l'ordinateur, facultatif)
 
 Pendant le scan, l'iPhone peut envoyer un aperçu allégé à l'ordinateur, qui affiche le lieu en 3D
 au fur et à mesure (cubes colorés par les images ou état de couverture, trajet, dernière image).

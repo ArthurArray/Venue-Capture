@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Security
 
-/// Appairage de l'aperçu en direct (app ≥ 0.11.0) : la clé secrète d'UN ordinateur.
+/// Appairage de l'aperçu en direct (app ≥ 0.12.0) : la clé secrète d'UN ordinateur.
 ///
 /// L'application bureau montre un QR code « venuecapture://apparier?… » ; l'appareil photo de
 /// l'iPhone ouvre l'app avec ce lien. La clé (256 bits) est gardée dans le trousseau de l'iPhone,

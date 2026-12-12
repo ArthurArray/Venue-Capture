@@ -147,4 +147,8 @@ enum RigMath {
 struct CaptureZone: Codable, Identifiable, Hashable {
     var id: Int
     var name: String
+    /// Type (≥ 0.11.0) : partie de la salle, autre pièce, cage d'escalier ; absent = partie de la salle.
+    var kind: ZoneKind? = nil
+
+    var type: ZoneKind { kind ?? .zone }
 }

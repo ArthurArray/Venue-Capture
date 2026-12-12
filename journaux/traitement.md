@@ -7,11 +7,11 @@ bureau dans `traitement/venuecapture/packaging_info.py` (`APP_VERSION`)
 
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
-| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.12.0 (sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
+| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.13.0 (bilan des pièces et passages ; 0.12.0 = sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
 | Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, plan_lignes.json, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M2 rév. A (8 mires : n° 1-6 A3 carré 50 mm, n° 7-8 A4 carré 35 mm) | moteur ≥ 0.8.2 ; n° 1-2 = mires A3 de M1 rév. A ; M1 A4 retirée |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.8.0 | embarque le moteur vcap 0.12.0 ; aperçu en direct (app iPhone ≥ 0.11.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.8.0 | embarque le moteur vcap 0.13.0 ; aperçu en direct (app iPhone ≥ 0.12.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
 
 Règle : toute modification du code du traitement (`traitement/vcap/`, `traitement/venuecapture/`,
 `traitement/packaging/`, `requirements*.txt`) monte la version de l'application bureau, et celle
@@ -19,13 +19,13 @@ du moteur si `traitement/vcap/` change ; ajouter ici, en haut, un titre qui cite
 numéros, par ex. `## bureau 0.6.5 · vcap 0.8.5 — <date>`. La CI refuse sinon (voir CLAUDE.md).
 Mettre à jour le tableau ci-dessus si une compatibilité change.
 
-## bureau 0.8.0 · vcap 0.12.0 — 2026-12-11
+## bureau 0.8.0 · vcap 0.13.0 — 2026-12-12
 - Demande d'Arthur : voir le scan se construire sur l'ordinateur pendant la capture, comme un
   scanner dentaire, l'iPhone en 4G et l'ordinateur sur un autre réseau (Wi-Fi ou partage) ;
   fonction facultative, l'iPhone garde tout le scan en pleine qualité pour la fin.
 - Application bureau 0.8.0 : bouton **Aperçu en direct…** (`venuecapture/direct.py`,
   `direct_viewer.html`). Serveur HTTP sur le port 8765 ; reçoit les paquets chiffrés de l'app
-  iPhone ≥ 0.11.0 ; colore les
+  iPhone ≥ 0.12.0 ; colore les
   cubes du lieu avec les images (vue la plus proche et la plus frontale, cubes cachés écartés par
   un tampon de profondeur 96 × 72) ; points suivis et LiDAR colorés par leur image. Vue 3D dans
   le navigateur (WebGL, sans dépendance) : couleurs du lieu ou couverture (mêmes couleurs que
@@ -51,7 +51,20 @@ Mettre à jour le tableau ci-dessus si une compatibilité change.
   autres sur les arêtes du damier et les angles), points 100 % ; 13 ko par image 640 × 480,
   soit environ 0,1 Mbit/s en montée à une image par seconde ; serveur relancé → l'iPhone renvoie
   tout. Non essayé avec un vrai iPhone ni en 4G.
-- Embarque le moteur vcap 0.12.0 (siège modèle, PR #12), inchangé par cette version.
+- Embarque le moteur vcap 0.13.0 (pièces et passages, PR #14), inchangé par cette version.
+## bureau 0.7.3 · vcap 0.13.0 — 2026-12-11
+- Moteur vcap 0.13.0 : **pièces et passages** (`vcap/pieces.py`), avec l'app ≥ 0.11.0. Les zones
+  ont un type (partie de la salle, autre pièce, cage d'escalier) et l'app note les passages
+  (porte, escalier : position et sens de marche). Après l'alignement : pour chaque passage, photos
+  de près dans chaque sens (aller / retour) et combien sont alignées ; il est **relié** avec au
+  moins 3 photos alignées dans chaque sens (réglages `pieces` de l'app, lus dans capture.json).
+  Une pièce est reliée quand ses photos sont alignées avec la salle ; si aucun chemin de passages
+  reliés n'y mène, le raccord est signalé comme fragile. Cage d'escalier : paliers photographiés.
+  Rapport : une ligne par porte, escalier et cage ; avertissements pour un passage à reprendre ou
+  une pièce manquante ; manifeste `quality.pieces`, `zones` avec leur type.
+- Essai `tests/pieces_test.py` (salle, couloir, loges, cage à 3 paliers, bar sans passage) :
+  conforme.
+
 ## bureau 0.7.2 · vcap 0.12.0 — 2026-12-10
 - Moteur vcap 0.12.0 : **sièges dupliqués depuis un siège modèle** (`vcap/siege.py`, réglages
   `sieges_*` de `[modele_propre]`). Avec l'app ≥ 0.10.0 (passe « Siège modèle ») :
