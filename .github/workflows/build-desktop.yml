@@ -20,7 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14        # Apple Silicon (arm64) : M1 à M4 et suivants (macos-15 sans machine depuis le 11 déc.)
+          - os: macos-15        # Apple Silicon (arm64) : M1 à M4 et suivants
             nom: mac-arm64
           - os: windows-2025
             nom: windows-x64
