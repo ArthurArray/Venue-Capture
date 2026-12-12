@@ -15,7 +15,8 @@ jobs:
   build:
     # macos-26 et macos-latest n'obtiennent plus de machine (annulés après 15 min, 8-9 déc.),
     # alors que macos-15 tourne pour le build bureau : macos-15 + le Xcode le plus récent installé.
-    runs-on: macos-15
+    # 11-12 déc. : macos-15 non attribué non plus (capacité macOS arm64) → macos-14 (Apple Silicon).
+    runs-on: macos-14
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
