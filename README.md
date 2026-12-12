@@ -1,4 +1,4 @@
-# Venue Capture — app iPhone 0.12.0
+# Venue Capture — app iPhone 0.13.0
 
 Venue Capture regroupe l'app iPhone (ce dépôt) et le traitement sur le media server
 (moteur `vcap`, commande `python -m vcap` ou `python -m venuecapture`). Le paquet produit a
@@ -23,11 +23,12 @@ au fur et à mesure (cubes colorés par les images ou état de couverture, traje
 L'iPhone garde toujours tout le scan en pleine qualité : le calcul précis se fait à la fin, comme
 avant. Une coupure réseau ne gêne jamais la capture.
 
-1. Installer [Tailscale](https://tailscale.com/download) (gratuit) sur l'iPhone et sur
-   l'ordinateur, connectés au même compte. L'iPhone peut alors être en 4G et l'ordinateur sur
-   n'importe quel Wi-Fi ou partage de connexion, n'importe où.
-2. Application bureau ≥ 0.8.0 : **Aperçu en direct…** affiche un QR code et ouvre la vue 3D
-   dans le navigateur.
+1. Aucun compte ni logiciel à installer. Application bureau ≥ 0.9.0 : **Aperçu en direct…**
+   ouvre un tunnel Cloudflare temporaire (sans compte), affiche un QR code et ouvre la vue 3D
+   dans une fenêtre de l'application. L'iPhone peut être en 4G et l'ordinateur sur n'importe quel Wi-Fi ou
+   partage de connexion. L'adresse du tunnel change à chaque démarrage de l'aperçu : rescanner
+   le QR code (la clé reste la même, l'app met juste l'adresse à jour).
+2. (Facultatif) Tailscale ou le même Wi-Fi marchent aussi : leurs adresses sont dans le QR code.
 3. Une seule fois par iPhone : viser ce QR code avec l'appareil photo de l'iPhone et toucher
    « Ouvrir dans Venue Capture ». L'iPhone reçoit la clé secrète de cet ordinateur (gardée dans
    son trousseau) et ses adresses ; vérifier que la clé affichée (ex. 2660-4A3C) est la même des

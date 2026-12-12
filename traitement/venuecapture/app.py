@@ -609,6 +609,10 @@ class FenetreDirect:
     def __init__(self, root):
         self.srv = None
         self.qr = None
+        self.tunnel = None
+        self.tunnel_vu = None
+        self.vue = None
+        self.adr = []
         self.win = tk.Toplevel(root)
         self.win.title("Aperçu en direct du scan")
         self.win.minsize(640, 420)
@@ -634,11 +638,12 @@ class FenetreDirect:
         b.pack(fill="x", pady=(10, 0))
         self.b_go = ttk.Button(b, text="Démarrer", command=self.basculer)
         self.b_go.pack(side="left")
-        ttk.Button(b, text="Ouvrir la vue 3D", command=self.page).pack(side="left", padx=6)
+        ttk.Button(b, text="Fenêtre d'aperçu 3D", command=self.page).pack(side="left", padx=6)
         ttk.Button(b, text="Dossier de l'aperçu", command=self.dossier).pack(side="left")
         ttk.Button(b, text="Nouvelle clé…", command=self.nouvelle_cle).pack(side="right")
-        ttk.Label(f, text="En 4G : installer Tailscale (gratuit) sur l'iPhone et sur cet ordinateur, avec le "
-                          "même compte. Le QR code contient aussi les adresses de l'ordinateur.",
+        ttk.Label(f, text="iPhone en 4G : cet ordinateur ouvre un tunnel Cloudflare temporaire, sans compte. "
+                          "Son adresse change à chaque démarrage : rescanner alors le QR code (la clé ne change "
+                          "pas). Sur le même Wi-Fi, l'adresse locale du QR code suffit.",
                   wraplength=600, foreground="#666").pack(anchor="w", pady=(12, 0))
         self.win.protocol("WM_DELETE_WINDOW", self.fermer)
         self.basculer()
@@ -658,18 +663,31 @@ class FenetreDirect:
         except OSError as e:
             self.infos.set(f"Impossible d'ouvrir le port {direct.PORT} :\n{e}")
             return
-        c = self.srv.direct.cle
-        adr = direct.adresses()
-        lignes = [f"Clé de cet ordinateur : {c.empreinte}", "(la même s'affiche sur l'iPhone appairé)", ""]
-        for nom, ip in adr:
-            lignes.append(f"Adresse {nom:<13} {ip}")
-        if not any(n == "Tailscale" for n, _ in adr):
-            lignes.append("Tailscale non détecté : nécessaire en 4G.")
-        lignes.append(f"Port {self.srv.port}")
-        self.infos.set("\n".join(lignes))
-        self._qr(c.lien([ip for _, ip in adr], self.srv.port))
+        self.adr = direct.adresses()
+        self.tunnel = direct.Tunnel(self.srv.port).demarrer()
+        self.tunnel_vu = None
+        self._afficher()
         self.b_go.configure(text="Arrêter")
         self.page()
+
+    def _afficher(self):
+        """Infos et QR code ; refait quand l'adresse du tunnel arrive."""
+        c = self.srv.direct.cle
+        t = self.tunnel
+        lignes = [f"Clé de cet ordinateur : {c.empreinte}", "(la même s'affiche sur l'iPhone appairé)", ""]
+        if t and t.url:
+            lignes.append("Tunnel Internet (4G) : prêt")
+            lignes.append(t.url.replace("https://", ""))
+        elif t and t.erreur:
+            lignes.append(f"Pas de tunnel : {t.erreur}")
+        else:
+            lignes.append("Tunnel Internet (4G) : ouverture…")
+        for nom, ip in self.adr:
+            lignes.append(f"Adresse {nom:<13} {ip}")
+        lignes.append(f"Port {self.srv.port}")
+        self.infos.set("\n".join(lignes))
+        urls = [t.url] if t and t.url else []
+        self._qr(c.lien(urls + [ip for _, ip in self.adr], self.srv.port))
 
     def _qr(self, lien):
         import base64
@@ -695,6 +713,12 @@ class FenetreDirect:
         self.basculer(cle)
 
     def arreter(self):
+        if self.vue and self.vue.poll() is None:
+            self.vue.terminate()
+        self.vue = None
+        if self.tunnel:
+            self.tunnel.arreter()
+            self.tunnel = None
         if not self.srv:
             return []
         srv, self.srv = self.srv, None
@@ -704,9 +728,22 @@ class FenetreDirect:
             return []
 
     def page(self):
-        if self.srv:
+        """Vue 3D dans une fenêtre de l'application (processus à part, voir vue_apercu.py)."""
+        if not self.srv:
+            return
+        if self.vue and self.vue.poll() is None:
+            return  # déjà ouverte
+        url = self.srv.url_locale
+        if FROZEN:
+            cmd = [sys.executable, "--vue-apercu", url]
+        else:
+            cmd = [sys.executable, "-m", "venuecapture.vue_apercu", url]
+        try:
+            self.vue = subprocess.Popen(cmd, cwd=None if FROZEN else os.path.dirname(os.path.dirname(
+                os.path.abspath(__file__))))
+        except OSError:
             import webbrowser
-            webbrowser.open(self.srv.url_locale)
+            webbrowser.open(url)
 
     def dossier(self):
         if self.srv and self.srv.direct.dossier:
@@ -720,6 +757,10 @@ class FenetreDirect:
         if not self.win.winfo_exists():
             return
         if self.srv:
+            etat_tunnel = (self.tunnel.url, self.tunnel.erreur) if self.tunnel else None
+            if etat_tunnel != self.tunnel_vu:
+                self.tunnel_vu = etat_tunnel
+                self._afficher()
             d = self.srv.direct
             with d.lock:
                 s = d.courante.resume() if d.courante else None

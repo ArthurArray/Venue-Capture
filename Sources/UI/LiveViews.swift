@@ -71,7 +71,7 @@ struct LiveSettingsSection: View {
                 if !address.isEmpty, LiveLink.endpointURL(address, port: port) == nil {
                     Text("Adresse illisible.").font(.caption).foregroundStyle(.orange)
                 }
-                Text("Chaque envoi est chiffré avec la clé de l'ordinateur appairé : une autre copie de l'app ne peut ni l'utiliser ni lire l'aperçu. En 4G, installer Tailscale sur l'iPhone et l'ordinateur (même compte). Le scan complet reste enregistré sur l'iPhone en pleine qualité ; une coupure réseau ne le gêne pas.")
+                Text("Chaque envoi est chiffré avec la clé de l'ordinateur appairé : une autre copie de l'app ne peut ni l'utiliser ni lire l'aperçu. En 4G, l'ordinateur ouvre un tunnel temporaire sans compte : son adresse change à chaque démarrage, rescanner alors son QR code (la clé reste la même). Le scan complet reste enregistré sur l'iPhone en pleine qualité ; une coupure réseau ne le gêne pas.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

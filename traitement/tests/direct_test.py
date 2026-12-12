@@ -21,13 +21,14 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import numpy as np
 from PIL import Image
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from venuecapture.direct import Cle, Serveur, faire_paquet  # noqa: E402
+from venuecapture.direct import Cle, Serveur, Tunnel, faire_paquet  # noqa: E402
 
 L, H, P = 24.0, 9.0, 32.0          # salle : x ∈ [-L/2, L/2], y ∈ [0, H], z ∈ [-P/2, P/2]
 VOX = 0.25
@@ -240,6 +241,37 @@ def main():
           f"{len(d['trajet'])} positions, couverture {d['resume']['etats']}")
     with urllib.request.urlopen(f"http://127.0.0.1:{srv.port}/", timeout=10) as r:
         ok &= b"WebGL" in r.read()
+    # requête arrivée par le tunnel Cloudflare (de 127.0.0.1 aussi) : vue refusée
+    for chemin in ("/", "/api/etat", "/api/image"):
+        req = urllib.request.Request(f"http://127.0.0.1:{srv.port}{chemin}", headers={"Cf-Ray": "abc", "Cf-Connecting-Ip": "1.2.3.4"})
+        try:
+            urllib.request.urlopen(req, timeout=10)
+            print("ÉCHEC : vue servie à travers le tunnel", chemin)
+            ok = False
+        except urllib.error.HTTPError as e:
+            ok &= e.code == 403
+    print("vue 3D refusée à travers le tunnel : OK")
+
+    # tunnel : adresse lue dans la sortie de cloudflared (faux cloudflared)
+    faux = os.path.join(dossier, "faux_cloudflared.py")
+    with open(faux, "w") as fh:
+        fh.write("import sys, time\nprint('INF Requesting new quick Tunnel', flush=True)\n"
+                 "print('INF |  https://exemple-mots-au-hasard.trycloudflare.com  |', flush=True)\ntime.sleep(30)\n")
+    exe = os.path.join(dossier, "faux_cloudflared")
+    with open(exe, "w") as fh:
+        fh.write(f"#!/bin/sh\nexec {sys.executable} {faux} \"$@\"\n")
+    os.chmod(exe, 0o755)
+    t = Tunnel(srv.port, exe=exe, delai_s=10).demarrer()
+    url = t.attendre()
+    t.arreter()
+    print("tunnel (faux cloudflared) :", url)
+    ok &= url == "https://exemple-mots-au-hasard.trycloudflare.com"
+    lien = cle.lien([url, "192.168.1.20"], srv.port)
+    ok &= "trycloudflare.com" in urllib.parse.unquote(lien)
+    t2 = Tunnel(srv.port, exe=None, delai_s=2)
+    t2.exe = None
+    t2.demarrer()
+    print("sans cloudflared :", t2.erreur)
 
     # 5. serveur relancé : l'iPhone doit tout renvoyer
     if a.attendre:

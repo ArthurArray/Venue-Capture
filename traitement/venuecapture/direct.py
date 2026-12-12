@@ -9,9 +9,12 @@ images (vue la plus proche et la plus frontale, cubes cachés écartés par un t
 grossier) et sert une page de visualisation 3D dans le navigateur : lieu en cubes colorés ou
 état de couverture, nuage de points, trajet, dernière image.
 
-Réseau : l'iPhone en 4G et l'ordinateur sur un autre réseau ne se voient pas directement ;
-Tailscale (gratuit, iPhone + ordinateur sur le même compte) les relie, et l'iPhone vise
-l'adresse Tailscale de l'ordinateur (100.x.y.z). Sur un même Wi-Fi, l'adresse locale suffit.
+Réseau : l'iPhone en 4G et l'ordinateur sur un autre réseau ne se voient pas directement
+(l'opérateur et la box bloquent les connexions entrantes). Sans aucun compte, l'ordinateur ouvre
+un tunnel Cloudflare temporaire (« quick tunnel », programme cloudflared embarqué) : adresse
+https://<mots>.trycloudflare.com, mise dans le QR code, nouvelle à chaque démarrage (l'iPhone
+rescanne alors le QR code, la clé ne change pas). Cloudflare ne voit que des paquets chiffrés
+par notre clé. Sur un même Wi-Fi, l'adresse locale suffit ; Tailscale (100.x) marche aussi.
 
 Sécurité et appairage : chaque ordinateur a sa propre clé secrète (256 bits, tirée au hasard,
 gardée dans ~/.venuecapture/apercu_cle.json). L'application bureau la montre en QR code ; l'iPhone
@@ -35,7 +38,9 @@ import io
 import ipaddress
 import json
 import os
+import re
 import secrets
+import shutil
 import socket
 import struct
 import subprocess
@@ -525,9 +530,15 @@ def faire_handler(direct: Direct):
         def _json(self, obj, code=200):
             self._envoyer(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
 
+        def _local(self):
+            # Le tunnel Cloudflare arrive aussi de 127.0.0.1 : ses en-têtes le trahissent.
+            if any(self.headers.get(h) for h in ("Cf-Connecting-Ip", "Cf-Ray", "X-Forwarded-For", "Forwarded")):
+                return False
+            return _local(self.client_address[0])
+
         def _autorise(self, q):
             # la vue 3D et les images ne sortent pas de l'ordinateur
-            return _local(self.client_address[0])
+            return self._local()
 
         def do_POST(self):
             u = urlparse(self.path)
@@ -553,7 +564,7 @@ def faire_handler(direct: Direct):
             u = urlparse(self.path)
             q = parse_qs(u.query)
             if u.path in ("/", "/index.html"):
-                if not _local(self.client_address[0]):
+                if not self._local():
                     return self._json({"erreur": "vue réservée à cet ordinateur"}, 403)
                 return self._envoyer(200, page_viewer(), "text/html; charset=utf-8")
             if not self._autorise(q):
@@ -633,6 +644,93 @@ def _tailscale_ip():
         return None
 
 
+TUNNEL_URL = re.compile(r"https://[-a-z0-9]+\.trycloudflare\.com")
+
+
+def cloudflared_exe():
+    """cloudflared embarqué (application bureau) ou installé sur l'ordinateur ; None sinon."""
+    nom = "cloudflared.exe" if os.name == "nt" else "cloudflared"
+    bases = []
+    if getattr(sys, "frozen", False):
+        bases.append(os.path.join(os.path.dirname(sys.executable), "cloudflared"))
+        if getattr(sys, "_MEIPASS", None):
+            bases.append(os.path.join(sys._MEIPASS, "cloudflared"))
+    for b in bases:
+        p = os.path.join(b, nom)
+        if os.path.exists(p):
+            return p
+    return shutil.which("cloudflared")
+
+
+class Tunnel:
+    """Tunnel Cloudflare temporaire sans compte vers le serveur local (cloudflared « quick tunnel »)."""
+
+    def __init__(self, port, exe=None, delai_s=45):
+        self.port = port
+        self.exe = exe or cloudflared_exe()
+        self.delai_s = delai_s
+        self.url = None
+        self.erreur = None
+        self.proc = None
+        self._pret = threading.Event()
+        self.journal = []
+
+    def demarrer(self, quand_pret=None):
+        """Lance cloudflared ; quand_pret(url ou None) est appelé dans un autre fil."""
+        if not self.exe:
+            self.erreur = "cloudflared introuvable"
+            if quand_pret:
+                quand_pret(None)
+            return self
+        cmd = [self.exe, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{self.port}"]
+        try:
+            self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except OSError as e:
+            self.erreur = f"cloudflared ne démarre pas : {e}"
+            if quand_pret:
+                quand_pret(None)
+            return self
+
+        def lire():
+            for ligne in self.proc.stdout:
+                self.journal.append(ligne.rstrip())
+                del self.journal[:-200]
+                m = TUNNEL_URL.search(ligne)
+                if m and not self.url:
+                    self.url = m.group(0)
+                    self._pret.set()
+                    if quand_pret:
+                        quand_pret(self.url)
+            if not self.url:
+                self.erreur = "cloudflared s'est arrêté sans adresse : " + " | ".join(self.journal[-3:])
+                self._pret.set()
+                if quand_pret:
+                    quand_pret(None)
+
+        def garde():
+            if not self._pret.wait(self.delai_s):
+                self.erreur = f"pas d'adresse de tunnel après {self.delai_s} s (réseau ?)"
+                if quand_pret:
+                    quand_pret(None)
+
+        threading.Thread(target=lire, daemon=True).start()
+        threading.Thread(target=garde, daemon=True).start()
+        return self
+
+    def attendre(self):
+        self._pret.wait(self.delai_s)
+        return self.url
+
+    def arreter(self):
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+
+
 class Serveur:
     """Serveur d'aperçu dans un fil à part (utilisé par la fenêtre et la ligne de commande)."""
 
@@ -674,6 +772,7 @@ def main(argv=None):
                     help="nouvelle clé : les iPhones déjà appairés devront scanner le nouveau QR code")
     ap.add_argument("--dossier", help="dossier où garder le journal, les vignettes et les PLY")
     ap.add_argument("--sans-navigateur", action="store_true")
+    ap.add_argument("--sans-tunnel", action="store_true", help="pas de tunnel Cloudflare (même Wi-Fi seulement)")
     a = ap.parse_args(argv)
     d = a.dossier or dossier_session()
     srv = Serveur(a.port, Cle.charger(nouvelle=a.nouvelle_cle), d).demarrer()
@@ -682,7 +781,16 @@ def main(argv=None):
     print(f"Aperçu en direct : port {srv.port}, clé {cle.empreinte}")
     for nom, ip in adr:
         print(f"  adresse {nom} : {ip}")
-    lien = cle.lien([ip for _, ip in adr], srv.port)
+    urls = []
+    tunnel = None
+    if not a.sans_tunnel:
+        tunnel = Tunnel(srv.port).demarrer()
+        if tunnel.attendre():
+            urls.append(tunnel.url)
+            print(f"  tunnel Internet (4G) : {tunnel.url}")
+        else:
+            print(f"  pas de tunnel : {tunnel.erreur}")
+    lien = cle.lien(urls + [ip for _, ip in adr], srv.port)
     qr = os.path.join(d, "appairage_qr.png")
     try:
         qr_image(lien).save(qr)
@@ -696,6 +804,8 @@ def main(argv=None):
         while True:
             time.sleep(1)
     except KeyboardInterrupt:
+        if tunnel:
+            tunnel.arreter()
         for p in srv.arreter():
             print("écrit :", p)
 
