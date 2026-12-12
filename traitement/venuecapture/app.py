@@ -118,7 +118,8 @@ class App:
         self.b_rapport.pack(side="left")
         ttk.Button(b2, text="Modèle propre (Depence)", command=self.modele_propre).pack(side="left", padx=6)
         ttk.Button(b2, text="Ouvrir le dossier du paquet", command=self.ouvrir_sortie).pack(side="left")
-        ttk.Button(b2, text="Aperçu en direct…", command=self.apercu_direct).pack(side="left", padx=(6, 0))
+        self.b_direct = ttk.Button(b2, text="Aperçu en direct…", command=self.apercu_direct)
+        self.b_direct.pack(side="left", padx=(6, 0))
         ttk.Button(b2, text="Mires à imprimer", command=lambda: ouvrir(ressource("impression"))).pack(side="right")
         ttk.Button(b2, text="Vérifier l'installation", command=self.verifier).pack(side="right", padx=6)
         ttk.Button(b2, text="Afficher les réglages", command=self.reglages).pack(side="right")
@@ -587,14 +588,14 @@ class App:
                     "pour l'exploiter ; l'add-on Blender l'importe directement.\n", "ok")
 
     def apercu_direct(self):
-        if getattr(self, "fen_direct", None) and self.fen_direct.win.winfo_exists():
-            self.fen_direct.win.lift()
-            return
-        self.fen_direct = FenetreDirect(self.root)
+        """Un seul bouton : ouvre la fenêtre d'aperçu (connexion de l'iPhone puis vue 3D) ou l'arrête."""
+        if getattr(self, "direct", None) is None:
+            self.direct = ApercuDirect(self)
+        self.direct.basculer()
 
     def fermer(self):
-        if getattr(self, "fen_direct", None):
-            self.fen_direct.arreter()
+        if getattr(self, "direct", None):
+            self.direct.arreter()
         if self.proc:
             if not messagebox.askyesno("Venue Capture", "Un traitement est en cours. L'arrêter et quitter ?"):
                 return
@@ -603,181 +604,106 @@ class App:
         self.root.destroy()
 
 
-class FenetreDirect:
-    """Aperçu en direct du scan (facultatif) : l'iPhone appairé envoie un aperçu chiffré pendant la capture."""
+class ApercuDirect:
+    """Aperçu en direct du scan (facultatif), en UNE fenêtre.
 
-    def __init__(self, root):
+    Le bouton « Aperçu en direct » de la fenêtre principale démarre le serveur (clé, tunnel 4G) et
+    ouvre la fenêtre d'aperçu : elle montre d'abord la carte « Connecter l'iPhone » (QR code, clé,
+    état du tunnel), qui se replie en badge dès que le scan arrive. Fermer cette fenêtre, ou
+    « Arrêter l'aperçu », arrête tout et écrit les PLY de l'aperçu.
+    """
+
+    def __init__(self, app):
+        self.app = app
         self.srv = None
-        self.qr = None
-        self.tunnel = None
-        self.tunnel_vu = None
         self.vue = None
-        self.adr = []
-        self.win = tk.Toplevel(root)
-        self.win.title("Aperçu en direct du scan")
-        self.win.minsize(640, 420)
-        f = ttk.Frame(self.win, padding=12)
-        f.pack(fill="both", expand=True)
-        ttk.Label(f, text="L'iPhone garde tout le scan en pleine qualité ; il envoie en plus un aperçu "
-                          "allégé, chiffré avec la clé de cet ordinateur, affiché en 3D pendant la capture.",
-                  wraplength=600, foreground="#666").pack(anchor="w")
-        haut = ttk.Frame(f)
-        haut.pack(fill="x", pady=10)
-        self.l_qr = ttk.Label(haut)
-        self.l_qr.pack(side="left", padx=(0, 12))
-        droite = ttk.Frame(haut)
-        droite.pack(side="left", fill="both", expand=True)
-        ttk.Label(droite, text="Appairer un iPhone : viser ce QR code avec l'appareil photo de l'iPhone, "
-                               "puis toucher « Ouvrir dans Venue Capture ». À faire une seule fois par iPhone.",
-                  wraplength=380).pack(anchor="w")
-        self.infos = tk.StringVar(value="Arrêté.")
-        ttk.Label(droite, textvariable=self.infos, font="TkFixedFont", justify="left").pack(anchor="w", pady=8)
-        self.stats = tk.StringVar(value="")
-        ttk.Label(f, textvariable=self.stats, justify="left", wraplength=600).pack(anchor="w")
-        b = ttk.Frame(f)
-        b.pack(fill="x", pady=(10, 0))
-        self.b_go = ttk.Button(b, text="Démarrer", command=self.basculer)
-        self.b_go.pack(side="left")
-        ttk.Button(b, text="Fenêtre d'aperçu 3D", command=self.page).pack(side="left", padx=6)
-        ttk.Button(b, text="Dossier de l'aperçu", command=self.dossier).pack(side="left")
-        ttk.Button(b, text="Nouvelle clé…", command=self.nouvelle_cle).pack(side="right")
-        ttk.Label(f, text="iPhone en 4G : cet ordinateur ouvre un tunnel Cloudflare temporaire, sans compte. "
-                          "Son adresse change à chaque démarrage : rescanner alors le QR code (la clé ne change "
-                          "pas). Sur le même Wi-Fi, l'adresse locale du QR code suffit.",
-                  wraplength=600, foreground="#666").pack(anchor="w", pady=(12, 0))
-        self.win.protocol("WM_DELETE_WINDOW", self.fermer)
-        self.basculer()
-        self.win.after(1000, self.tic)
+        self.navigateur = False
 
-    def basculer(self, cle=None):
-        from . import direct
-        if self.srv:
-            fichiers = self.arreter()
-            self.infos.set("Arrêté." + (f"\n{len(fichiers)} fichiers PLY écrits\ndans le dossier de l'aperçu."
-                                         if fichiers else ""))
-            self.l_qr.configure(image="")
-            self.b_go.configure(text="Démarrer")
+    @property
+    def actif(self):
+        return self.srv is not None
+
+    def basculer(self):
+        if self.actif:
+            if self.vue and self.vue.poll() is None:
+                self.arreter()
+            else:
+                self._ouvrir_vue()  # fenêtre fermée à la main mais serveur resté ouvert (navigateur)
             return
+        self.demarrer()
+
+    def demarrer(self):
+        from . import direct
         try:
-            self.srv = direct.Serveur(direct.PORT, cle or direct.Cle.charger(), direct.dossier_session()).demarrer()
+            self.srv = direct.Serveur(direct.PORT, None, direct.dossier_session(), tunnel=True).demarrer()
         except OSError as e:
-            self.infos.set(f"Impossible d'ouvrir le port {direct.PORT} :\n{e}")
+            messagebox.showerror("Aperçu en direct", f"Impossible d'ouvrir le port {direct.PORT} :\n{e}\n\n"
+                                 "Un autre aperçu est peut-être déjà ouvert sur cet ordinateur.")
+            self.srv = None
             return
-        self.adr = direct.adresses()
-        self.tunnel = direct.Tunnel(self.srv.port).demarrer()
-        self.tunnel_vu = None
-        self._afficher()
-        self.b_go.configure(text="Arrêter")
-        self.page()
+        self.app.ecrire(f"\nAperçu en direct ouvert (clé {self.srv.direct.cle.empreinte}). "
+                        "Viser le QR code de la fenêtre d'aperçu avec l'iPhone.\n", "ok")
+        self._bouton("Arrêter l'aperçu")
+        self._ouvrir_vue()
+        self.app.root.after(1000, self._tic)
 
-    def _afficher(self):
-        """Infos et QR code ; refait quand l'adresse du tunnel arrive."""
-        c = self.srv.direct.cle
-        t = self.tunnel
-        lignes = [f"Clé de cet ordinateur : {c.empreinte}", "(la même s'affiche sur l'iPhone appairé)", ""]
-        if t and t.url:
-            lignes.append("Tunnel Internet (4G) : prêt")
-            lignes.append(t.url.replace("https://", ""))
-        elif t and t.erreur:
-            lignes.append(f"Pas de tunnel : {t.erreur}")
-        else:
-            lignes.append("Tunnel Internet (4G) : ouverture…")
-        for nom, ip in self.adr:
-            lignes.append(f"Adresse {nom:<13} {ip}")
-        lignes.append(f"Port {self.srv.port}")
-        self.infos.set("\n".join(lignes))
-        urls = [t.url] if t and t.url else []
-        self._qr(c.lien(urls + [ip for _, ip in self.adr], self.srv.port))
-
-    def _qr(self, lien):
-        import base64
-        import io
-        from . import direct
+    def _ouvrir_vue(self):
+        url = self.srv.url_locale
+        cmd = ([sys.executable, "--vue-apercu", url] if FROZEN
+               else [sys.executable, "-m", "venuecapture.vue_apercu", url])
         try:
-            buf = io.BytesIO()
-            direct.qr_image(lien, 5).save(buf, "PNG")
-            self.qr = tk.PhotoImage(data=base64.b64encode(buf.getvalue()).decode("ascii"))
-            self.l_qr.configure(image=self.qr)
-        except Exception as e:  # noqa: BLE001 — sans QR code, l'appairage reste possible par le lien
-            self.l_qr.configure(text=f"QR code indisponible ({e})")
+            self.vue = subprocess.Popen(cmd, cwd=None if FROZEN else os.path.dirname(os.path.dirname(
+                os.path.abspath(__file__))))
+            self.navigateur = False
+        except OSError:
+            import webbrowser
+            webbrowser.open(url)
+            self.vue = None
+            self.navigateur = True
 
-    def nouvelle_cle(self):
-        from . import direct
-        if not messagebox.askyesno("Nouvelle clé", "Créer une nouvelle clé pour cet ordinateur ?\n\n"
-                                   "Les iPhones déjà appairés ne pourront plus envoyer d'aperçu tant qu'ils "
-                                   "n'auront pas scanné le nouveau QR code.", parent=self.win):
+    def _tic(self):
+        if not self.actif:
             return
-        cle = direct.Cle.charger(nouvelle=True)
-        if self.srv:
-            self.arreter()
-        self.basculer(cle)
+        if self.vue is not None:
+            code = self.vue.poll()
+            if code == 3:  # la vue a dû s'ouvrir dans le navigateur : le serveur reste ouvert
+                self.vue = None
+                self.navigateur = True
+                self._bouton("Arrêter l'aperçu")
+            elif code is not None:  # fenêtre d'aperçu fermée : on arrête tout
+                self.vue = None
+                self.arreter()
+                return
+        self.app.root.after(1000, self._tic)
 
     def arreter(self):
         if self.vue and self.vue.poll() is None:
             self.vue.terminate()
         self.vue = None
-        if self.tunnel:
-            self.tunnel.arreter()
-            self.tunnel = None
         if not self.srv:
-            return []
+            return
         srv, self.srv = self.srv, None
         try:
-            return srv.arreter()
+            fichiers = srv.arreter()
         except OSError:
-            return []
-
-    def page(self):
-        """Vue 3D dans une fenêtre de l'application (processus à part, voir vue_apercu.py)."""
-        if not self.srv:
-            return
-        if self.vue and self.vue.poll() is None:
-            return  # déjà ouverte
-        url = self.srv.url_locale
-        if FROZEN:
-            cmd = [sys.executable, "--vue-apercu", url]
-        else:
-            cmd = [sys.executable, "-m", "venuecapture.vue_apercu", url]
+            fichiers = []
+        self._bouton("Aperçu en direct…")
+        d = srv.direct
+        msg = "Aperçu en direct arrêté."
+        if fichiers:
+            msg += f" {len(fichiers)} fichier(s) PLY écrit(s) dans {d.dossier}"
         try:
-            self.vue = subprocess.Popen(cmd, cwd=None if FROZEN else os.path.dirname(os.path.dirname(
-                os.path.abspath(__file__))))
-        except OSError:
-            import webbrowser
-            webbrowser.open(url)
+            self.app.ecrire(f"\n{msg}\n", "ok")
+        except tk.TclError:
+            pass  # fenêtre principale en cours de fermeture
 
-    def dossier(self):
-        if self.srv and self.srv.direct.dossier:
-            ouvrir(self.srv.direct.dossier)
-        else:
-            from . import direct
-            os.makedirs(direct.RACINE, exist_ok=True)
-            ouvrir(direct.RACINE)
-
-    def tic(self):
-        if not self.win.winfo_exists():
-            return
-        if self.srv:
-            etat_tunnel = (self.tunnel.url, self.tunnel.erreur) if self.tunnel else None
-            if etat_tunnel != self.tunnel_vu:
-                self.tunnel_vu = etat_tunnel
-                self._afficher()
-            d = self.srv.direct
-            with d.lock:
-                s = d.courante.resume() if d.courante else None
-            txt = "En attente de l'iPhone…"
-            if s:
-                age = s["dernier_paquet_s"]
-                txt = (f"{s['capture']} · repère {s['repere']} : {s['photos']} photos, {s['images']} images, "
-                       f"{s['cubes']} cubes ; dernier envoi il y a {age:.0f} s, {s['debit_ko_s']} ko/s")
-            if d.refus and d.dernier_refus:
-                t, ip, why = d.dernier_refus
-                txt += f"\n{d.refus} envoi(s) refusé(s), dernier de {ip} il y a {time.time() - t:.0f} s : {why}"
-            self.stats.set(txt)
-        self.win.after(1000, self.tic)
-
-    def fermer(self):
-        self.arreter()
-        self.win.destroy()
+    def _bouton(self, texte):
+        b = getattr(self.app, "b_direct", None)
+        if b is not None:
+            try:
+                b.configure(text=texte)
+            except tk.TclError:
+                pass
 
 
 PLAN_DPI = 200  # PDF rendu comme par vcap ([plan] dpi) : les pixels pointés valent pour lui

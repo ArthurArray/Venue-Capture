@@ -252,6 +252,39 @@ def main():
             ok &= e.code == 403
     print("vue 3D refusée à travers le tunnel : OK")
 
+    # carte « Connecter l'iPhone » : QR code et clé réservés à la fenêtre d'aperçu de cet ordinateur
+    base = f"http://127.0.0.1:{srv.port}"
+
+    def appel(chemin, entetes, methode="GET"):
+        req = urllib.request.Request(base + chemin, headers=entetes, method=methode,
+                                     data=b"" if methode == "POST" else None)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, b""
+    loc = {"X-VC-Local": "1"}
+    for chemin, meth in (("/api/appairage", "GET"), ("/api/qr.png", "GET"), ("/api/nouvelle-cle", "POST"),
+                         ("/api/ouvrir-dossier", "POST")):
+        sans = appel(chemin, {}, meth)[0]
+        tun = appel(chemin, dict(loc, **{"Cf-Ray": "abc", "Cf-Connecting-Ip": "1.2.3.4"}), meth)[0]
+        ok &= sans == 403 and tun == 403
+        print(f"{chemin} sans en-tête {sans}, par le tunnel {tun}")
+    st, corps = appel("/api/appairage", loc)
+    info = json.loads(corps)
+    ok &= st == 200 and info["empreinte"] == cle.empreinte and info["lien"].startswith("venuecapture://apparier")
+    ok &= info["dernier_paquet_s"] is not None and info["tunnel"]["etat"] == "absent"
+    st, png = appel("/api/qr.png", loc)
+    ok &= st == 200 and png[:8] == b"\x89PNG\r\n\x1a\n"
+    print("appairage :", {k: info[k] for k in ("empreinte", "tunnel", "dernier_paquet_s")}, "; QR", len(png), "octets")
+    srv.direct.fichier_cle = os.path.join(dossier, "cle_test.json")
+    st, _ = appel("/api/nouvelle-cle", loc, "POST")
+    nouvelle = srv.direct.cle
+    ok &= st == 200 and nouvelle.empreinte != cle.empreinte and os.path.exists(srv.direct.fichier_cle)
+    ok &= refuse(url, chiffre(cle, dict(m, session="s9"))) == 401
+    print(f"nouvelle clé {nouvelle.empreinte} : l'ancienne est refusée")
+    srv.direct.changer_cle(cle)  # retour à la clé du test pour la suite
+
     # tunnel : adresse lue dans la sortie de cloudflared (faux cloudflared)
     faux = os.path.join(dossier, "faux_cloudflared.py")
     with open(faux, "w") as fh:

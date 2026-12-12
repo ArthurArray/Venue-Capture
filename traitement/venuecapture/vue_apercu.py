@@ -6,12 +6,15 @@ Elle tourne dans un processus à part (la fenêtre principale est en Tk, qui veu
 principal) : l'exécutable relancé avec « --vue-apercu <adresse> ».
 
 Hors exécutable : python -m venuecapture.vue_apercu http://127.0.0.1:8765/
+Fermer la fenêtre arrête l'aperçu (l'application suit ce processus) ; code 3 = repli sur le
+navigateur, l'aperçu reste alors ouvert.
 Contrôle de l'installation : --vue-apercu --verifier (code de sortie 0 si la fenêtre peut s'ouvrir).
 """
 import sys
 import webbrowser
 
 TITRE = "Venue Capture — aperçu en direct"
+NAVIGATEUR = 3  # code de sortie : vue ouverte dans le navigateur, ne pas tout arrêter
 
 
 def verifier():
@@ -35,12 +38,12 @@ def main(argv=None):
     url = argv[0] if argv else "http://127.0.0.1:8765/"
     try:
         import webview
-    except Exception:  # noqa: BLE001 — sans pywebview : le navigateur, comme avant
+        webview.create_window(TITRE, url, width=1400, height=900, min_size=(800, 560),
+                              background_color="#0d1016")
+        webview.start()
+    except Exception:  # noqa: BLE001 — sans fenêtre native : le navigateur, comme avant
         webbrowser.open(url)
-        return 0
-    webview.create_window(TITRE, url, width=1400, height=900, min_size=(800, 560),
-                          background_color="#0d1016")
-    webview.start()
+        return NAVIGATEUR  # l'application garde alors l'aperçu ouvert (bouton « Arrêter l'aperçu »)
     return 0
 
 

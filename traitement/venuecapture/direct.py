@@ -380,10 +380,44 @@ class Direct:
         self.courante = None
         self.sessions = set()
         self.dernier_refus = None
+        self.tunnel = None
+        self.adresses = []
+        self.port = PORT
+        self.fichier_cle = FICHIER_CLE
         self.erreurs = 0
         self.dossier = dossier
         if dossier:
             os.makedirs(os.path.join(dossier, "photos"), exist_ok=True)
+
+    def changer_cle(self, cle):
+        """Nouvelle clé : les iPhones appairés à l'ancienne sont refusés dès maintenant."""
+        with self.lock:
+            self.cle = cle
+            self.compteurs.clear()
+            self.sessions.clear()
+
+    def appairage(self):
+        """État de la connexion pour la fenêtre d'aperçu (lien du QR code compris : secret)."""
+        t = self.tunnel
+        if t is None:
+            tun = {"etat": "absent"}
+        elif t.url:
+            tun = {"etat": "pret", "url": t.url}
+        elif t.erreur:
+            tun = {"etat": "erreur", "erreur": t.erreur}
+        else:
+            tun = {"etat": "ouverture"}
+        urls = [t.url] if t is not None and t.url else []
+        adr = [ip for _, ip in self.adresses]
+        dr = self.dernier_refus
+        with self.lock:
+            recu = max((s.dernier_paquet for s in self.scenes.values()), default=0)
+        return {"nom": self.cle.nom, "empreinte": self.cle.empreinte, "tunnel": tun,
+                "adresses": [{"type": n, "ip": ip} for n, ip in self.adresses],
+                "lien": self.cle.lien(urls + adr, self.port), "refus": self.refus,
+                "dernier_refus": {"il_y_a_s": round(time.time() - dr[0]), "raison": dr[2]} if dr else None,
+                "dernier_paquet_s": round(time.time() - recu, 1) if recu else None,
+                "dossier": self.dossier}
 
     def scene(self, sid=None):
         if sid:
@@ -491,6 +525,15 @@ class Direct:
         return out
 
 
+def ouvrir_dossier(path):
+    if sys.platform == "darwin":
+        subprocess.Popen(["open", path])
+    elif os.name == "nt":
+        os.startfile(path)  # noqa: S606
+    else:
+        subprocess.Popen(["xdg-open", path])
+
+
 def page_viewer():
     here = os.path.dirname(os.path.abspath(__file__))
     base = getattr(sys, "_MEIPASS", None)
@@ -540,9 +583,24 @@ def faire_handler(direct: Direct):
             # la vue 3D et les images ne sortent pas de l'ordinateur
             return self._local()
 
+        def _commande_locale(self):
+            # Commandes de la fenêtre d'aperçu : sur cet ordinateur, et avec un en-tête qu'une page
+            # web d'un autre site ne peut pas envoyer sans autorisation (CORS jamais accordé ici).
+            return self._local() and self.headers.get("X-VC-Local") == "1"
+
         def do_POST(self):
             u = urlparse(self.path)
             n = int(self.headers.get("Content-Length") or 0)
+            if u.path in ("/api/nouvelle-cle", "/api/ouvrir-dossier"):
+                if n:
+                    self.rfile.read(min(n, 4096))
+                if not self._commande_locale():
+                    return self._json({"erreur": "réservé à cet ordinateur"}, 403)
+                if u.path == "/api/nouvelle-cle":
+                    direct.changer_cle(Cle.charger(direct.fichier_cle, nouvelle=True))
+                elif direct.dossier:
+                    ouvrir_dossier(direct.dossier)
+                return self._json({"ok": True})
             if u.path != "/api/paquet":
                 return self._json({"erreur": "inconnu"}, 404)
             if n <= 0 or n > TAILLE_MAX:
@@ -569,6 +627,16 @@ def faire_handler(direct: Direct):
                 return self._envoyer(200, page_viewer(), "text/html; charset=utf-8")
             if not self._autorise(q):
                 return self._json({"erreur": "vue réservée à cet ordinateur"}, 403)
+            if u.path in ("/api/appairage", "/api/qr.png"):
+                # contient la clé secrète : jamais pour une autre page web
+                if not self._commande_locale():
+                    return self._json({"erreur": "réservé à cet ordinateur"}, 403)
+                info = direct.appairage()
+                if u.path == "/api/appairage":
+                    return self._json(info)
+                buf = io.BytesIO()
+                qr_image(info["lien"], 8).save(buf, "PNG")
+                return self._envoyer(200, buf.getvalue(), "image/png")
             sid = (q.get("scene") or [None])[0]
             with direct.lock:
                 s = direct.scene(sid)
@@ -734,18 +802,26 @@ class Tunnel:
 class Serveur:
     """Serveur d'aperçu dans un fil à part (utilisé par la fenêtre et la ligne de commande)."""
 
-    def __init__(self, port=PORT, cle=None, dossier=None):
+    def __init__(self, port=PORT, cle=None, dossier=None, tunnel=False, tunnel_exe=None):
         self.direct = Direct(cle or Cle.charger(), dossier=dossier)
         self.httpd = ThreadingHTTPServer(("0.0.0.0", port), faire_handler(self.direct))
         self.httpd.daemon_threads = True
         self.port = self.httpd.server_address[1]
+        self.direct.port = self.port
         self.fil = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.avec_tunnel = tunnel
+        self.tunnel_exe = tunnel_exe
 
     def demarrer(self):
         self.fil.start()
+        self.direct.adresses = adresses()
+        if self.avec_tunnel:
+            self.direct.tunnel = Tunnel(self.port, exe=self.tunnel_exe).demarrer()
         return self
 
     def arreter(self):
+        if self.direct.tunnel:
+            self.direct.tunnel.arreter()
         self.httpd.shutdown()
         self.httpd.server_close()
         return self.direct.exporter()
@@ -775,16 +851,15 @@ def main(argv=None):
     ap.add_argument("--sans-tunnel", action="store_true", help="pas de tunnel Cloudflare (même Wi-Fi seulement)")
     a = ap.parse_args(argv)
     d = a.dossier or dossier_session()
-    srv = Serveur(a.port, Cle.charger(nouvelle=a.nouvelle_cle), d).demarrer()
-    adr = adresses()
+    srv = Serveur(a.port, Cle.charger(nouvelle=a.nouvelle_cle), d, tunnel=not a.sans_tunnel).demarrer()
+    adr = srv.direct.adresses
     cle = srv.direct.cle
     print(f"Aperçu en direct : port {srv.port}, clé {cle.empreinte}")
     for nom, ip in adr:
         print(f"  adresse {nom} : {ip}")
     urls = []
-    tunnel = None
-    if not a.sans_tunnel:
-        tunnel = Tunnel(srv.port).demarrer()
+    tunnel = srv.direct.tunnel
+    if tunnel:
         if tunnel.attendre():
             urls.append(tunnel.url)
             print(f"  tunnel Internet (4G) : {tunnel.url}")
@@ -804,8 +879,6 @@ def main(argv=None):
         while True:
             time.sleep(1)
     except KeyboardInterrupt:
-        if tunnel:
-            tunnel.arreter()
         for p in srv.arreter():
             print("écrit :", p)
 

@@ -11,13 +11,31 @@ bureau dans `traitement/venuecapture/packaging_info.py` (`APP_VERSION`)
 | Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, plan_lignes.json, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M2 rév. A (8 mires : n° 1-6 A3 carré 50 mm, n° 7-8 A4 carré 35 mm) | moteur ≥ 0.8.2 ; n° 1-2 = mires A3 de M1 rév. A ; M1 A4 retirée |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.8.0 | embarque le moteur vcap 0.13.0 ; aperçu en direct (app iPhone ≥ 0.12.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.10.0 | embarque le moteur vcap 0.13.0 ; aperçu en direct (app iPhone ≥ 0.12.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
 
 Règle : toute modification du code du traitement (`traitement/vcap/`, `traitement/venuecapture/`,
 `traitement/packaging/`, `requirements*.txt`) monte la version de l'application bureau, et celle
 du moteur si `traitement/vcap/` change ; ajouter ici, en haut, un titre qui cite les nouveaux
 numéros, par ex. `## bureau 0.6.5 · vcap 0.8.5 — <date>`. La CI refuse sinon (voir CLAUDE.md).
 Mettre à jour le tableau ci-dessus si une compatibilité change.
+
+## bureau 0.10.0 · vcap 0.13.0 — 2026-12-12
+
+Aperçu en direct en UNE fenêtre (demande d'Arthur : les fenêtres QR code et 3D s'ouvraient en
+même temps, sans ordre clair).
+- La fenêtre Tk « Aperçu en direct du scan » (QR code) disparaît. Le bouton de la fenêtre
+  principale démarre le serveur et le tunnel puis ouvre la vue 3D ; il devient « Arrêter
+  l'aperçu ». Fermer la vue 3D arrête tout et écrit les PLY (message dans le journal).
+- Vue 3D : carte « Connecter l'iPhone » au centre (QR code, clé, 4G, Wi-Fi, étapes, état de
+  l'iPhone, envoi refusé) ; repliée automatiquement en badge au premier envoi reçu, rouverte d'un
+  clic ; « Nouvelle clé… » avec confirmation et « Dossier de l'aperçu » dedans.
+- Serveur (`direct.py`) : `/api/appairage`, `/api/qr.png`, POST `/api/nouvelle-cle` et
+  `/api/ouvrir-dossier`, réservés à cet ordinateur ET à l'en-tête `X-VC-Local: 1` (refusés à
+  travers le tunnel et aux pages d'autres sites) ; `Serveur(tunnel=True)` gère le tunnel.
+- `vue_apercu.py` : code de sortie 3 si la vue a dû s'ouvrir dans le navigateur (l'aperçu reste
+  alors ouvert jusqu'à « Arrêter l'aperçu »).
+- Essai : `tests/direct_test.py` conforme (nouvelles commandes refusées sans en-tête et par le
+  tunnel, nouvelle clé révoque l'ancienne).
 
 ## bureau 0.9.0 · vcap 0.13.0 — 2026-12-12
 - Arthur : l'aperçu en direct ne doit demander aucun compte tiers ; choix du tunnel Cloudflare
