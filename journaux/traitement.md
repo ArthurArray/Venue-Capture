@@ -27,7 +27,7 @@ même temps, sans ordre clair).
   principale démarre le serveur et le tunnel puis ouvre la vue 3D ; il devient « Arrêter
   l'aperçu ». Fermer la vue 3D arrête tout et écrit les PLY (message dans le journal).
 - Vue 3D : carte « Connecter l'iPhone » au centre (QR code, clé, 4G, Wi-Fi, étapes, état de
-  l'iPhone, envoi refusé) ; repliée automatiquement en badge au premier envoi reçu, rouverte d'un
+  l'iPhone, envoi refusé ; étapes avec le scanner de l'app iPhone ≥ 0.14.0) ; repliée automatiquement en badge au premier envoi reçu, rouverte d'un
   clic ; « Nouvelle clé… » avec confirmation et « Dossier de l'aperçu » dedans.
 - Serveur (`direct.py`) : `/api/appairage`, `/api/qr.png`, POST `/api/nouvelle-cle` et
   `/api/ouvrir-dossier`, réservés à cet ordinateur ET à l'en-tête `X-VC-Local: 1` (refusés à

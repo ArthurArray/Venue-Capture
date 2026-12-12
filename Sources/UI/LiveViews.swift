@@ -34,6 +34,8 @@ struct LiveSettingsSection: View {
     @AppStorage(LiveLink.defaultsAddress) private var address = ""
     @ObservedObject private var store = LivePairingStore.shared
     @State private var pasted = ""
+    @State private var scanning = false
+    @State private var scanned: URL?
     let port: Int
 
     var body: some View {
@@ -47,10 +49,21 @@ struct LiveSettingsSection: View {
                         Text("Adresses : " + p.addresses.joined(separator: ", "))
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                    Button {
+                        scanning = true
+                    } label: {
+                        Label("Rescanner le QR code (nouvelle adresse)", systemImage: "qrcode.viewfinder")
+                    }
                     Button("Oublier cet ordinateur", role: .destructive) { store.forget() }
                 } else {
-                    Text("Pas encore appairé. Sur l'ordinateur : application bureau > « Aperçu en direct… ». Viser son QR code avec l'appareil photo de l'iPhone et toucher « Ouvrir dans Venue Capture ».")
-                        .font(.caption)
+                    Button {
+                        scanning = true
+                    } label: {
+                        Label("Scanner le QR code de l'ordinateur", systemImage: "qrcode.viewfinder")
+                            .font(.headline)
+                    }
+                    Text("Sur l'ordinateur : application bureau > « Aperçu en direct… » affiche le QR code.")
+                        .font(.caption).foregroundStyle(.secondary)
                     HStack {
                         TextField("…ou coller le lien d'appairage", text: $pasted)
                             .textInputAutocapitalization(.never)
@@ -71,9 +84,15 @@ struct LiveSettingsSection: View {
                 if !address.isEmpty, LiveLink.endpointURL(address, port: port) == nil {
                     Text("Adresse illisible.").font(.caption).foregroundStyle(.orange)
                 }
-                Text("Chaque envoi est chiffré avec la clé de l'ordinateur appairé : une autre copie de l'app ne peut ni l'utiliser ni lire l'aperçu. En 4G, l'ordinateur ouvre un tunnel temporaire sans compte : son adresse change à chaque démarrage, rescanner alors son QR code (la clé reste la même). Le scan complet reste enregistré sur l'iPhone en pleine qualité ; une coupure réseau ne le gêne pas.")
+                Text("Chaque envoi est chiffré avec la clé de l'ordinateur appairé : une autre copie de l'app ne peut ni l'utiliser ni lire l'aperçu. En 4G, l'ordinateur ouvre un tunnel temporaire sans compte : son adresse change à chaque ouverture de l'aperçu, rescanner alors son QR code depuis l'app (la clé reste la même). Le scan complet reste enregistré sur l'iPhone en pleine qualité ; une coupure réseau ne le gêne pas.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+        }
+        // le lien est traité une fois la feuille fermée, pour que l'alerte de confirmation s'affiche
+        .sheet(isPresented: $scanning, onDismiss: {
+            if let u = scanned { scanned = nil; store.handle(u) }
+        }) {
+            QRScannerSheet { url in scanned = url }
         }
     }
 }

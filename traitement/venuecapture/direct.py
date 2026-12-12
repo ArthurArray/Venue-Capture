@@ -18,7 +18,7 @@ par notre clé. Sur un même Wi-Fi, l'adresse locale suffit ; Tailscale (100.x) 
 
 Sécurité et appairage : chaque ordinateur a sa propre clé secrète (256 bits, tirée au hasard,
 gardée dans ~/.venuecapture/apercu_cle.json). L'application bureau la montre en QR code ; l'iPhone
-la reçoit en scannant ce QR code avec l'appareil photo et la garde dans son trousseau. Chaque
+la reçoit en scannant ce QR code depuis l'app (ou l'appareil photo) et la garde dans son trousseau. Chaque
 envoi est chiffré et signé avec cette clé (AES-256-GCM) : un iPhone qui n'a pas la clé de CET
 ordinateur (une autre copie de l'app, un autre lieu) est refusé, personne sur le réseau ne peut
 lire ni modifier les images, un envoi rejoué est refusé (compteur par session, heure à ± 10 min).
@@ -119,7 +119,7 @@ class Cle:
         return f"{h[:4]}-{h[4:]}"
 
     def lien(self, adresses, port):
-        """Lien d'appairage, mis dans le QR code : l'appareil photo de l'iPhone ouvre l'app avec."""
+        """Lien d'appairage, mis dans le QR code : lu par le scanner de l'app (≥ 0.14.0) ou par l'appareil photo."""
         q = urlencode({"v": 1, "id": self.ident.hex(), "k": _b64(self.secret),
                        "a": ",".join(adresses), "p": port, "n": self.nom})
         return "venuecapture://apparier?" + q
@@ -869,7 +869,7 @@ def main(argv=None):
     qr = os.path.join(d, "appairage_qr.png")
     try:
         qr_image(lien).save(qr)
-        print(f"  QR code d'appairage (à scanner avec l'appareil photo de l'iPhone) : {qr}")
+        print(f"  QR code d'appairage (à scanner depuis l'app : « Scanner le QR code de l'ordinateur ») : {qr}")
     except ImportError:
         print(f"  lien d'appairage (module qrcode absent) : {lien}")
     print(f"  page : {srv.url_locale}   (enregistrement : {d})")

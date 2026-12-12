@@ -31,11 +31,11 @@ avant. Une coupure réseau ne gêne jamais la capture.
    L'adresse du tunnel change à chaque ouverture de l'aperçu : rescanner le QR code (la clé reste
    la même, l'app met juste l'adresse à jour).
 2. (Facultatif) Tailscale ou le même Wi-Fi marchent aussi : leurs adresses sont dans le QR code.
-3. Une seule fois par iPhone : viser ce QR code avec l'appareil photo de l'iPhone et toucher
-   « Ouvrir dans Venue Capture ». L'iPhone reçoit la clé secrète de cet ordinateur (gardée dans
-   son trousseau) et ses adresses ; vérifier que la clé affichée (ex. 2660-4A3C) est la même des
-   deux côtés.
-4. Activer **Aperçu en direct sur ordinateur** sur l'écran d'accueil et lancer la capture. Le
+3. Dans l'app (≥ 0.14.0), écran d'accueil : activer **Aperçu en direct sur ordinateur**, toucher
+   **Scanner le QR code de l'ordinateur** et viser le QR code. L'iPhone reçoit la clé secrète de
+   cet ordinateur (gardée dans son trousseau) et ses adresses ; vérifier que la clé affichée
+   (ex. 2660-4A3C) est la même des deux côtés. (L'appareil photo d'iOS marche aussi.)
+4. Lancer la capture. Le
    bandeau en haut indique l'état de l'envoi.
 
 Chaque envoi est chiffré et signé avec la clé de l'ordinateur appairé (AES-256-GCM) : une autre
