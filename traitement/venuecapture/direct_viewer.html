@@ -20,6 +20,9 @@
   #image img { width: 100%; display: block; border-radius: 6px; background: #000; min-height: 60px; }
   #image .legende { color: var(--doux); font-size: 12px; margin-top: 6px; display: flex; justify-content: space-between; }
   h1 { font-size: 15px; margin: 0 0 2px; font-weight: 600; }
+  .synchro { font-size: 12px; color: var(--doux); margin: 8px 0 2px; }
+  .synchro.ok { color: var(--ok); }
+  .synchro.ecart { color: var(--faible); }
   .etat { display: flex; align-items: center; gap: 8px; margin: 6px 0 10px; }
   .pastille { width: 10px; height: 10px; border-radius: 50%; background: var(--doux); flex: none; }
   .pastille.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
@@ -110,12 +113,14 @@
   <div class="etat"><span class="pastille" id="pastille"></span><span id="etatTexte">En attente</span></div>
   <select id="scene" style="width:100%; display:none"></select>
   <div class="chiffres" style="margin-top:8px">
-    <span>Photos prises</span><b id="nPhotos">0</b>
+    <span title="Photos gardées en pleine qualité sur l'iPhone pour le modèle final">Photos enregistrées</span><b id="nPhotos">0</b>
+    <span title="Vignettes reçues : servent seulement à colorer l'aperçu">Vignettes reçues</span><b id="nVignettes">0</b>
     <span>Images d'aperçu</span><b id="nImages">0</b>
     <span>Cubes du lieu</span><b id="nCubes">0</b>
     <span>Points</span><b id="nPoints">0</b>
     <span>Débit moyen</span><b id="debit">–</b>
   </div>
+  <div class="synchro" id="synchro"></div>
   <div class="barre" id="barre"></div>
   <div class="leg">
     <span><i style="background:var(--ok)"></i>couvert <b id="pOk"></b></span>
@@ -141,7 +146,10 @@
       <button id="plyPoints">PLY points</button>
     </div>
     <div class="aide">Glisser : tourner · Maj + glisser ou clic droit : déplacer · Molette : zoom.
-      Aperçu grossier : le modèle précis se calcule à la fin avec toutes les photos.</div>
+      Couverture calculée par l'iPhone avec toutes les photos enregistrées (celles du modèle
+      final), pas avec ce que le réseau a laissé passer. En « Couleurs du lieu », ce qui reste
+      à compléter garde sa teinte orange ou rouge ; un cube encore sans couleur prend celle de
+      sa couverture. Aperçu grossier : le modèle précis se calcule à la fin.</div>
   </fieldset>
 </div>
 
@@ -192,9 +200,16 @@ const progPoints = programme(`#version 300 es
   }
   void main() {
     vec4 v = uVue * vec4(aPos, 1.0);
-    gl_Position = aPos.y > uCoupe ? vec4(2.0, 2.0, 2.0, 1.0) : uProj * v;
+    // état : 0-5 (+10 si une image reçue a donné sa couleur) ; 6 = point ; < 0 = cube retiré
+    bool colore = aEtat >= 9.5;
+    float e = colore ? aEtat - 10.0 : aEtat;
+    gl_Position = (aPos.y > uCoupe || aEtat < -0.5) ? vec4(2.0, 2.0, 2.0, 1.0) : uProj * v;
     gl_PointSize = clamp(uTaille * uEchelle / max(.05, -v.z), 1.5, 80.0);
-    vCol = uMode == 1 ? palette(aEtat) : aCol / 255.0;
+    if (uMode == 1 && e < 5.5) vCol = palette(e);
+    else if (e > 5.5) vCol = aCol / 255.0;                 // points du nuage
+    else if (!colore) vCol = palette(e) * .8;              // pas encore de couleur : sa couverture
+    else if (e > 2.5 && e < 3.5) vCol = aCol / 255.0;      // couvert : vraie couleur
+    else vCol = mix(aCol / 255.0, palette(e), .55);        // à compléter, non vu, masqué, uni : teinté, jamais « flatté »
     // léger assombrissement avec la distance, pour la lecture du relief
     vCol *= mix(1.0, .55, clamp((-v.z - 2.0) / 40.0, 0.0, 1.0));
   }`, `#version 300 es
@@ -284,7 +299,7 @@ function appliquer(g, d, avecEtat) {
   d.i.forEach((i, j) => {
     g.pos.set(d.p.slice(j * 3, j * 3 + 3), i * 3);
     g.col.set(d.c.slice(j * 3, j * 3 + 3), i * 3);
-    g.etat[i] = avecEtat ? (d.e[j] < 0 ? 0 : d.e[j]) : 6;
+    g.etat[i] = avecEtat ? (d.e[j] < 0 ? -1 : d.e[j] + (d.s && d.s[j] ? 10 : 0)) : 6;
   });
   return true;
 }
@@ -343,7 +358,13 @@ function afficher(r) {
   else if (age < 15) etat("lent", `Dernier envoi il y a ${Math.round(age)} s`);
   else etat("coupe", `Rien reçu depuis ${Math.round(age)} s (réseau ?)`);
   const f = n => n.toLocaleString("fr-FR");
-  document.getElementById("nPhotos").textContent = f(r.photos);
+  const nPh = Math.max(r.photos || 0, r.photos_iphone || 0);
+  document.getElementById("nPhotos").textContent = f(nPh);
+  document.getElementById("nVignettes").textContent = f(r.vignettes || 0);
+  const sy = document.getElementById("synchro"), s = r.synchro;
+  if (!s) { sy.className = "synchro"; sy.textContent = "iPhone ≤ 0.14 : couverture non vérifiée"; }
+  else if (s.identique) { sy.className = "synchro ok"; sy.textContent = "✓ Même couverture que l'iPhone (toutes les photos enregistrées)"; }
+  else { sy.className = "synchro ecart"; sy.textContent = `Mise à jour depuis l'iPhone… (${s.ecart_cubes} cubes, ${Math.abs(s.ecart_photos)} photos d'écart)`; }
   document.getElementById("nImages").textContent = f(r.images);
   document.getElementById("nCubes").textContent = f(r.cubes);
   document.getElementById("nPoints").textContent = f(r.points);

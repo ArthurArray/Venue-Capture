@@ -11,6 +11,19 @@ par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0 ; siège modèle et cot
 Règle : toute modification de `Sources/`, `Resources/` ou `project.yml` monte la version (les deux
 fichiers) et ajoute ici, en haut, un titre `## <version> — <date>`. La CI refuse sinon.
 
+## 0.15.0 — 2026-12-12
+
+Aperçu en direct fidèle (demande d'Arthur ; application bureau ≥ 0.12.0 pour la vérification).
+- Chaque photo enregistrée part d'abord en « fiche » (nom, pose, repère) qui n'est jamais
+  abandonnée, même quand le réseau sature ; seule la vignette (couleur) peut être sautée.
+- Chaque envoi porte le bilan de l'iPhone (photos, cubes par état calculés avec toutes les
+  photos en pleine qualité) ; si l'ordinateur ne trouve pas le même, tout est renvoyé (cubes
+  et fiches, envoi complet). Badge de l'aperçu : ✓ quand l'ordinateur a confirmé.
+- Une annulation de photo est transmise ; les cubes changés partent aussi sans image d'aperçu
+  (relocalisation) ; une vignette renvoyée après un échec ne réapplique plus d'anciens états.
+- La règle de couverture ne change pas : les images d'aperçu (1 par seconde) ne comptent
+  jamais comme des vues, seules les photos enregistrées comptent.
+
 ## 0.14.0 — 2026-12-12
 
 Appairage de l'aperçu en direct : le QR code se scanne DANS l'app (demande d'Arthur), plus avec

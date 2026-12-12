@@ -536,7 +536,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         if now - lastVenueTime > 1.0 {
             lastVenueTime = now
             refreshVenue()
-            live?.voxels(venue, now: now)
+            live?.voxels(venue, now: now, photosTotal: store.photos.count)
         }
         checkFlicker(frame, now: now)
         if let l = live, !relocalizing {
@@ -840,7 +840,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     func undoLast() {
-        store.removeLast()
+        if let gone = store.removeLast() { live?.photoRemoved(gone.file) }
         rebuildCoverage()
         if let d = rigDraft { rigDraft = store.points.first { $0.id == d.id } }
         refreshRigNodes()
