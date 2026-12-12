@@ -23,22 +23,24 @@ au fur et à mesure (cubes colorés par les images ou état de couverture, traje
 L'iPhone garde toujours tout le scan en pleine qualité : le calcul précis se fait à la fin, comme
 avant. Une coupure réseau ne gêne jamais la capture.
 
-1. Aucun compte ni logiciel à installer. Application bureau ≥ 0.9.0 : **Aperçu en direct…**
-   ouvre un tunnel Cloudflare temporaire (sans compte), affiche un QR code et ouvre la vue 3D
-   dans une fenêtre de l'application. L'iPhone peut être en 4G et l'ordinateur sur n'importe quel Wi-Fi ou
-   partage de connexion. L'adresse du tunnel change à chaque démarrage de l'aperçu : rescanner
-   le QR code (la clé reste la même, l'app met juste l'adresse à jour).
+1. Aucun compte ni logiciel à installer. Application bureau ≥ 0.10.0 : le bouton **Aperçu en direct…**
+   ouvre une seule fenêtre. Elle montre d'abord la carte « Connecter l'iPhone » (QR code, clé,
+   état de la 4G et du Wi-Fi), qui se replie en badge dès que le scan arrive (clic sur le badge
+   pour la rouvrir). Fermer cette fenêtre arrête l'aperçu. Un tunnel Cloudflare temporaire (sans
+   compte) permet l'iPhone en 4G et l'ordinateur sur n'importe quel Wi-Fi ou partage de connexion.
+   L'adresse du tunnel change à chaque ouverture de l'aperçu : rescanner le QR code (la clé reste
+   la même, l'app met juste l'adresse à jour).
 2. (Facultatif) Tailscale ou le même Wi-Fi marchent aussi : leurs adresses sont dans le QR code.
-3. Une seule fois par iPhone : viser ce QR code avec l'appareil photo de l'iPhone et toucher
-   « Ouvrir dans Venue Capture ». L'iPhone reçoit la clé secrète de cet ordinateur (gardée dans
-   son trousseau) et ses adresses ; vérifier que la clé affichée (ex. 2660-4A3C) est la même des
-   deux côtés.
-4. Activer **Aperçu en direct sur ordinateur** sur l'écran d'accueil et lancer la capture. Le
+3. Dans l'app (≥ 0.14.0), écran d'accueil : activer **Aperçu en direct sur ordinateur**, toucher
+   **Scanner le QR code de l'ordinateur** et viser le QR code. L'iPhone reçoit la clé secrète de
+   cet ordinateur (gardée dans son trousseau) et ses adresses ; vérifier que la clé affichée
+   (ex. 2660-4A3C) est la même des deux côtés. (L'appareil photo d'iOS marche aussi.)
+4. Lancer la capture. Le
    bandeau en haut indique l'état de l'envoi.
 
 Chaque envoi est chiffré et signé avec la clé de l'ordinateur appairé (AES-256-GCM) : une autre
 copie de l'app, dans un autre lieu, ne peut ni envoyer à votre ordinateur ni lire votre aperçu.
-« Nouvelle clé… » sur l'ordinateur révoque tous les iPhones appairés.
+« Nouvelle clé… » (dans la carte « Connecter l'iPhone ») révoque tous les iPhones appairés.
 
 Débit : environ 15 ko par image, une image par seconde (~0,1 Mbit/s en montée). Réglages :
 `apercu_direct` de capture_defaults.json. Chaque session est gardée sur l'ordinateur dans

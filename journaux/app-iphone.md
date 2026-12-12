@@ -11,6 +11,20 @@ par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0 ; siège modèle et cot
 Règle : toute modification de `Sources/`, `Resources/` ou `project.yml` monte la version (les deux
 fichiers) et ajoute ici, en haut, un titre `## <version> — <date>`. La CI refuse sinon.
 
+## 0.14.0 — 2026-12-12
+
+Appairage de l'aperçu en direct : le QR code se scanne DANS l'app (demande d'Arthur), plus avec
+l'appareil photo d'iOS.
+- Écran d'accueil, section « Aperçu en direct sur ordinateur » : bouton « Scanner le QR code de
+  l'ordinateur » (ou « Rescanner le QR code (nouvelle adresse) » une fois appairé) ; feuille
+  caméra plein écran avec cadre de visée, vibration à la lecture, retour automatique.
+- `Sources/UI/QRScannerView.swift` (AVFoundation, iOS 16) : ne garde que les liens
+  `venuecapture://`, tout autre QR code est ignoré avec un message ; accès caméra refusé → bouton
+  vers les Réglages. Le lien est traité à la fermeture de la feuille (alerte de confirmation avec
+  la clé, comme avant). L'appareil photo d'iOS et le lien collé marchent toujours.
+- Compatible avec l'application bureau ≥ 0.9.0 (textes de la carte « Connecter l'iPhone » à
+  jour en bureau 0.10.0).
+
 ## 0.13.0 — 2026-12-12
 - Arthur : l'aperçu en direct ne doit demander **aucun compte tiers** (Tailscale écarté, même
   intégré). Il choisit le **tunnel Cloudflare sans compte** ouvert par l'ordinateur (application

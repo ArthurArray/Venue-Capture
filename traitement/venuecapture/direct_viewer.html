@@ -39,14 +39,71 @@
   .boutons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .modes { display: flex; gap: 4px; margin: 4px 0; }
   .modes button[aria-pressed="true"] { background: var(--accent); color: #111; border-color: var(--accent); }
-  #attente { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none;
+  #attente { position: fixed; inset: 0; display: none; place-items: center; pointer-events: none;
              color: var(--doux); font-size: 15px; text-align: center; }
+  /* carte « Connecter l'iPhone » : au centre tant que rien n'est reçu, puis repliée en badge */
+  #voile { position: fixed; inset: 0; z-index: 10; background: rgba(8, 10, 14, .62); backdrop-filter: blur(3px); }
+  #carte { position: fixed; z-index: 11; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(680px, calc(100vw - 32px));
+           padding: 22px 24px; display: grid; grid-template-columns: 236px 1fr; gap: 22px; align-items: start;
+           box-shadow: 0 18px 60px rgba(0,0,0,.5); }
+  #carte h2 { font-size: 18px; margin: 0 0 4px; font-weight: 600; }
+  #carte .sous { color: var(--doux); margin: 0 0 14px; }
+  .qr { width: 236px; height: 236px; background: #fff; border-radius: 10px; padding: 8px; display: grid; place-items: center; }
+  .qr img { width: 100%; height: 100%; image-rendering: pixelated; display: block; }
+  .qr .vide { color: #555; font-size: 12px; text-align: center; }
+  .empreinte { margin-top: 10px; text-align: center; color: var(--doux); font-size: 12px; }
+  .empreinte b { color: var(--texte); font-family: ui-monospace, Menlo, Consolas, monospace; letter-spacing: .5px; }
+  ol.etapes { margin: 0 0 14px; padding-left: 20px; } ol.etapes li { margin: 4px 0; }
+  .ligne { display: flex; align-items: center; gap: 8px; margin: 6px 0; color: var(--doux); }
+  .ligne b { color: var(--texte); font-weight: 500; }
+  .attente-ip { display: flex; align-items: center; gap: 8px; margin-top: 14px; padding: 8px 10px; border-radius: 8px;
+                background: #161b25; border: 1px solid var(--trait); }
+  .attente-ip.ok { border-color: var(--ok); }
+  .pulse { animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  button.prim { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 600; }
+  button.danger { border-color: var(--manque); color: #ffb3ae; }
+  .msg { font-size: 12px; color: var(--doux); min-height: 16px; margin-top: 6px; }
+  #badge { position: fixed; top: 12px; right: 12px; display: none; align-items: center; gap: 8px; cursor: pointer;
+           padding: 7px 12px; border-radius: 999px; }
+  #badge:hover { border-color: var(--doux); }
+  #badge .cle { color: var(--doux); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+  @media (max-width: 640px) { #carte { grid-template-columns: 1fr; justify-items: center; } }
   .aide { color: var(--doux); font-size: 11px; margin-top: 8px; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="attente">En attente de l'iPhone…<br><small>Appairer l'iPhone (QR code de la fenêtre « Aperçu en direct »), puis activer l'aperçu sur l'écran d'accueil de l'app.</small></div>
+<div id="attente"></div>
+
+<div id="voile"></div>
+<div class="panneau" id="carte" role="dialog" aria-labelledby="carteTitre">
+  <div>
+    <div class="qr" id="qr"><span class="vide">Préparation du QR code…</span></div>
+    <div class="empreinte">Clé de cet ordinateur <b id="empreinte">–</b></div>
+  </div>
+  <div>
+    <h2 id="carteTitre">Connecter l'iPhone</h2>
+    <p class="sous">À faire une fois par lieu (l'adresse Internet change à chaque ouverture de l'aperçu).</p>
+    <ol class="etapes">
+      <li>Dans Venue Capture sur l'iPhone, écran d'accueil : activer « Aperçu en direct sur ordinateur ».</li>
+      <li>Toucher « Scanner le QR code de l'ordinateur » et viser ce QR code : l'app enregistre la clé et l'adresse.</li>
+      <li>Vérifier que la clé affichée est la même des deux côtés, puis lancer le scan.</li>
+    </ol>
+    <div class="ligne"><span class="pastille" id="tunPastille"></span><span>Internet (4G) : <b id="tunTexte">–</b></span></div>
+    <div class="ligne"><span class="pastille" id="wifiPastille"></span><span>Même Wi-Fi : <b id="wifiTexte">–</b></span></div>
+    <div class="attente-ip" id="attenteIp"><span class="pastille pulse" id="ipPastille"></span><span id="ipTexte">En attente de l'iPhone…</span></div>
+    <div class="msg" id="refusTexte"></div>
+    <div class="boutons">
+      <button class="prim" id="masquer">Voir le scan</button>
+      <button id="dossier">Dossier de l'aperçu</button>
+      <button id="nouvelleCle" title="Les iPhones déjà appairés seront refusés">Nouvelle clé…</button>
+    </div>
+    <div class="msg" id="carteMsg"></div>
+  </div>
+</div>
+<div class="panneau" id="badge" title="Afficher le QR code et la clé"><span class="pastille" id="badgePastille"></span>
+  <span id="badgeTexte">iPhone</span><span class="cle" id="badgeCle"></span><span>· QR code</span></div>
 
 <div class="panneau" id="infos">
   <h1>Aperçu en direct</h1>
@@ -107,7 +164,7 @@ const api = (p, extra = {}) => {
 // ---------- WebGL ----------
 const canvas = document.getElementById("c");
 const gl = canvas.getContext("webgl2", { antialias: true });
-if (!gl) document.getElementById("attente").textContent = "WebGL 2 indisponible dans ce navigateur.";
+if (!gl) { const a = document.getElementById("attente"); a.textContent = "WebGL 2 indisponible dans ce navigateur."; a.style.display = "grid"; }
 
 function shader(type, src) {
   const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
@@ -255,7 +312,6 @@ async function sonder() {
     if (r.status === 403) { etat("coupe", "Vue réservée à l'ordinateur qui reçoit le scan"); return; }
     const d = await r.json();
     if (d.attente) { etat("", "En attente de l'iPhone"); return; }
-    document.getElementById("attente").style.display = "none";
     document.getElementById("image").style.display = "";
     if (d.rev < rev) { rev = 0; D.cubes = grand(); D.points = grand(); return; }  // serveur relancé
     rev = d.rev; D.voxel = d.voxel_m || D.voxel;
@@ -407,6 +463,95 @@ document.getElementById("plyCubes").onclick = () => location.href = api("/api/pl
 document.getElementById("plyPoints").onclick = () => location.href = api("/api/ply", { quoi: "points" });
 window.addEventListener("resize", dessiner);
 window.addEventListener("keydown", e => { if (e.key === "c") choisirMode(1 - mode); if (e.key === "r") recentrer(); });
+
+// ---------- connexion de l'iPhone (QR code, clé) ----------
+// Ces adresses contiennent la clé secrète : le serveur ne les sert qu'à cet ordinateur et avec
+// l'en-tête X-VC-Local (qu'une page d'un autre site ne peut pas ajouter).
+const LOCAL = { "X-VC-Local": "1" };
+let carteOuverte = true, dejaRecu = false, lienQr = null, qrUrl = null, confirmeCle = 0;
+function montrerCarte(oui) {
+  carteOuverte = oui;
+  document.getElementById("carte").style.display = oui ? "" : "none";
+  document.getElementById("voile").style.display = oui ? "" : "none";
+  document.getElementById("badge").style.display = oui ? "none" : "flex";
+}
+async function chargerQr() {
+  try {
+    const r = await fetch(api("/api/qr.png", { t: Date.now() }), { headers: LOCAL, cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    const b = await r.blob();
+    if (qrUrl) URL.revokeObjectURL(qrUrl);
+    qrUrl = URL.createObjectURL(b);
+    document.getElementById("qr").innerHTML = `<img alt="QR code d'appairage" src="${qrUrl}">`;
+  } catch (e) {
+    document.getElementById("qr").innerHTML = '<span class="vide">QR code indisponible</span>';
+  }
+}
+function pastille(id, cl) { document.getElementById(id).className = "pastille " + cl; }
+async function appairage() {
+  let a;
+  try {
+    const r = await fetch(api("/api/appairage"), { headers: LOCAL, cache: "no-store" });
+    if (r.status === 403) { document.getElementById("qr").innerHTML = '<span class="vide">Réservé à l\'ordinateur qui reçoit le scan</span>'; return; }
+    a = await r.json();
+  } catch (e) { return; }
+  const emp = a.empreinte || "–";
+  document.getElementById("empreinte").textContent = emp;
+  document.getElementById("badgeCle").textContent = "clé " + emp;
+  if (a.lien !== lienQr) { lienQr = a.lien; chargerQr(); }
+  const t = a.tunnel || {};
+  if (t.etat === "pret") { pastille("tunPastille", "ok"); document.getElementById("tunTexte").textContent = "prêt"; }
+  else if (t.etat === "ouverture") { pastille("tunPastille", "lent pulse"); document.getElementById("tunTexte").textContent = "ouverture du tunnel…"; }
+  else if (t.etat === "erreur") { pastille("tunPastille", "coupe"); document.getElementById("tunTexte").textContent = t.erreur || "indisponible"; }
+  else { pastille("tunPastille", ""); document.getElementById("tunTexte").textContent = "désactivé"; }
+  const ips = (a.adresses || []).map(x => x.ip);
+  pastille("wifiPastille", ips.length ? "ok" : "");
+  document.getElementById("wifiTexte").textContent = ips.length ? ips.join(", ") : "aucune adresse";
+  const age = a.dernier_paquet_s;
+  const ip = document.getElementById("attenteIp");
+  if (age == null) {
+    ip.className = "attente-ip"; pastille("ipPastille", "pulse");
+    document.getElementById("ipTexte").textContent = "En attente de l'iPhone…";
+  } else {
+    ip.className = "attente-ip ok"; pastille("ipPastille", age < 20 ? "ok" : "lent");
+    document.getElementById("ipTexte").textContent = age < 20 ? "iPhone connecté, le scan arrive." : `iPhone appairé, rien reçu depuis ${Math.round(age)} s`;
+  }
+  // badge replié : vert si l'iPhone envoie, orange s'il se tait depuis plus de 20 s
+  pastille("badgePastille", age == null ? "" : age < 20 ? "ok" : "lent");
+  document.getElementById("badgeTexte").textContent = age == null ? "En attente de l'iPhone" : age < 20 ? "iPhone connecté" : "iPhone silencieux";
+  const dr = a.dernier_refus;
+  document.getElementById("refusTexte").textContent = dr && dr.il_y_a_s < 120
+    ? `Envoi refusé il y a ${dr.il_y_a_s} s (${dr.raison}) : un iPhone avec une autre clé ? Rescanner le QR code.` : "";
+  // premier envoi reçu : la carte se replie d'elle-même (une seule fois)
+  if (age != null && age < 10 && !dejaRecu) { dejaRecu = true; if (carteOuverte) montrerCarte(false); }
+}
+async function commande(chemin) {
+  const r = await fetch(api(chemin), { method: "POST", headers: LOCAL });
+  if (!r.ok) throw new Error(r.status);
+}
+document.getElementById("masquer").onclick = () => montrerCarte(false);
+document.getElementById("badge").onclick = () => montrerCarte(true);
+document.getElementById("voile").onclick = () => { if (dejaRecu) montrerCarte(false); };
+document.getElementById("dossier").onclick = () => commande("/api/ouvrir-dossier").catch(() => {
+  document.getElementById("carteMsg").textContent = "Impossible d'ouvrir le dossier.";
+});
+const bCle = document.getElementById("nouvelleCle");
+bCle.onclick = async () => {
+  const msg = document.getElementById("carteMsg");
+  if (Date.now() - confirmeCle > 5000) {
+    confirmeCle = Date.now();
+    bCle.textContent = "Confirmer : nouvelle clé"; bCle.classList.add("danger");
+    msg.textContent = "Les iPhones déjà appairés à cet ordinateur seront refusés jusqu'au nouveau QR code.";
+    setTimeout(() => { if (Date.now() - confirmeCle >= 5000) { bCle.textContent = "Nouvelle clé…"; bCle.classList.remove("danger"); msg.textContent = ""; } }, 5100);
+    return;
+  }
+  confirmeCle = 0; bCle.textContent = "Nouvelle clé…"; bCle.classList.remove("danger");
+  try { await commande("/api/nouvelle-cle"); msg.textContent = "Nouvelle clé créée : scanner le nouveau QR code avec l'iPhone."; lienQr = null; appairage(); }
+  catch (e) { msg.textContent = "La clé n'a pas pu être changée."; }
+};
+window.addEventListener("keydown", e => { if (e.key === "Escape" && carteOuverte) montrerCarte(false); });
+async function boucleAppairage() { await appairage(); setTimeout(boucleAppairage, carteOuverte ? 1500 : 3000); }
+boucleAppairage();
 
 async function boucle() { await scenes(); await sonder(); setTimeout(boucle, 800); }
 boucle();
