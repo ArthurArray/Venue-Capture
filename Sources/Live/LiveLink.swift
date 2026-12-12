@@ -64,14 +64,20 @@ final class LiveLink: ObservableObject {
         guard enabled, let pairing = LivePairingStore.shared.pairing else { return nil }
         let typed = (d.string(forKey: defaultsAddress) ?? "").trimmingCharacters(in: .whitespaces)
         var raw = [typed, cfg.adresse].filter { !$0.isEmpty }
-        // Tailscale (100.64.0.0/10) d'abord : la seule qui marche en 4G
-        raw += pairing.addresses.sorted { isTailscale($0) && !isTailscale($1) }
+        // en 4G, seuls le tunnel (https://….trycloudflare.com) et Tailscale (100.x) passent : d'abord
+        raw += pairing.addresses.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
+            .map(\.element)
         var urls: [URL] = []
         for a in raw {
             if let u = endpointURL(a, port: pairing.port), !urls.contains(u) { urls.append(u) }
         }
         guard !urls.isEmpty else { return nil }
         return LiveLink(endpoints: urls, pairing: pairing, cfg: cfg, captureName: captureName)
+    }
+
+    static func rank(_ a: String) -> Int {
+        if a.lowercased().hasPrefix("https://") { return 0 }
+        return isTailscale(a) ? 1 : 2
     }
 
     static func isTailscale(_ a: String) -> Bool {
@@ -239,7 +245,9 @@ final class LiveLink: ObservableObject {
                     else if code == 200 { why = "réponse d'un autre ordinateur" }
                     else if code != 0 { why = "erreur \(code)" }
                     else {
-                        why = (error as NSError?)?.localizedDescription ?? "pas de réponse"
+                        why = (self.endpoint.host ?? "").hasSuffix("trycloudflare.com")
+                            ? "tunnel injoignable (ordinateur arrêté ou relancé ? rescanner son QR code)"
+                            : (error as NSError?)?.localizedDescription ?? "pas de réponse"
                         // ordinateur injoignable à cette adresse : essayer la suivante du QR code
                         if self.endpoints.count > 1, self.failures % 2 == 0 {
                             self.endpointIndex = (self.endpointIndex + 1) % self.endpoints.count

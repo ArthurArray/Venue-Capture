@@ -11,6 +11,18 @@ par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0 ; siège modèle et cot
 Règle : toute modification de `Sources/`, `Resources/` ou `project.yml` monte la version (les deux
 fichiers) et ajoute ici, en haut, un titre `## <version> — <date>`. La CI refuse sinon.
 
+## 0.13.0 — 2026-12-12
+- Arthur : l'aperçu en direct ne doit demander **aucun compte tiers** (Tailscale écarté, même
+  intégré). Il choisit le **tunnel Cloudflare sans compte** ouvert par l'ordinateur (application
+  bureau ≥ 0.9.0). App iPhone 0.13.0 build 20 :
+  - adresses du QR code essayées dans l'ordre tunnel (`https://….trycloudflare.com`), puis
+    Tailscale (100.x), puis réseau local ;
+  - rescanner le QR code avec la même clé met seulement l'adresse à jour (message « Adresse …
+    mise à jour ») : à faire quand l'ordinateur relance l'aperçu, car l'adresse du tunnel change ;
+  - tunnel injoignable : le bandeau propose de rescanner le QR code ;
+  - textes de l'écran d'accueil sans Tailscale.
+- Non essayé sur un vrai iPhone (compilé par la CI seulement).
+
 ## 0.12.0 — 2026-12-12
 - Demande d'Arthur : aperçu du scan en direct sur l'ordinateur, iPhone en 4G ; fonction
   facultative, l'iPhone garde tout le scan en pleine qualité pour la fin. App iPhone 0.12.0

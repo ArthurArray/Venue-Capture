@@ -19,6 +19,24 @@ du moteur si `traitement/vcap/` change ; ajouter ici, en haut, un titre qui cite
 numéros, par ex. `## bureau 0.6.5 · vcap 0.8.5 — <date>`. La CI refuse sinon (voir CLAUDE.md).
 Mettre à jour le tableau ci-dessus si une compatibilité change.
 
+## bureau 0.9.0 · vcap 0.13.0 — 2026-12-12
+- Arthur : l'aperçu en direct ne doit demander aucun compte tiers ; choix du tunnel Cloudflare
+  sans compte. Application bureau 0.9.0 : au démarrage de l'aperçu, l'ordinateur lance
+  **cloudflared** (« quick tunnel », Apache 2.0, version 2026.11.2 embarquée dans les exécutables :
+  `Contents/MacOS/cloudflared/` sur Mac, `cloudflared\` sur Windows) vers son serveur local ;
+  l'adresse `https://<mots>.trycloudflare.com` est lue dans la sortie de cloudflared et mise en
+  tête du QR code (avant Tailscale et le réseau local). Elle change à chaque démarrage : l'iPhone
+  rescanne le QR code (même clé). Cloudflare ne voit que les paquets chiffrés par notre clé.
+- La vue 3D et les images restent réservées à l'ordinateur : une requête qui arrive par le tunnel
+  (de 127.0.0.1 elle aussi, mais avec les en-têtes `Cf-Ray` / `Cf-Connecting-Ip` /
+  `X-Forwarded-For`) est refusée (403).
+- Ligne de commande : `python -m venuecapture.direct` ouvre le tunnel (`--sans-tunnel` sinon) ;
+  cloudflared pris dans l'exécutable ou sur le PATH.
+- Limites : service d'essai de Cloudflare, sans garantie de disponibilité ; une requête au plus
+  100 Mo (nos envois font ~15 ko). Essai (`tests/direct_test.py`) : adresse lue avec un faux
+  cloudflared, vue refusée à travers le tunnel ; vrai tunnel non essayé ici (réseau fermé).
+- Embarque le moteur vcap 0.13.0, inchangé.
+
 ## bureau 0.8.0 · vcap 0.13.0 — 2026-12-12
 - Demande d'Arthur : voir le scan se construire sur l'ordinateur pendant la capture, comme un
   scanner dentaire, l'iPhone en 4G et l'ordinateur sur un autre réseau (Wi-Fi ou partage) ;

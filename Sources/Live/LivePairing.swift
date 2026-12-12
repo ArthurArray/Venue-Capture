@@ -123,13 +123,16 @@ final class LivePairingStore: ObservableObject {
             }
             return false
         }
+        let sameKey = pairing?.id == p.id && pairing?.key == p.key
         guard p.save() else {
             message = "Impossible d'enregistrer la clé dans le trousseau de l'iPhone."
             return false
         }
         pairing = p
         UserDefaults.standard.set(true, forKey: LiveLink.defaultsEnabled)
-        message = "iPhone appairé à « \(p.name) ». Vérifiez que l'ordinateur affiche la même clé : \(p.fingerprint)."
+        message = sameKey
+            ? "Adresse de « \(p.name) » mise à jour (même clé \(p.fingerprint))."
+            : "iPhone appairé à « \(p.name) ». Vérifiez que l'ordinateur affiche la même clé : \(p.fingerprint)."
         return true
     }
 

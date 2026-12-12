@@ -31,6 +31,11 @@ jobs:
       # COLMAP CUDA officiel pour Windows : même version que pycolmap (requirements.txt)
       COLMAP_VERSION: "4.2.1"
       COLMAP_SHA256: "e9c5cbd84c2ea986d2e970a2473fc2d2e6b34a2cdcf5d3df2765c319a63af881"
+      # cloudflared (Apache 2.0) : tunnel Cloudflare sans compte pour l'aperçu en direct en 4G.
+      # Empreintes vides : la CI affiche celles téléchargées, à reporter ici pour les figer.
+      CLOUDFLARED_VERSION: "2026.11.2"
+      CLOUDFLARED_SHA256_MAC: ""
+      CLOUDFLARED_SHA256_WIN: ""
     defaults:
       run:
         shell: bash
@@ -67,6 +72,29 @@ jobs:
           mv colmap_tmp dist/VenueCapture/colmap
           du -sh dist/VenueCapture/colmap
           rm colmap.zip
+
+      - name: cloudflared (aperçu en direct en 4G)
+        run: |
+          B="https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            curl -sSfL -o cf.tgz "$B/cloudflared-darwin-arm64.tgz"
+            echo "sha256 cloudflared-darwin-arm64.tgz : $(shasum -a 256 cf.tgz | cut -d' ' -f1)"
+            if [ -n "$CLOUDFLARED_SHA256_MAC" ]; then echo "${CLOUDFLARED_SHA256_MAC}  cf.tgz" | shasum -a 256 -c -; fi
+            D="dist/Venue Capture.app/Contents/MacOS/cloudflared"
+            mkdir -p "$D" && tar xzf cf.tgz -C "$D" && chmod +x "$D/cloudflared" && rm cf.tgz
+            EXE="$D/cloudflared"
+          else
+            D="dist/VenueCapture/cloudflared"
+            mkdir -p "$D"
+            curl -sSfL -o "$D/cloudflared.exe" "$B/cloudflared-windows-amd64.exe"
+            echo "sha256 cloudflared-windows-amd64.exe : $(sha256sum "$D/cloudflared.exe" | cut -d' ' -f1)"
+            if [ -n "$CLOUDFLARED_SHA256_WIN" ]; then echo "${CLOUDFLARED_SHA256_WIN}  $D/cloudflared.exe" | sha256sum -c -; fi
+            EXE="$D/cloudflared.exe"
+          fi
+          # licence hors de Contents/MacOS sur Mac (codesign n'y accepte que du code)
+          L="$D/LICENSE.txt"; [ "$RUNNER_OS" = "macOS" ] && L="dist/Venue Capture.app/Contents/Resources/cloudflared-LICENSE.txt"
+          curl -sSfL -o "$L" "https://raw.githubusercontent.com/cloudflare/cloudflared/${CLOUDFLARED_VERSION}/LICENSE"
+          "$EXE" --version
 
       - name: Vérification de l'exécutable
         run: |
