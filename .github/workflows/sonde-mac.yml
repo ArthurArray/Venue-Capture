@@ -1,0 +1,15 @@
+# Temporaire : quelles machines macOS GitHub attribue-t-il ? (à retirer avant fusion)
+name: Sonde machines Mac
+on:
+  push:
+    branches: [claude/project-thread-6uaqc6]
+jobs:
+  sonde:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, macos-latest, macos-15-intel, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - run: sw_vers; uname -m; ls /Applications | grep Xcode
