@@ -344,6 +344,7 @@ def integrated_depths(dense_dir, urec, cams, md, mask_dir):
     pairs = choose_pairs(small, depths, shared, md)
     _log(f"stéréo intégrée : {len(pairs)} paires, images {next(iter(small.values())).w} px")
     out = {}
+    accords = {}   # pixels où deux paires (donc 3 photos) donnent la même profondeur
     cache = {}
     # images réduites une fois pour toutes
     tmp = os.path.join(dense_dir, "stereo_px")
@@ -369,8 +370,10 @@ def integrated_depths(dense_dir, urec, cams, md, mask_dir):
             merged[both & ~agree] = 0
             merged[agree] = 0.5 * (cur[agree] + d[agree])
             out[a] = merged
+            accords[a] = (accords[a] & ~(both & ~agree)) | agree
         else:
             out[a] = d
+            accords[a] = np.zeros(d.shape, bool)
         av.progres(i + 1, len(pairs))
         if (i + 1) % 25 == 0:
             _log(f"  {i + 1}/{len(pairs)} paires ({time.time() - t0:.0f} s)")
@@ -378,6 +381,7 @@ def integrated_depths(dense_dir, urec, cams, md, mask_dir):
         m = _mask(mask_dir, n, d.shape)
         if m is not None:
             d[~m] = 0
+    integrated_depths.accords = accords
     return out, small
 
 
@@ -542,10 +546,11 @@ class AccSieges:
         return [f.result()[:2] for f in self.fins]
 
 
-def fuse(depth_maps, cams, colors_dir, md, acc, trusted=()):
+def fuse(depth_maps, cams, colors_dir, md, acc, trusted=(), confirmes=None):
     """Ajoute à acc les points 3D (monde COLMAP) confirmés par au moins N autres vues.
 
     trusted : vues dont la profondeur est mesurée (LiDAR) et gardée sans confirmation.
+    confirmes : {vue: masque des pixels déjà confirmés} (deux paires stéréo concordantes).
     """
     names = list(depth_maps)
     centers = np.array([cams[n].C for n in names])
@@ -580,6 +585,8 @@ def fuse(depth_maps, cams, colors_dir, md, acc, trusted=()):
                 zj[ins] = dj[vi[ins], ui[ins]]
                 votes += ((zj > 0) & (np.abs(zj - z) < md["coherence_rel"] * z)).astype(np.int32)
             keep = votes >= need
+            if confirmes is not None and n in confirmes:
+                keep |= confirmes[n][ok]
         if not keep.any():
             continue
         img = cv2.imread(os.path.join(colors_dir, "images", n), cv2.IMREAD_COLOR)
@@ -1406,7 +1413,8 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
         if maps:
             src = os.path.join(dense_dir, "stereo_px")
             src = src if os.path.isdir(src) else dense_dir
-            n_st = fuse(maps, small, src, md, acc)
+            conf = getattr(integrated_depths, "accords", None) if md.get("paires_concordantes_confirment") else None
+            n_st = fuse(maps, small, src, md, acc, confirmes=conf)
             stats["points_stereo"] = n_st
             del maps
         if md["lidar"]:

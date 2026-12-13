@@ -212,6 +212,9 @@ sgbm_echelles_secours = [0.5, 0.25]
 vues_coherentes_min = 1
 voisins_fusion = 12
 coherence_rel = 0.015
+# Une profondeur sur laquelle deux paires stéréo de la même photo s'accordent (3 photos) est
+# déjà confirmée, même si les cartes des vues voisines n'ont rien là (murs peu texturés).
+paires_concordantes_confirment = true
 # Taille des cellules de fusion des points (m).
 voxel_m = 0.01
 # Profondeur LiDAR de l'app (mode LiDAR) : utilisée par les moteurs colmap et integre.
