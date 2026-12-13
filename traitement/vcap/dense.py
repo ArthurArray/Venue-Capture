@@ -655,6 +655,26 @@ def poisson(P, N, C, work, md, s):
     pin = os.path.join(work, "points_fusion.ply")
     pout = os.path.join(work, "maillage_poisson.ply")
     depth = int(md["poisson_profondeur"])
+    # points isolés très loin (reflets, fenêtres) : ils agrandissent la boîte de l'octree et
+    # grossissent les cellules de Poisson (ETH3D terrains : 33 m pour une pièce de 8 m)
+    pq = float(md.get("poisson_percentile_etendue", 0) or 0)
+    if pq > 0 and len(P) > 1000:
+        lo_, hi_ = np.percentile(P, pq, axis=0), np.percentile(P, 100 - pq, axis=0)
+        mg_ = 0.1 * (hi_ - lo_) + 0.5 / s
+        ok = np.all((P >= lo_ - mg_) & (P <= hi_ + mg_), axis=1)
+        if (~ok).any():
+            _log(f"Poisson : {int((~ok).sum())} points isolés hors de l'étendue écartés "
+                 f"({float(np.ptp(P, 0).max() * s):.1f} m -> {float(np.ptp(P[ok], 0).max() * s):.1f} m)")
+            P, N, C = P[ok], N[ok], C[ok]
+    # profondeur : assez pour des cellules de poisson_cellule_m au plus, sans dépasser le plafond
+    cel = float(md.get("poisson_cellule_m", 0) or 0)
+    if cel > 0 and len(P):
+        L = float(np.ptp(P, 0).max() * s)
+        besoin = int(np.ceil(np.log2(max(L, cel) / cel)))
+        d2 = max(depth, min(int(md.get("poisson_profondeur_max", depth)), besoin))
+        if d2 != depth:
+            _log(f"Poisson : étendue {L:.1f} m, profondeur {depth} -> {d2} (cellules {L / 2 ** d2 * 100:.1f} cm)")
+            depth = d2
     pas = float(md.get("poisson_pas_nettoyage_m", 0.004))
     # Fils de calcul : sur processeur ARM (Mac Apple Silicon), l'extraction parallèle de la
     # surface de PoissonRecon a une course de données (« Failed to close loop », signalée

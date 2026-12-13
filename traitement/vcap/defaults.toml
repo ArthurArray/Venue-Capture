@@ -225,6 +225,12 @@ lidar_sans_confirmation = true
 # et rognage des surfaces inventées loin des points (0 = aucun ; 5 à 8 conseillé).
 poisson_profondeur = 11
 poisson_rognage = 7.0
+# Points isolés au-delà de l'étendue du nuage (percentiles poisson_percentile_etendue et
+# 100 - …, + 10 %) écartés avant Poisson ; profondeur montée jusqu'à poisson_profondeur_max pour
+# des cellules d'au plus poisson_cellule_m (0 = profondeur fixe).
+poisson_percentile_etendue = 0.2
+poisson_cellule_m = 0.01
+poisson_profondeur_max = 11
 # Fils de calcul de Poisson : "auto" = 1 seul fil sur processeur ARM (Mac Apple Silicon : la
 # version parallèle de PoissonRecon y a une course de données, « Failed to close loop »),
 # tous les fils ailleurs ; ou un nombre (-1 = tous).
