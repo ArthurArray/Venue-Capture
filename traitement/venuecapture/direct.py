@@ -4,6 +4,12 @@ L'iPhone garde toute la capture en pleine qualité ; pendant le scan, il envoie 
 allégé : environ une image par seconde avec sa pose ARKit et ses points (suivis, LiDAR), une
 vignette de chaque photo prise, et les cubes du lieu dont l'état de couverture a changé.
 
+Fidélité (bureau ≥ 0.12.0, app ≥ 0.15.0) : la couverture affichée est celle que l'iPhone calcule
+avec TOUTES ses photos enregistrées (celles du modèle final). Chaque photo arrive en « fiche »
+(nom, pose) même si sa vignette est perdue ; une photo renvoyée ne compte qu'une fois, une photo
+annulée disparaît. Chaque paquet porte le bilan de l'iPhone (photos, cubes par état) : en cas
+d'écart, l'ordinateur demande de tout renvoyer (renvoi complet : les cubes absents sont retirés).
+
 Ce module reçoit ces paquets (serveur HTTP, port 8765 par défaut), colore les cubes avec les
 images (vue la plus proche et la plus frontale, cubes cachés écartés par un tampon de profondeur
 grossier) et sert une page de visualisation 3D dans le navigateur : lieu en cubes colorés ou
@@ -65,6 +71,8 @@ ZBUF = (96, 72)
 ZBUF_TOL_CUBES = 2.5
 POINTS_PAS_M = 0.05
 IMAGES_GARDEES = 40
+# Écart entre l'aperçu et le bilan de l'iPhone : nouvel envoi complet au plus toutes les 20 s.
+RESYNC_S = 20.0
 
 
 ECART_HEURE_MAX_S = 600
@@ -226,21 +234,34 @@ class Scene:
         self.pts_index: dict[tuple, int] = {}
         self.pts = Tableau(7)  # x, y, z, r, g, b, lidar
         self.trajet = []      # [x, y, z, t]
-        self.photos = []      # {fichier, pose, t, passe, n}
+        self.photos = {}      # fichier -> {fichier, pos, passe, n, pose} : toutes les photos ENREGISTRÉES
+        self.vignettes = set()  # fichiers dont la vignette est arrivée (couleur seulement)
         self.images = []      # [(n, jpeg bytes, meta)]
         self.n_images = 0
-        self.n_photos = 0
+        # Bilan envoyé par l'iPhone (app ≥ 0.15.0) : photos enregistrées, cubes par état d'après
+        # TOUTES les photos en pleine qualité. Sert à vérifier que l'aperçu dit la même chose.
+        self.iphone = None
+        self.synchro = None   # {"identique": bool, "ecart_cubes": n, "verifie": heure}
+        self.dernier_resync = 0.0
         self.derniere = None
         self.dernier_paquet = 0.0
         self.octets = 0
         self.debut = time.time()
 
     # --- entrées ---------------------------------------------------------------
-    def cubes(self, rows, voxel_m):
+    def cubes(self, rows, voxel_m, complet=False):
+        """Cubes dont l'état a changé. complet : l'iPhone renvoie tous ses cubes, ceux qui
+        manquent n'existent plus chez lui (annulation, nouveau repère) et sont retirés."""
         if voxel_m:
             self.voxel_m = float(voxel_m)
         self.rev += 1
         nouveaux = []
+        if complet and self.vox.n:
+            garder = {(round(r[0], 3), round(r[1], 3), round(r[2], 3)) for r in rows if len(r) >= 4}
+            for k, i in self.vox_index.items():
+                if k not in garder and self.vox.a[i, 3] >= 0:
+                    self.vox.a[i, 3] = -1
+                    self.vox.rev[i] = self.rev
         for r in rows:
             if len(r) < 4:
                 continue
@@ -286,6 +307,33 @@ class Scene:
                 self.pts.a[i] = (*p[j], *col[j], 1 if lidar else 0)
                 self.pts.rev[i] = self.rev
 
+    def ajouter_photo(self, meta):
+        """Photo enregistrée sur l'iPhone (avec ou sans vignette). Une seule fois par fichier :
+        un envoi répété après une réponse perdue ne la compte pas deux fois."""
+        f = str(meta.get("fichier") or "")
+        pose = meta.get("pose")
+        if not f or not pose or f in self.photos:
+            return False
+        pos = [round(pose[0][3], 3), round(pose[1][3], 3), round(pose[2][3], 3)]
+        self.photos[f] = {"fichier": f, "pos": pos, "passe": meta.get("passe"), "n": len(self.photos),
+                          "pose": pose}
+        self.rev += 1
+        return True
+
+    def retirer_photo(self, fichier):
+        if self.photos.pop(str(fichier), None) is not None:
+            self.vignettes.discard(str(fichier))
+            self.rev += 1
+
+    def etats_cubes(self):
+        """Nombre de cubes par état (codes 0-5), cubes retirés exclus."""
+        n = [0] * len(ETATS)
+        if self.vox.n:
+            e = self.vox.v[:, 3].astype(int)
+            e = e[(e >= 0) & (e < len(ETATS))]
+            n = np.bincount(e, minlength=len(ETATS)).tolist()
+        return n
+
     def colorer(self, img, pose, K, taille):
         """Couleur des cubes vus par cette image : vue proche et frontale, cubes cachés écartés."""
         if not self.vox.n:
@@ -323,13 +371,14 @@ class Scene:
 
     # --- sorties -----------------------------------------------------------------
     def resume(self):
-        etats = {}
-        if self.vox.n:
-            vals, nb = np.unique(self.vox.v[:, 3].astype(int), return_counts=True)
-            etats = {ETATS[int(a)] if 0 <= a < len(ETATS) else str(a): int(b) for a, b in zip(vals, nb)}
+        n = self.etats_cubes()
+        etats = {ETATS[i]: c for i, c in enumerate(n) if c}
         dt = max(1.0, time.time() - self.debut)
+        iph = self.iphone or {}
         return {"id": self.id, "capture": self.capture, "repere": self.repere,
-                "images": self.n_images, "photos": self.n_photos, "cubes": self.vox.n,
+                "images": self.n_images, "photos": len(self.photos), "vignettes": len(self.vignettes),
+                "photos_iphone": iph.get("photos_capture", iph.get("photos")), "synchro": self.synchro,
+                "cubes": int(sum(n)),
                 "points": self.pts.n, "etats": etats, "voxel_m": self.voxel_m,
                 "dernier_paquet_s": round(time.time() - self.dernier_paquet, 1) if self.dernier_paquet else None,
                 "debit_ko_s": round(self.octets / dt / 1024, 1),
@@ -344,14 +393,16 @@ class Scene:
                         "p": np.round(V[:, :3], 3).ravel().tolist(),
                         "e": V[:, 3].astype(int).tolist(),
                         "r": V[:, 4].astype(int).tolist(),
-                        "c": V[:, 5:8].astype(int).ravel().tolist()}
+                        "c": V[:, 5:8].astype(int).ravel().tolist(),
+                        # 1 = couleur vue sur une image reçue ; 0 = pas encore de couleur
+                        "s": (V[:, 8] > 0).astype(int).tolist()}
         m = self.pts.rev[:self.pts.n] > depuis
         i = np.nonzero(m)[0]
         P = self.pts.a[i]
         out["points"] = {"i": i.tolist(), "p": np.round(P[:, :3], 3).ravel().tolist(),
                          "c": P[:, 3:6].astype(int).ravel().tolist()}
         out["trajet"] = self.trajet[-5000:]
-        out["photos"] = [{k: p[k] for k in ("fichier", "pos", "passe", "n")} for p in self.photos]
+        out["photos"] = [{k: p[k] for k in ("fichier", "pos", "passe", "n")} for p in self.photos.values()]
         return out
 
     def ply(self, quoi="cubes"):
@@ -457,8 +508,26 @@ class Direct:
             self.courante = s
             s.dernier_paquet = time.time()
             s.octets += len(data)
-            if meta.get("voxels"):
-                s.cubes(meta["voxels"], meta.get("voxel_m"))
+            if meta.get("voxels") or meta.get("voxels_complet"):
+                s.cubes(meta.get("voxels") or [], meta.get("voxel_m"), bool(meta.get("voxels_complet")))
+            # toutes les photos enregistrées, vignette ou pas (app ≥ 0.15.0) ; chacune dans son repère
+            for pm in meta.get("photos_meta") or []:
+                cp = (cle[0], int(pm.get("repere", cle[1]) or 0))
+                sp = self.scenes.get(cp)
+                if sp is None:
+                    sp = self.scenes[cp] = Scene(*cp)
+                sp.ajouter_photo(pm)
+            if meta.get("photos_complet"):
+                # liste complète des photos de l'iPhone : celles qui n'y sont plus ont été annulées
+                garder = {str(pm.get("fichier")) for pm in meta.get("photos_meta") or []}
+                for (cap, _), sp in self.scenes.items():
+                    if cap == cle[0]:
+                        for f in [f for f in sp.photos if f not in garder]:
+                            sp.retirer_photo(f)
+            for f in meta.get("photos_retirees") or []:
+                for (cap, _), sp in self.scenes.items():
+                    if cap == cle[0]:
+                        sp.retirer_photo(f)
             pose = meta.get("pose")
             if pose and meta.get("type") in ("image", "photo"):
                 ech = float(meta.get("echelle") or 1)
@@ -475,11 +544,12 @@ class Direct:
                         s.points(meta["points_lidar"], img, pose, K, taille, True)
                     if img is not None:
                         s.colorer(img, pose, K, taille)
-                n = s.n_images + s.n_photos
+                n = s.n_images + len(s.vignettes)
                 if meta["type"] == "photo":
-                    s.n_photos += 1
-                    s.photos.append({"fichier": meta.get("fichier"), "pos": pos, "passe": meta.get("passe"),
-                                     "n": n, "pose": pose})
+                    # vignette d'une photo : couleur et image ; la photo compte même sans elle
+                    s.ajouter_photo(meta)
+                    if img is not None and meta.get("fichier"):
+                        s.vignettes.add(str(meta["fichier"]))
                 else:
                     s.n_images += 1
                 s.derniere = {"n": n, "type": meta["type"], "passe": meta.get("passe"),
@@ -489,8 +559,27 @@ class Direct:
                     s.images.append((n, jpeg, meta["type"]))
                     del s.images[:-IMAGES_GARDEES]
             rep["cubes"] = s.vox.n
+            if isinstance(meta.get("bilan"), dict):
+                self._verifier(s, meta["bilan"], cle[0], rep)
         self._enregistrer(meta, jpeg)
         return rep
+
+    def _verifier(self, s, bilan, capture, rep):
+        """Compare l'aperçu au bilan de l'iPhone, une fois ce paquet appliqué (il porte tous les
+        changements en attente). Écart : on demande à l'iPhone de tout renvoyer, au plus toutes
+        les RESYNC_S secondes. Rien n'est jamais « arrondi » en faveur de la couverture."""
+        s.iphone = bilan
+        attendu = [int(x) for x in (bilan.get("etats") or [])][:len(ETATS)]
+        attendu += [0] * (len(ETATS) - len(attendu))
+        ecart = int(sum(abs(a - b) for a, b in zip(attendu, s.etats_cubes())))
+        photos = sum(len(x.photos) for (cap, _), x in self.scenes.items() if cap == capture)
+        ecart_photos = int(bilan.get("photos", photos)) - photos
+        identique = ecart == 0 and ecart_photos == 0
+        s.synchro = {"identique": identique, "ecart_cubes": ecart, "ecart_photos": ecart_photos,
+                     "verifie": time.time()}
+        if not identique and time.time() - s.dernier_resync > RESYNC_S:
+            s.dernier_resync = time.time()
+            rep["tout_renvoyer"] = True
 
     def _enregistrer(self, meta, jpeg):
         """Journal des paquets et vignettes des photos (l'aperçu n'est jamais la seule copie)."""

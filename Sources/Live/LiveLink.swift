@@ -14,6 +14,14 @@ import UIKit
 /// Une seule requête à la fois : si le réseau (4G, Tailscale) ne suit pas, les images de
 /// l'aperçu sont sautées. Une coupure ne gêne jamais la capture.
 ///
+/// Fidélité de l'aperçu (app ≥ 0.15.0) : la couverture montrée sur l'ordinateur est celle que
+/// l'iPhone calcule avec TOUTES les photos enregistrées en pleine qualité (celles de l'export),
+/// jamais avec ce que le réseau a laissé passer. Chaque photo part d'abord en « fiche » (nom,
+/// pose : quelques centaines d'octets) qui n'est jamais abandonnée ; la vignette, elle, peut
+/// être sautée (elle ne sert qu'à colorer). Chaque envoi porte le bilan de l'iPhone (photos
+/// enregistrées, cubes par état) : si l'ordinateur ne trouve pas le même, il demande de tout
+/// renvoyer. Les images d'aperçu (1 par seconde) ne comptent jamais comme des vues.
+///
 /// Chaque envoi est chiffré et signé avec la clé de l'ordinateur appairé (LivePairing,
 /// AES-256-GCM), compteur et heure inclus contre le rejeu ; la réponse aussi.
 /// En clair dans le paquet chiffré : « VCD1 », longueur du JSON (UInt32 gros-boutiste), JSON, JPEG.
@@ -28,6 +36,8 @@ final class LiveLink: ObservableObject {
     @Published var sentImages = 0
     @Published var sentPhotos = 0
     @Published var pendingPhotos = 0
+    /// L'ordinateur a vérifié qu'il montre la même couverture que l'iPhone.
+    @Published var inSync = false
     @Published var latencyMs: Int?
 
     private(set) var endpoint: URL
@@ -47,6 +57,14 @@ final class LiveLink: ObservableObject {
     private var encoding = false
     private var nextLive: (json: [String: Any], jpeg: Data?)?
     private var photos: [(json: [String: Any], jpeg: Data?)] = []
+    /// Fiches de toutes les photos enregistrées (renvoyées en entier si l'ordinateur le demande),
+    /// fiches et annulations pas encore reçues par l'ordinateur.
+    private var photoCards: [[String: Any]] = []
+    private var pendingCards: [[String: Any]] = []
+    private var pendingRemoved: [String] = []
+    private var cardsComplete = false
+    private var voxelsComplete = false
+    private var photosTotal = 0
     private var lastImageTime: TimeInterval = 0
     private var lastVoxelTime: TimeInterval = 0
     private var sentStates: [SIMD3<Int32>: Int] = [:]
@@ -140,6 +158,11 @@ final class LiveLink: ObservableObject {
         var json = header(kind: "photo", camera: frame.camera, timestamp: frame.timestamp, pass: pass,
                           arFrame: arFrame, zone: zone)
         json["fichier"] = file
+        // fiche : jamais abandonnée, elle suffit pour compter la photo et la placer
+        var card: [String: Any] = ["fichier": file, "passe": pass.rawValue, "repere": arFrame, "t": frame.timestamp]
+        card["pose"] = json["pose"]
+        photoCards.append(card)
+        pendingCards.append(card)
         encode(frame.capturedImage, width: cfg.largeur_photo_px, scale: imageScale(frame.camera, cfg.largeur_photo_px),
                json: json) { [weak self] json, jpeg in
             guard let self = self else { return }
@@ -150,8 +173,20 @@ final class LiveLink: ObservableObject {
         }
     }
 
+    /// Photo annulée sur l'iPhone : l'ordinateur la retire aussi.
+    func photoRemoved(_ file: String) {
+        photoCards.removeAll { $0["fichier"] as? String == file }
+        pendingCards.removeAll { $0["fichier"] as? String == file }
+        photos.removeAll { $0.json["fichier"] as? String == file }
+        pendingPhotos = photos.count
+        pendingRemoved.append(file)
+        pump()
+    }
+
     /// Cubes du lieu dont l'état a changé depuis le dernier envoi.
-    func voxels(_ venue: VenueCoverage, now: TimeInterval) {
+    /// photosTotal : photos enregistrées dans la capture (bilan comparé par l'ordinateur).
+    func voxels(_ venue: VenueCoverage, now: TimeInterval, photosTotal: Int) {
+        self.photosTotal = photosTotal
         guard now - lastVoxelTime >= cfg.voxels_toutes_les_s else { return }
         lastVoxelTime = now
         voxelSize = Double(venue.rules.voxel)
@@ -170,12 +205,38 @@ final class LiveLink: ObservableObject {
                 pendingVoxels[k] = [Self.mm(p.x), Self.mm(p.y), Self.mm(p.z), -1, 0]
             }
         }
+        // un changement attend même quand aucune image ne part (relocalisation, annulation)
+        pump()
+    }
+
+    /// Bilan de ce que l'ordinateur doit avoir une fois le paquet en cours reçu : cubes par état
+    /// (codes 0-5, d'après les états déjà mis en partance) et photos enregistrées.
+    private func summary() -> [String: Any] {
+        var n = [Int](repeating: 0, count: 6)
+        for code in sentStates.values {
+            let st = code / 1000
+            if st >= 0 && st < n.count { n[st] += 1 }
+        }
+        // photos : celles dont la fiche est partie (comparées) ; photos_capture : toute la capture,
+        // reprise comprise (affichée)
+        return ["photos": photoCards.count, "photos_capture": photosTotal, "etats": n]
+    }
+
+    /// L'ordinateur ne montre pas la même chose (redémarré, réponse perdue) : tout renvoyer.
+    private func resendAll() {
+        sentStates.removeAll()
+        pendingVoxels.removeAll()
+        voxelsComplete = true
+        pendingCards = photoCards
+        cardsComplete = true
+        lastVoxelTime = 0
     }
 
     /// Nouveau repère AR : l'ordinateur range la suite à part.
     func resetVoxels() {
         sentStates.removeAll()
         pendingVoxels.removeAll()
+        voxelsComplete = true
     }
 
     // MARK: Envoi
@@ -189,10 +250,15 @@ final class LiveLink: ObservableObject {
         } else if let l = nextLive {
             item = l
             nextLive = nil
-        } else if !pendingVoxels.isEmpty {
+        } else if !pendingVoxels.isEmpty || !pendingCards.isEmpty || !pendingRemoved.isEmpty
+                    || (voxelsComplete && !sentStates.isEmpty) {
             item = (["type": "voxels"], nil)
         } else {
             return
+        }
+        // une vignette renvoyée après un échec ne garde rien de son premier envoi
+        for k in ["voxels", "voxels_complet", "voxel_m", "photos_meta", "photos_complet", "photos_retirees", "bilan"] {
+            item.json[k] = nil
         }
         item.json["capture"] = captureName
         item.json["session"] = sessionID
@@ -200,13 +266,38 @@ final class LiveLink: ObservableObject {
         item.json["compteur"] = counter
         item.json["heure"] = Date().timeIntervalSince1970
         var carried: [SIMD3<Int32>: [Double]] = [:]
-        if !pendingVoxels.isEmpty {
+        let carriedComplete = voxelsComplete
+        if !pendingVoxels.isEmpty || voxelsComplete {
             carried = pendingVoxels
             pendingVoxels.removeAll()
             item.json["voxel_m"] = voxelSize
             item.json["voxels"] = carried.values.map { $0 }
+            // envoi complet : seulement si tous les états ont déjà été recalculés
+            if voxelsComplete && !sentStates.isEmpty {
+                item.json["voxels_complet"] = true
+                voxelsComplete = false
+            }
         }
-        guard let plain = Self.packet(item.json, jpeg: item.jpeg), let body = pairing.seal(plain) else { return }
+        // fiches des photos et annulations : dans chaque envoi, petites, jamais abandonnées
+        let cards = pendingCards, removed = pendingRemoved, cardsAll = cardsComplete
+        pendingCards.removeAll()
+        pendingRemoved.removeAll()
+        cardsComplete = false
+        if !cards.isEmpty || cardsAll { item.json["photos_meta"] = cards }
+        if cardsAll { item.json["photos_complet"] = true }
+        if !removed.isEmpty { item.json["photos_retirees"] = removed }
+        // bilan seulement quand l'ordinateur aura tout l'état (pas au milieu d'un renvoi complet)
+        if !voxelsComplete { item.json["bilan"] = summary() }
+        let sentComplete = item.json["voxels_complet"] != nil
+        let hasSummary = item.json["bilan"] != nil
+        guard let plain = Self.packet(item.json, jpeg: item.jpeg), let body = pairing.seal(plain) else {
+            for (k, v) in carried where pendingVoxels[k] == nil { pendingVoxels[k] = v }
+            if carriedComplete && sentComplete { voxelsComplete = true }
+            pendingCards = cards + pendingCards
+            if cardsAll { cardsComplete = true }
+            pendingRemoved = removed + pendingRemoved
+            return
+        }
         var req = URLRequest(url: endpoint)
         req.httpMethod = "POST"
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
@@ -228,14 +319,28 @@ final class LiveLink: ObservableObject {
                     let ms = Int(Date().timeIntervalSince(t0) * 1000)
                     self.latencyMs = ms
                     if kind == "photo" { self.sentPhotos += 1 } else if kind == "image" { self.sentImages += 1 }
-                    // l'ordinateur ne connaît pas cette session (redémarré) : tout renvoyer
-                    if reply["tout_renvoyer"] as? Bool == true { self.sentStates.removeAll() }
+                    // l'ordinateur ne connaît pas cette session (redémarré) ou ne montre pas le même
+                    // bilan que l'iPhone : tout renvoyer
+                    if reply["tout_renvoyer"] as? Bool == true {
+                        self.resendAll()
+                        self.inSync = false
+                    } else if hasSummary {
+                        self.inSync = true
+                    }
                     self.setStatus(ms > 3000 ? .slow : .ok,
                                    ms > 3000 ? "Aperçu lent (\(ms / 1000) s)" : "Aperçu en direct")
                 } else {
                     self.failures += 1
                     // les cubes non reçus repartiront avec le prochain envoi
                     for (k, v) in carried where self.pendingVoxels[k] == nil { self.pendingVoxels[k] = v }
+                    if carriedComplete && sentComplete { self.voxelsComplete = true }
+                    let later = Set(self.pendingCards.compactMap { $0["fichier"] as? String })
+                    self.pendingCards = cards.filter { c in
+                        let f = c["fichier"] as? String ?? ""
+                        return self.photoCards.contains { $0["fichier"] as? String == f } && !later.contains(f)
+                    } + self.pendingCards
+                    if cardsAll { self.cardsComplete = true }
+                    self.pendingRemoved = removed + self.pendingRemoved
                     if let r = retry, self.photos.count < self.cfg.photos_en_attente_max {
                         self.photos.insert(r, at: 0)
                         self.pendingPhotos = self.photos.count

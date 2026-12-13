@@ -18,7 +18,11 @@ struct LiveBadge: View {
             Image(systemName: link.status == .error ? "wifi.exclamationmark" : "dot.radiowaves.left.and.right")
             Text(link.statusText)
             if let ms = link.latencyMs, link.status != .error { Text("\(ms) ms") }
-            Text("\(link.sentImages) img · \(link.sentPhotos) photos")
+            // la couverture de l'ordinateur est celle de l'iPhone (toutes les photos) : vérifiée ou pas
+            if link.status != .error {
+                Image(systemName: link.inSync ? "checkmark.circle" : "arrow.triangle.2.circlepath")
+            }
+            Text("\(link.sentImages) img · \(link.sentPhotos) vignettes")
             if link.pendingPhotos > 0 { Text("(\(link.pendingPhotos) en attente)") }
         }
         .font(.caption2)

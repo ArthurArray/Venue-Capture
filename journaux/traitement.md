@@ -11,7 +11,7 @@ bureau dans `traitement/venuecapture/packaging_info.py` (`APP_VERSION`)
 | Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, plan_lignes.json, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M2 rév. A (8 mires : n° 1-6 A3 carré 50 mm, n° 7-8 A4 carré 35 mm) | moteur ≥ 0.8.2 ; n° 1-2 = mires A3 de M1 rév. A ; M1 A4 retirée |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.11.0 | embarque le moteur vcap 0.14.0 ; cote connue pointée sur une photo ; aperçu en direct (app iPhone ≥ 0.12.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.13.0 | embarque le moteur vcap 0.14.0 ; cote connue pointée sur une photo ; aperçu en direct (app iPhone ≥ 0.12.0, couverture vérifiée avec l'app ≥ 0.15.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
 
 Règle : toute modification du code du traitement (`traitement/vcap/`, `traitement/venuecapture/`,
 `traitement/packaging/`, `requirements*.txt`) monte la version de l'application bureau, et celle
@@ -19,7 +19,7 @@ du moteur si `traitement/vcap/` change ; ajouter ici, en haut, un titre qui cite
 numéros, par ex. `## bureau 0.6.5 · vcap 0.8.5 — <date>`. La CI refuse sinon (voir CLAUDE.md).
 Mettre à jour le tableau ci-dessus si une compatibilité change.
 
-## bureau 0.11.0 · vcap 0.14.0 — 2026-12-12
+## bureau 0.13.0 · vcap 0.14.0 — 2026-12-13
 
 Améliorer les scans sans iPhone (demande d'Arthur) : photos d'appareil en vrac, vidéo de drone,
 échelle sans mire, photos difficiles, et un banc de mesure qui note chaque version. Photos
@@ -64,6 +64,25 @@ devinée.
   Salle difficile (profil rapide) : masques des zones brûlées + éclaircissement 120/145 photos
   alignées, modèle complet (F-score 74 à 5 cm) ; sans eux 101/145 et traitement arrêté (« sol ou
   murs introuvables »).
+## bureau 0.12.0 · vcap 0.13.0 — 2026-12-12
+
+Aperçu en direct fidèle à l'iPhone (demande d'Arthur : ne pas faire repasser à un endroit parce
+que l'ordinateur n'a pas reçu les photos, sans pour autant flatter la prédiction).
+- La couverture affichée est celle que l'iPhone calcule avec TOUTES les photos enregistrées en
+  pleine qualité. Nouveau : chaque photo arrive en « fiche » (nom, pose, quelques centaines
+  d'octets) même si sa vignette est perdue ; « Photos enregistrées » et le trajet les comptent
+  toutes, « Vignettes reçues » à part (elles ne servent qu'à colorer).
+- Une photo renvoyée après une réponse perdue ne compte plus deux fois ; une photo annulée sur
+  l'iPhone disparaît de l'aperçu.
+- Bilan de l'iPhone dans chaque paquet (photos, cubes par état) : la fenêtre affiche « ✓ Même
+  couverture que l'iPhone » ou l'écart ; en cas d'écart l'ordinateur demande un renvoi complet
+  (au plus toutes les 20 s) qui retire aussi les cubes que l'iPhone n'a plus.
+- « Couleurs du lieu » ne flatte plus : un cube à compléter, non vu, masqué ou uni garde sa
+  teinte d'état mêlée à sa couleur ; un cube sans couleur reçue prend la couleur de sa couverture
+  au lieu d'un gris qui faisait croire à un trou. Les cubes retirés ne sont plus dessinés ni
+  comptés dans les pourcentages.
+- Test : traitement/tests/direct_test.py (fiches sans vignette, doublons, annulation, écart de
+  bilan, renvoi complet).
 
 ## bureau 0.10.0 · vcap 0.13.0 — 2026-12-12
 

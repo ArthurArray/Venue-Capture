@@ -9,6 +9,10 @@ l'ordinateur (AES-256-GCM). Contrôles :
 - tous les paquets sont acceptés, les cubes reçus sont ceux envoyés ;
 - la couleur des cubes vient de la bonne surface (écart moyen à la vraie couleur) ;
 - un serveur relancé demande de tout renvoyer ;
+- fidélité (app ≥ 0.15.0) : une photo dont la vignette s'est perdue compte quand même (fiche),
+  une photo renvoyée ne compte pas deux fois, une photo annulée disparaît ; le bilan de l'iPhone
+  est vérifié (même couverture : rien à faire ; écart : tout renvoyer) ; un renvoi complet
+  retire les cubes que l'iPhone n'a plus ; un cube « à compléter » n'est jamais montré « couvert » ;
 - les PLY sont écrits.
 
 python traitement/tests/direct_test.py [--garder DOSSIER] [--port 8765] [--attendre]
@@ -149,12 +153,21 @@ class FauxIphone:
                 "zone": 0, "pose": pose, "K": [F * 3, F * 3, W * 1.5, HT * 1.5],
                 "taille_capteur": [W * 3, HT * 3], "echelle": 1 / 3, "taille": [W, HT], "suivi_ok": True,
                 "points": echant.round(3).ravel().tolist(), "capture": "Salle de synthèse",
-                "session": self.session, "voxel_m": VOX, "voxels": delta}
+                "session": self.session, "voxel_m": VOX, "voxels": delta, "bilan": self.bilan()}
         if photo:
             meta["fichier"] = f"{i:04d}_tours.jpg"
         data = jpeg(img)
         self.octets += len(data)
         return envoyer(self.url, self.cle, meta, data)
+
+
+    def bilan(self, photos=None):
+        n = [0] * 6
+        for e in self.envoye.values():
+            n[e] += 1
+        return {"photos": self.photos if photos is None else photos, "etats": n}
+
+    photos = 0
 
 
 def trajet(n):
@@ -209,6 +222,8 @@ def main():
     tel = FauxIphone(url, cle)
     t0 = time.time()
     for i, (pos, cible) in enumerate(trajet(a.pas)):
+        if i % 4 == 0:
+            tel.photos += 1
         rep = tel.pas(i, pos, cible, photo=(i % 4 == 0))
         if not rep.get("ok"):
             print("ÉCHEC : paquet refusé", rep)
@@ -217,8 +232,59 @@ def main():
     s = srv.direct.courante
     print(f"{a.pas} paquets en {dt:.1f} s ({1000 * dt / a.pas:.0f} ms/paquet côté serveur+test), "
           f"{tel.octets / a.pas / 1024:.0f} ko par image")
-    print(f"scène « {s.id} » : {s.n_images} images, {s.n_photos} photos, {s.vox.n} cubes, {s.pts.n} points")
-    ok &= s.vox.n == len(tel.envoye) and s.n_photos == (a.pas + 3) // 4
+    print(f"scène « {s.id} » : {s.n_images} images, {len(s.photos)} photos, {s.vox.n} cubes, {s.pts.n} points")
+    ok &= s.vox.n == len(tel.envoye) and len(s.photos) == (a.pas + 3) // 4
+    ok &= s.synchro is not None and s.synchro["identique"]
+    print("bilan de l'iPhone pendant le parcours :", s.synchro)
+
+    # 2b. fidélité de la prédiction : fiches, doublons, annulation, bilan, renvoi complet
+    base_m = {"type": "voxels", "capture": "Salle de synthèse", "session": tel.session, "repere": 1}
+    pose0 = pose_vers([0, 1.6, 0], [0, 1.6, -10])
+    fiches = [{"fichier": f"{900 + j:04d}_tours.jpg", "pose": pose0, "passe": "tours", "repere": 1}
+              for j in range(10)]
+    tel.photos += 10
+    # vignettes perdues (réseau saturé) : seules les fiches arrivent
+    rep = envoyer(url, cle, dict(base_m, photos_meta=fiches, bilan=tel.bilan()))
+    n1 = len(s.photos)
+    # réponse perdue : l'iPhone renvoie les mêmes fiches, elles ne comptent pas deux fois
+    rep2 = envoyer(url, cle, dict(base_m, photos_meta=fiches[:4], bilan=tel.bilan()))
+    print(f"fiches sans vignette : {n1} photos (attendu {tel.photos}), après renvoi {len(s.photos)} ; "
+          f"vignettes {len(s.vignettes)} ; bilan {s.synchro['identique']}")
+    ok &= n1 == tel.photos and len(s.photos) == tel.photos and len(s.vignettes) == (a.pas + 3) // 4
+    ok &= s.synchro["identique"] and not rep.get("tout_renvoyer") and not rep2.get("tout_renvoyer")
+    # annulation sur l'iPhone
+    tel.photos -= 1
+    rep = envoyer(url, cle, dict(base_m, photos_retirees=[fiches[-1]["fichier"]], bilan=tel.bilan()))
+    ok &= len(s.photos) == tel.photos and s.synchro["identique"]
+    print("photo annulée retirée :", len(s.photos) == tel.photos)
+    # l'iPhone a validé des cubes dont l'ordinateur n'a pas reçu le changement : écart -> tout renvoyer
+    faibles = [k for k, e in tel.envoye.items() if e == 2][:25]
+    for k in faibles:
+        tel.envoye[k] = 3
+    rep = envoyer(url, cle, dict(base_m, bilan=tel.bilan()))
+    print("écart de bilan :", s.synchro, "->", rep.get("tout_renvoyer"))
+    ok &= rep.get("tout_renvoyer") is True and not s.synchro["identique"] and s.synchro["ecart_cubes"] == 50
+    # un second écart dans la foulée ne relance pas un renvoi (pas de boucle)
+    rep = envoyer(url, cle, dict(base_m, bilan=tel.bilan()))
+    ok &= not rep.get("tout_renvoyer")
+    # renvoi complet : l'iPhone n'a plus certains cubes (annulation) ; ils disparaissent de l'aperçu
+    disparus = list(tel.envoye)[:40]
+    for k in disparus:
+        del tel.envoye[k]
+    tout = [[*((np.array(k) + 0.5) * VOX).round(3).tolist(), e, 0] for k, e in tel.envoye.items()]
+    rep = envoyer(url, cle, dict(base_m, voxels=tout, voxels_complet=True, voxel_m=VOX,
+                                 photos_meta=fiches[:9] + [{"fichier": f"{i:04d}_tours.jpg", "pose": pose0, "repere": 1}
+                                                           for i in range(0, a.pas, 4)],
+                                 photos_complet=True, bilan=tel.bilan()))
+    print("renvoi complet :", s.synchro, f"{sum(s.etats_cubes())} cubes affichés pour {len(tel.envoye)} sur l'iPhone")
+    ok &= s.synchro["identique"] and sum(s.etats_cubes()) == len(tel.envoye) and len(s.photos) == tel.photos
+    # vue : jamais un cube « à compléter » montré comme couvert ; couleur reçue signalée
+    with urllib.request.urlopen(f"http://127.0.0.1:{srv.port}/api/etat?depuis=0", timeout=10) as r:
+        d = json.loads(r.read())
+    ec = d["cubes"]
+    ok &= len(ec["s"]) == len(ec["e"]) and d["resume"]["cubes"] == len(tel.envoye)
+    ok &= d["resume"]["synchro"]["identique"] and d["resume"]["photos"] == tel.photos
+    print("vue : états et couleurs reçus pour", len(ec["e"]), "cubes ; résumé", {k: d["resume"][k] for k in ("photos", "vignettes", "cubes")})
 
     # 3. couleurs : écart à la vraie couleur de la surface
     V = s.vox.v
