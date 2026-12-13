@@ -260,6 +260,9 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
     if graine >= 0:
         vopt.ransac.random_seed = graine
         pycolmap.set_random_seed(graine)
+        # l'apparieur approché de COLMAP sur processeur varie d'un passage à l'autre (salle
+        # difficile : précision 84 à 91 avec le même moteur) ; l'exact est plus lent mais fixe
+        mopt.sift.cpu_brute_force_matcher = True
 
     def apparier(sur_gpu, sur_cpu):
         nonlocal gpu

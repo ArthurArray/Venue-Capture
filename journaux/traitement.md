@@ -40,8 +40,10 @@ blancs) 12,6 → 47,9 ; kicker 23,3 → 35,6 ; terrains 5,5 → 60,3.
   grands plans entourés de surface mesurée comblés à plat (`combler_plans`, au plus autant que
   la surface mesurée du plan) ; Poisson sans les points isolés lointains, profondeur selon
   l'étendue (`poisson_cellule_m`, `poisson_profondeur_max`).
-- Alignement reproductible au choix (`[alignement] graine`, -1 = libre) : le banc fixe la graine
-  à 0, deux passages donnent la même note (alignement plus lent, sur un fil).
+- Alignement reproductible au choix (`[alignement] graine`, -1 = libre) : graine des RANSAC et
+  de la reconstruction, appariement exact sur processeur (l'approché variait : salle difficile,
+  précision 84 à 91 avec le même moteur). Le banc fixe la graine à 0 et Poisson sur un fil
+  (choix d'Arthur : banc reproductible, plus lent).
 - Banc : note de chaque étape (nuage fusionné, Poisson, rognages) dans `etapes`, essais de
   réglages en CI (`reglages` du lancement manuel → BANC_REGLAGES).
 
