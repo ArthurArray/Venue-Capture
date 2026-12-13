@@ -193,6 +193,23 @@ def _scene_depths(urec):
     return out, shared
 
 
+def _rectification_ok(ca, cb, md):
+    """Rectification utilisable : focale rectifiée positive et proche de celle des photos."""
+    R = cb.R @ ca.R.T
+    T = cb.t - R @ ca.t
+    z5 = np.zeros(5)
+    try:
+        _, _, P1, _, _, _, _ = cv2.stereoRectify(ca.K, z5, cb.K, z5, (ca.w, ca.h), R.astype(np.float64),
+                                                 T.reshape(3, 1).astype(np.float64),
+                                                 alpha=float(md.get("rectification_alpha", 1)),
+                                                 flags=cv2.CALIB_ZERO_DISPARITY)
+    except cv2.error:
+        return False
+    k = P1[0, 0] / ca.f
+    lim = float(md.get("rectification_focale_max", 1.6))
+    return 1.0 / lim <= k <= lim
+
+
 def choose_pairs(cams, depths, shared, md):
     """Pour chaque photo, les partenaires de stéréo : axes proches, base latérale,
     angle de triangulation autour de la cible, points communs nombreux."""
@@ -222,6 +239,10 @@ def choose_pairs(cams, depths, shared, md):
             common = len(shared[a] & shared[b])
             if common < 30:
                 continue
+            # rectification dégénérée (rotation forte, épipôle dans l'image) : la focale rectifiée
+            # explose ou change de signe et SGBM ne trouve rien (salle unie : 1 paire sur 3)
+            if not _rectification_ok(ca, cb, md):
+                continue
             cand.append((common * np.exp(-((ang - target) / target) ** 2), b))
         cand.sort(reverse=True)
         pairs += [(a, b) for _, b in cand[:md["paires_par_photo"]]]
@@ -249,7 +270,8 @@ def sgbm_depth(dense_dir, ca, cb, zr, md, cache):
     size = (ca.w, ca.h)
     z5 = np.zeros(5)
     R1, R2, P1, P2, _, _, _ = cv2.stereoRectify(ca.K, z5, cb.K, z5, size, R.astype(np.float64),
-                                                T.reshape(3, 1).astype(np.float64), alpha=1,
+                                                T.reshape(3, 1).astype(np.float64),
+                                                alpha=float(md.get("rectification_alpha", 1)),
                                                 flags=cv2.CALIB_ZERO_DISPARITY)
     vertical = abs(P2[1, 3]) > abs(P2[0, 3])
     m1 = cv2.initUndistortRectifyMap(ca.K, z5, R1, P1, size, cv2.CV_32FC1)
@@ -1046,7 +1068,8 @@ def combler_plans(planes, P, md):
         plein = (dehors != 2)
         neuf = plein & (cv2.dilate(occ, np.ones((3, 3), np.uint8)) == 0)
         yy, xx = np.nonzero(neuf)
-        if not len(xx):
+        # pas plus de surface devinée que de surface mesurée sur ce plan
+        if not len(xx) or len(xx) > float(md.get("combler_max_rel", 1.0)) * occ.sum():
             continue
         c0 = o[None] + np.stack([xx, yy], 1) * cel
         coins = [c0, c0 + [cel, 0], c0 + [cel, cel], c0 + [0, cel]]
@@ -1556,13 +1579,15 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
         _log(f"{len(planes)} plans redressés, {stats['sommets_redresses_pct']} % des sommets")
     if pres is not None:
         n0 = len(F)
-        F = F[(pres | sur_plan)[F].all(axis=1)]
+        # prolongement d'un plan gardé seulement si le repère de la salle est sûr (ailleurs, des
+        # plans parasites gardaient des surfaces inventées : ETH3D terrains)
+        F = F[((pres | sur_plan) if boite_sure else pres)[F].all(axis=1)]
         V, F = clean_mesh(V, F, V.min(0) - 1, V.max(0) + 1, md["morceau_min_m2"])
         stats["rognage_points_pct"] = round(100 * (n0 - len(F)) / max(n0, 1), 1)
         _log(f"maillage : {stats['rognage_points_pct']} % des faces retirées, à plus de {rg * 100:.0f} cm "
              "des points denses et hors des plans")
     # trous des grands plans entourés de surface mesurée (murs blancs) : comblés à plat (vcap 0.15.0)
-    if md.get("combler_plans") and md["redresser_plans"] and P_dense is not None and planes:
+    if md.get("combler_plans") and md["redresser_plans"] and P_dense is not None and planes and boite_sure:
         Pr = frame.to_room(P_dense[:: max(1, len(P_dense) // 2_000_000)])
         Vc, Fc = combler_plans(planes, Pr, md)
         if len(Fc):

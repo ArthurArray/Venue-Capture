@@ -245,6 +245,8 @@ def capture_de(s, donnees, dossier):
             c = _cote_eth3d(d, facteur, rng)
             if c:
                 reglages["echelle"]["cotes"] = [c]
+    # alignement reproductible : deux passages du même moteur donnent la même note
+    reglages.setdefault("alignement", {})["graine"] = 0
     # essais de réglages (mise au point) : BANC_REGLAGES = {"table": {"clé": valeur}} en JSON
     for table, kv in json.loads(os.environ.get("BANC_REGLAGES") or "{}").items():
         reglages.setdefault(table, {}).update(kv)

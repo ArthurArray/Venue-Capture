@@ -60,6 +60,9 @@ residu_max_pct = 1.0
 vues_min_par_coin = 3
 
 [alignement]
+# Graine aléatoire de l'alignement (RANSAC, reconstruction) : -1 = libre ; ≥ 0 = résultat
+# reproductible d'un passage à l'autre (banc de mesure), au prix d'un alignement plus lent.
+graine = -1
 # SIMPLE_RADIAL (1 coefficient de distorsion) ou RADIAL (2 coefficients).
 modele_camera = "RADIAL"
 # AUTO : une caméra par objectif/résolution (sûr si l'on change d'objectif)
@@ -203,6 +206,11 @@ angle_axes_max_deg = 35.0
 # Part maximale de la base le long de l'axe de visée (0 = base perpendiculaire, 1 = dans l'axe).
 base_axe_max = 0.55
 paires_par_photo = 4
+# Rectification des paires : alpha = -1 garde la focale des photos (1 = toute l'image visible,
+# mais réduite jusqu'à × 0,25 quand les vues tournent : SGBM y perdait la moitié des pixels).
+rectification_alpha = -1
+# Paire écartée si la rectification change la focale de plus de ce facteur (ou l'inverse).
+rectification_focale_max = 1.6
 disparites_max = 256
 sgbm_bloc = 5
 # SGBM : marge d'unicité (%) et pénalité des sauts de disparité (P2 = sgbm_p2 × 3 × bloc²).
@@ -259,7 +267,7 @@ morceau_min_m2 = 0.05
 boite_points_min_pct = 95.0
 # Faces dont un sommet est à plus de rognage_points_m des points denses retirées (surfaces
 # inventées par Poisson) ; 0 = jamais.
-rognage_points_m = 0.05
+rognage_points_m = 0.03
 # Plans redressés : murs, sol, marches, faces de scène rendus parfaitement plans et nets.
 redresser_plans = true
 plans_max = 30
