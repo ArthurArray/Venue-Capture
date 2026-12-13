@@ -207,6 +207,40 @@ def scores(rec_pts, gt_pts, zone_m=0.5):
     return out
 
 
+def _etapes(work, man, c, R, t, gt_pts):
+    """Diagnostic : F-score aux étapes intermédiaires (nuage fusionné, maillage de Poisson avant
+    découpe à la boîte de la salle et calage sur les plans), pour savoir où la qualité se perd.
+    Ces fichiers sont dans le repère COLMAP : repère salle (manifest scale.repere) puis recalage."""
+    import trimesh
+
+    if not os.path.exists(os.path.join(work, "points_fusion.ply")) and os.path.isdir(os.path.join(work, "rapide")):
+        work = os.path.join(work, "rapide")
+    rp = man["scale"]["repere"]
+    s_, A, t_ = rp["s"], np.array(rp["A"]), np.array(rp["t"])
+
+    def vers_gt(P):
+        P = (s_ * np.asarray(P, float)) @ A.T + t_
+        return c * P @ R.T + t
+
+    out = {}
+    pf = os.path.join(work, "points_fusion.ply")
+    if os.path.exists(pf):
+        m = trimesh.load(pf, process=False)
+        P = np.asarray(m.vertices, float)
+        if len(P) > 600_000:
+            P = P[np.random.default_rng(2).choice(len(P), 600_000, replace=False)]
+        out["fusion"] = dict(points=int(len(m.vertices)), **{k: v for k, v in scores(vers_gt(P), gt_pts).items()
+                                                            if k.startswith(("f_", "precision_5", "completude_5"))})
+    pm = os.path.join(work, "maillage_poisson.ply")
+    if os.path.exists(pm):
+        m = trimesh.load(pm, force="mesh", process=False)
+        if len(m.faces):
+            P = _echantillons(m, 600_000, 3)
+            out["poisson"] = {k: v for k, v in scores(vers_gt(P), gt_pts).items()
+                              if k.startswith(("f_", "precision_5", "completude_5", "points_hors"))}
+    return out
+
+
 def noter(scene, vcap_path, work, dossier_note):
     """scene : dict(type="synthese"|"eth3d", gt=dossier). Renvoie le dict de notes."""
     import trimesh
@@ -244,7 +278,12 @@ def noter(scene, vcap_path, work, dossier_note):
         g = g[visible(g, meta["shots"], f, meta["res"])][:800_000]
         note.update(scores(R_pts, g))
     else:
-        note.update(scores(R_pts, P_gt))
+        g = P_gt
+        note.update(scores(R_pts, g))
+    try:
+        note["etapes"] = _etapes(work, man, c, R, t, g[:800_000] if len(g) > 800_000 else g)
+    except Exception as e:  # diagnostic seulement
+        note["etapes"] = dict(erreur=str(e)[:200])
     return note
 
 

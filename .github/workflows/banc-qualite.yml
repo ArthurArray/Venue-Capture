@@ -32,7 +32,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: banc-${{ github.ref }}
+  group: banc-${{ github.ref }}-${{ github.event_name }}-${{ github.event.inputs.profil }}-${{ github.event.inputs.scenes }}
   cancel-in-progress: true
 
 jobs:
@@ -133,7 +133,7 @@ jobs:
           cat ../banc-resultats/resume.md >> "$GITHUB_STEP_SUMMARY"
           exit $code
 
-      - name: Journaux du moteur en cas d'échec
-        if: failure()
+      - name: Journaux du moteur
+        if: always()
         run: |
-          for j in ../banc-resultats/*/journal.txt; do echo "===== $j"; tail -60 "$j"; done
+          for j in ../banc-resultats/*/journal.txt; do echo "===== $j"; tail -120 "$j"; done
