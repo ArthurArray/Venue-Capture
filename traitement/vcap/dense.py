@@ -271,9 +271,10 @@ def sgbm_depth(dense_dir, ca, cb, zr, md, cache):
     nd = int(np.ceil((dmax - dmin) / 16.0)) * 16
     nd = max(16, min(nd, md["disparites_max"]))
     bs = md["sgbm_bloc"]
+    uni, p2 = int(md.get("sgbm_unicite", 10)), int(md.get("sgbm_p2", 32))
     sg = cv2.StereoSGBM_create(minDisparity=int(dmin), numDisparities=nd, blockSize=bs,
-                               P1=8 * 3 * bs * bs, P2=32 * 3 * bs * bs, disp12MaxDiff=1,
-                               uniquenessRatio=10, speckleWindowSize=100, speckleRange=2,
+                               P1=8 * 3 * bs * bs, P2=p2 * 3 * bs * bs, disp12MaxDiff=1,
+                               uniquenessRatio=uni, speckleWindowSize=100, speckleRange=2,
                                mode=cv2.STEREO_SGBM_MODE_SGBM_3WAY)
     if int(dmin) + nd >= ra.shape[1] - bs:  # base trop grande pour cette taille d'image
         return np.zeros((ca.h, ca.w), np.float32)
@@ -294,8 +295,8 @@ def sgbm_depth(dense_dir, ca, cb, zr, md, cache):
         if w2 < 64 or dmin2 + nd2 >= w2 - bs:
             continue
         sg2 = cv2.StereoSGBM_create(minDisparity=dmin2, numDisparities=nd2, blockSize=bs,
-                                    P1=8 * 3 * bs * bs, P2=32 * 3 * bs * bs, disp12MaxDiff=1,
-                                    uniquenessRatio=10, speckleWindowSize=int(100 * e * e) + 10,
+                                    P1=8 * 3 * bs * bs, P2=p2 * 3 * bs * bs, disp12MaxDiff=1,
+                                    uniquenessRatio=uni, speckleWindowSize=int(100 * e * e) + 10,
                                     speckleRange=2, mode=cv2.STEREO_SGBM_MODE_SGBM_3WAY)
         try:
             d2 = sg2.compute(np.ascontiguousarray(cv2.resize(ra, (w2, h2), interpolation=cv2.INTER_AREA)),

@@ -205,6 +205,9 @@ base_axe_max = 0.55
 paires_par_photo = 4
 disparites_max = 256
 sgbm_bloc = 5
+# SGBM : marge d'unicité (%) et pénalité des sauts de disparité (P2 = sgbm_p2 × 3 × bloc²).
+sgbm_unicite = 10
+sgbm_p2 = 32
 # Murs unis : là où la stéréo pleine résolution échoue, la même paire réduite (× 0,5 puis × 0,25)
 # comble les trous ; [] = jamais.
 sgbm_echelles_secours = [0.5, 0.25]

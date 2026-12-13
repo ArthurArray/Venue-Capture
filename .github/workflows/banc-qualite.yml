@@ -27,12 +27,15 @@ on:
       profil:
         description: "complet ou rapide"
         default: "complet"
+      reglages:
+        description: "essai de réglages du moteur, JSON {\"table\": {\"clé\": valeur}} (vide = aucun)"
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: banc-${{ github.ref }}-${{ github.event_name }}-${{ github.event.inputs.profil }}-${{ github.event.inputs.scenes }}
+  group: banc-${{ github.ref }}-${{ github.event_name }}-${{ github.event.inputs.profil }}-${{ github.event.inputs.scenes }}-${{ github.event.inputs.reglages }}
   cancel-in-progress: true
 
 jobs:
@@ -45,6 +48,7 @@ jobs:
         working-directory: traitement
     env:
       BANC_DONNEES: /home/runner/banc-donnees
+      BANC_REGLAGES: ${{ github.event.inputs.reglages }}
       PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v4

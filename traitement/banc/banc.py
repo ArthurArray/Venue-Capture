@@ -245,6 +245,9 @@ def capture_de(s, donnees, dossier):
             c = _cote_eth3d(d, facteur, rng)
             if c:
                 reglages["echelle"]["cotes"] = [c]
+    # essais de réglages (mise au point) : BANC_REGLAGES = {"table": {"clé": valeur}} en JSON
+    for table, kv in json.loads(os.environ.get("BANC_REGLAGES") or "{}").items():
+        reglages.setdefault(table, {}).update(kv)
     _ecrire_toml(os.path.join(cap, "vcap.toml"), reglages)
     return cap, gt
 
