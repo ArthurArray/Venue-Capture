@@ -923,6 +923,41 @@ def components(F, nv):
     return parent
 
 
+def pres_des_points(V, P, d):
+    """Sommets V à moins d'environ d de l'un des points P (grille de pas d, cellules voisines
+    comprises : distance réelle entre d et 2√3·d au plus). numpy seul (pas de scipy dans les
+    exécutables)."""
+    o = np.minimum(V.min(0), P.min(0)) - 2 * d
+
+    def cles(Q):
+        ijk = np.floor((Q - o) / d).astype(np.int64)
+        return ijk
+
+    ijk = np.unique(cles(P), axis=0)
+    m = ijk.max(0) + 3
+    occ = []
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                q = ijk + (dx, dy, dz)
+                occ.append((q[:, 0] * m[1] + q[:, 1]) * m[2] + q[:, 2])
+    occ = np.unique(np.concatenate(occ))
+    q = cles(V)
+    ok = np.all((q >= 0) & (q < m), axis=1)
+    k = (q[:, 0] * m[1] + q[:, 1]) * m[2] + q[:, 2]
+    i = np.clip(np.searchsorted(occ, k), 0, len(occ) - 1)
+    return ok & (occ[i] == k)
+
+
+def rogner_loin_des_points(V, F, P, d):
+    """Retire les faces dont un sommet est loin des points denses : surfaces inventées par
+    Poisson (bouchage de trous, bulles derrière les murs)."""
+    if d <= 0 or P is None or not len(P) or not len(F):
+        return F
+    pres = pres_des_points(V, P, d)
+    return F[pres[F].all(axis=1)]
+
+
 def clean_mesh(V, F, box_lo, box_hi, min_part):
     """Garde les faces dans la boîte de la salle (+ marge) et les morceaux assez grands."""
     inside = np.all((V >= box_lo) & (V <= box_hi), axis=1)
@@ -1367,8 +1402,15 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
     V = frame.to_room(V)
     W_, H_, D_ = dims["width"], dims["height"], dims["depth"]
     mg = md["marge_salle_m"]
-    lo = np.array([-W_ / 2 - mg, -mg, -mg])
-    hi = np.array([W_ / 2 + mg, D_ + mg, H_ + mg])
+    boite_sure = getattr(frame, "boite_sure", True)
+    if boite_sure:
+        lo = np.array([-W_ / 2 - mg, -mg, -mg])
+        hi = np.array([W_ / 2 + mg, D_ + mg, H_ + mg])
+    else:
+        # repère de repli (ni sol ni mur plan dans le nuage clairsemé) : la boîte de la salle est
+        # incertaine, la découpe y retirerait de vraies surfaces (ETH3D terrains : 70 % -> 3 %)
+        lo, hi = V.min(0) - 1, V.max(0) + 1
+        _log("maillage : repère de repli, pas de découpe à la boîte de la salle")
     V, F = clean_mesh(V, F, lo, hi, md["morceau_min_m2"])
     _log(f"maillage : {len(F)} faces après nettoyage")
     av.etape("texture")
@@ -1376,13 +1418,34 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
     if fmax and len(F) > 4 * fmax:  # dégrossi avant la recherche des plans
         V, F = simplify(frame.to_colmap(V), F, 4 * fmax / len(F), work)
         V = frame.to_room(V)
-    if md["redresser_plans"]:
-        planes = find_planes(V, F, md, np.random.default_rng(0))
+    # surfaces inventées par Poisson loin des points denses (vcap 0.15.0 ; ETH3D : précision du
+    # nuage 81-86 %, du maillage 56-64 %) : retirées, sauf si elles prolongent un plan mesuré
+    # (trou d'un mur uni bouché à plat)
+    rg = float(md.get("rognage_points_m", 0) or 0)
+    pres = None
+    if rg > 0 and P_dense is not None and len(F):
+        pres = pres_des_points(V, frame.to_room(P_dense), rg)
+    Fp = F if pres is None else F[pres[F].all(axis=1)]
+    sur_plan = np.zeros(len(V), bool)
+    if md["redresser_plans"] and len(Fp):
+        planes = find_planes(V, Fp, md if boite_sure else dict(md, plans_redresser_axes_deg=0.0),
+                             np.random.default_rng(0))
         V, moved = snap_to_planes(V, F, planes, md)
+        if planes:
+            Nm = np.array([p[0] for p in planes])
+            Dm = np.array([p[1] for p in planes])
+            sur_plan = np.abs(V @ Nm.T - Dm).min(1) < 1e-4
         stats["plans"] = [dict(normale=[round(float(x), 4) for x in n], d_m=round(float(d), 4),
                                surface_m2=round(a, 2)) for n, d, a in planes]
         stats["sommets_redresses_pct"] = round(100 * moved / max(len(V), 1), 1)
         _log(f"{len(planes)} plans redressés, {stats['sommets_redresses_pct']} % des sommets")
+    if pres is not None:
+        n0 = len(F)
+        F = F[(pres | sur_plan)[F].all(axis=1)]
+        V, F = clean_mesh(V, F, V.min(0) - 1, V.max(0) + 1, md["morceau_min_m2"])
+        stats["rognage_points_pct"] = round(100 * (n0 - len(F)) / max(n0, 1), 1)
+        _log(f"maillage : {stats['rognage_points_pct']} % des faces retirées, à plus de {rg * 100:.0f} cm "
+             "des points denses et hors des plans")
     # simplification après redressement : les zones planes se réduisent à peu de faces
     if fmax and len(F) > fmax:
         V, F = simplify(frame.to_colmap(V), F, fmax / len(F), work)

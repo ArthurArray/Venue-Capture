@@ -50,6 +50,20 @@ def verticale_photos(rec, cams, s, cfg, ransac_plane):
         # photos dans tous les sens (drone en visée verticale…) : médiane robuste
         up = np.median(ups, 0)
     Z = up / max(1e-9, np.linalg.norm(up))
+    # photos en portrait (appareil tourné d'un quart de tour, image non pivotée : ETH3D) : le haut
+    # de chaque photo est l'un de ses 4 bords ; on retient celui le plus proche de la verticale
+    # courante, puis on recommence (le haut moyen seul penchait de 20-40° sur ETH3D kicker)
+    bords = np.array([[c.R.T @ v for v in ((0, -1.0, 0), (0, 1.0, 0), (-1.0, 0, 0), (1.0, 0, 0))]
+                      for c in cams.values()])          # (n, 4, 3)
+    for _ in range(6):
+        k = np.argmax(bords @ Z, axis=1)
+        ups = bords[np.arange(len(bords)), k]
+        Z1 = ups.mean(0)
+        Z1 /= max(1e-9, np.linalg.norm(Z1))
+        if Z1 @ Z > 0.99999:
+            Z = Z1
+            break
+        Z = Z1
     accord = float(np.degrees(np.arccos(np.clip(np.median(ups @ Z), -1, 1))))
     P = np.array([p.xyz for p in rec.points3D.values()]) * s
     methode = "haut moyen des photos"

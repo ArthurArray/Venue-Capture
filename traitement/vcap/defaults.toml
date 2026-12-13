@@ -239,6 +239,9 @@ secours_soutien_min = 0.25
 # Nettoyage : marge autour de la salle (m), morceaux isolés plus petits que (m²) supprimés.
 marge_salle_m = 0.3
 morceau_min_m2 = 0.05
+# Faces dont un sommet est à plus de rognage_points_m des points denses retirées (surfaces
+# inventées par Poisson) ; 0 = jamais.
+rognage_points_m = 0.08
 # Plans redressés : murs, sol, marches, faces de scène rendus parfaitement plans et nets.
 redresser_plans = true
 plans_max = 30

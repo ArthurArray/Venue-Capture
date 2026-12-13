@@ -1071,6 +1071,7 @@ def build(cap_dir, out_path, cfg, work=None):
         raise SystemExit("Échelle introuvable : le plan coté n'a pas pu être calé sur le scan (sans mire ni cote, "
                          "c'est lui qui devait donner l'échelle). Ajouter une cote connue ou vérifier le plan.")
     frame = Frame(s, A, t)
+    frame.boite_sure = not (geo_q or {}).get("replis")
     W, H, D = dims["width"], dims["height"], dims["depth"]
     log(f"salle W={W:.3f} H={H:.3f} D={D:.3f} m")
 
