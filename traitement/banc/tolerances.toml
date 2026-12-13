@@ -1,0 +1,13 @@
+# Baisse tolérée par rapport à banc/reference.json avant que le banc refuse la version
+# (même machine, mêmes scènes : le moteur n'est pas parfaitement déterministe, COLMAP ordonne
+# ses calculs en parallèle). Points de pourcentage, sauf mention.
+photos_alignees_pct = 3.0
+f_2cm = 3.0
+f_5cm = 2.0
+f_10cm = 2.0
+precision_5cm_pct = 3.0
+completude_5cm_pct = 3.0
+# |erreur d'échelle| qui grandit de plus de (points de %)
+echelle_erreur_pct = 0.5
+# poses : écart médian qui grandit de plus de (cm)
+poses_ecart_median_cm = 1.0

@@ -24,6 +24,7 @@ from . import ar as arm
 from . import colmap_exe as cmx
 from . import plan as planm
 from . import avancement as av
+from . import echelle_sans_mire as esm
 from .dossier import load_capture
 
 SURFACES = ("sol", "plafond", "mur_gauche", "mur_droit", "mur_fond")
@@ -51,9 +52,16 @@ def matching_mode(cap, cfg, poses):
     if mode != "auto":
         return mode
     n = len(cap["images"])
-    if n <= al["seuil_exhaustif"]:
+    vrac = cap.get("mode") == "vrac"
+    # sans poses AR pour guider (photos d'appareil, vidéo, ancienne capture) : rien ne dit quelles
+    # photos se recouvrent ; l'ordre de prise de vue ne suffit pas (contrôle rapide : 107/145 photos
+    # alignées en séquentiel contre 145 en exhaustif sur la salle de synthèse)
+    if n <= al["seuil_exhaustif"] or (len(poses) < 0.8 * n and n <= al.get("seuil_exhaustif_vrac", 300)):
         return "exhaustive"
-    return "ar" if len(poses) >= 0.8 * n else "sequential"
+    if len(poses) >= 0.8 * n:
+        return "ar"
+    video = sum(1 for e in cap["images"] if e.get("groupe_camera"))
+    return "semblables" if vrac and video < 0.5 * n else "sequential"
 
 
 def vocab_tree(src):
@@ -90,6 +98,94 @@ def app_intrinsics(cap):
     return float(np.median((K[:, 0] + K[:, 1]) / 2)), float(np.median(K[:, 2])), float(np.median(K[:, 3]))
 
 
+def groupes_camera(cap):
+    """Photos qui partagent un objectif connu : images d'une même vidéo (vcap ≥ 0.14.0)."""
+    g = {}
+    for e in (cap or {}).get("images", []):
+        if e.get("groupe_camera"):
+            g.setdefault(e["groupe_camera"], []).append(e["file"])
+    return g
+
+
+def preparer_sfm(image_dir, work, cfg, cap=None):
+    """Copies des photos pour la recherche des points (les textures gardent les originales) :
+    photos sombres éclaircies (CLAHE), zones brûlées (LED allumées, projecteurs, reflets
+    spéculaires) masquées. Renvoie (dossier des photos, dossier des masques ou "")."""
+    al = cfg["alignement"]
+    masks = os.path.join(work, "masques")
+    eclaircir = al.get("eclaircir_sombres", True)
+    saturees = al.get("masquer_saturees", True)
+    if not (eclaircir or saturees):
+        return image_dir, masks if os.path.isdir(masks) else ""
+    out = os.path.join(work, "images_alignement")
+    out_m = os.path.join(work, "masques_alignement")
+    fait = os.path.join(out, ".fait.json")
+    noms = sorted(f for f in os.listdir(image_dir) if f.lower().endswith((".jpg", ".jpeg", ".png")))
+    if os.path.exists(fait):
+        with open(fait, encoding="utf-8") as f:
+            st = json.load(f)
+        return out, out_m if st.get("masques") else ""
+    os.makedirs(out, exist_ok=True)
+    os.makedirs(out_m, exist_ok=True)
+    seuil = al.get("sombre_luminance", 0.18) * 255
+    n_sombres, n_masques, frac = 0, 0, []
+    for i, nom in enumerate(noms):
+        av.progres(i, len(noms))
+        src = os.path.join(image_dir, nom)
+        im = cv2.imread(src)
+        dst = os.path.join(out, nom)
+        if im is None:
+            shutil.copy2(src, dst)
+            continue
+        h, w = im.shape[:2]
+        mpeople = os.path.join(masks, nom + ".png")
+        m = cv2.imread(mpeople, cv2.IMREAD_GRAYSCALE) if os.path.exists(mpeople) else None
+        m = np.full((h, w), 255, np.uint8) if m is None else m
+        modif = False
+        if saturees:
+            v = im.max(-1)
+            sat = (v >= 250).astype(np.uint8)
+            n_, lab, stats, _ = cv2.connectedComponentsWithStats(sat, connectivity=8)
+            gros = np.zeros(n_, bool)
+            gros[1:] = stats[1:, cv2.CC_STAT_AREA] >= al.get("saturees_aire_min_pct", 0.05) / 100 * h * w
+            zone = gros[lab]
+            part = float(zone.mean())
+            if zone.any() and part <= al.get("saturees_part_max_pct", 30.0) / 100:
+                r = max(2, int(w * al.get("saturees_marge_pct", 1.0) / 100))
+                k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+                zone = cv2.dilate(zone.astype(np.uint8), k) > 0
+                m = np.where(zone, 0, m).astype(np.uint8)
+                n_masques += 1
+                frac.append(part)
+        cv2.imwrite(os.path.join(out_m, nom + ".png"), m)
+        g = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
+        if eclaircir and float(np.median(g)) < seuil:
+            lab_ = cv2.cvtColor(im, cv2.COLOR_BGR2LAB)
+            cl = cv2.createCLAHE(clipLimit=al.get("clahe_limite", 3.0), tileGridSize=(8, 8))
+            lab_[..., 0] = cl.apply(lab_[..., 0])
+            im = cv2.cvtColor(lab_, cv2.COLOR_LAB2BGR)
+            modif = True
+            n_sombres += 1
+        if modif:
+            cv2.imwrite(dst, im, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        else:
+            try:
+                os.link(src, dst)
+            except OSError:
+                shutil.copy2(src, dst)
+    if n_sombres:
+        log(f"alignement : {n_sombres} photo(s) sombre(s) éclaircie(s) pour la recherche des points")
+    if n_masques:
+        log(f"alignement : zones brûlées masquées sur {n_masques} photo(s) "
+            f"(LED, projecteurs, reflets ; {np.mean(frac) * 100:.1f} % de l'image en moyenne)")
+    avec_masques = bool(n_masques) or os.path.isdir(masks)
+    if not avec_masques:
+        shutil.rmtree(out_m, ignore_errors=True)
+    with open(fait, "w", encoding="utf-8") as f:
+        json.dump(dict(sombres=n_sombres, masques=avec_masques, saturees=n_masques), f)
+    return out, out_m if avec_masques else ""
+
+
 def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
     al = cfg["alignement"]
     poses = arm.ar_poses(cap) if cap else {}
@@ -100,9 +196,10 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
     os.makedirs(sparse, exist_ok=True)
     reader = pycolmap.ImageReaderOptions()
     reader.camera_model = al["modele_camera"]
-    masks = os.path.join(work, "masques")
-    if os.path.isdir(masks):
-        reader.mask_path = masks  # zones à 0 (personnes) ignorées par l'alignement
+    # photos pour la recherche des points : sombres éclaircies, zones brûlées masquées
+    sfm_dir, masks = preparer_sfm(image_dir, work, cfg, cap)
+    if masks:
+        reader.mask_path = masks  # zones à 0 (personnes, zones brûlées) ignorées par l'alignement
     camera_mode = al["mode_camera"]
     known = app_intrinsics(cap) if (cap and al["intrinseques_app"]) else None
     if known:
@@ -118,11 +215,27 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
     n_img = len(cap["images"]) if cap else len(os.listdir(image_dir))
     av.etape("points")  # avancement : lignes « Processed file [i/n] » de COLMAP, lues par l'appli
     gi = al.get("gpu_index", 0)
+    # une caméra par vidéo (même objectif pour toutes ses images), le reste selon mode_camera
+    groupes = groupes_camera(cap)
+    dans_groupes = {f for v in groupes.values() for f in v}
+    reste = [e["file"] for e in (cap or {}).get("images", []) if e["file"] not in dans_groupes]
+    lots = [(sorted(v), "SINGLE") for v in groupes.values()]
+    if not groupes:
+        lots = [([], camera_mode)]
+    elif reste:
+        lots.append((reste, camera_mode))
+    if groupes:
+        log(f"{len(groupes)} vidéo(s) : une caméra par vidéo")
     if gpu:
         try:
-            cmx.extraire(gpu, db, image_dir, al["modele_camera"], camera_mode,
-                        reader.camera_params, masks if os.path.isdir(masks) else "",
-                        al["points_par_photo"], log, gi)
+            for k, (noms, mode_c) in enumerate(lots):
+                liste = ""
+                if noms:
+                    liste = os.path.join(work, f"liste_photos_{k}.txt")
+                    with open(liste, "w", encoding="utf-8") as f:
+                        f.writelines(n + "\n" for n in noms)
+                cmx.extraire(gpu, db, sfm_dir, al["modele_camera"], mode_c, reader.camera_params, masks,
+                             al["points_par_photo"], log, gi, image_list=liste)
         except Exception as e:  # noqa: BLE001
             log(f"COLMAP CUDA en échec ({e}) : extraction refaite sur le processeur")
             gpu = None
@@ -134,8 +247,9 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
         ext.sift.max_num_features = al["points_par_photo"]
         if al.get("taille_max_px", 0) > 0:  # photos réduites pour l'extraction (contrôle rapide)
             ext.max_image_size = int(al["taille_max_px"])
-        pycolmap.extract_features(db, image_dir, camera_mode=getattr(pycolmap.CameraMode, camera_mode),
-                                  reader_options=reader, extraction_options=ext, device=dev)
+        for noms, mode_c in lots:
+            pycolmap.extract_features(db, sfm_dir, image_names=noms, camera_mode=getattr(pycolmap.CameraMode, mode_c),
+                                      reader_options=reader, extraction_options=ext, device=dev)
     log("points d'intérêt extraits" + (" (GPU)" if gpu else ""))
     av.etape("appariement")
     mopt = pycolmap.FeatureMatchingOptions()
@@ -174,6 +288,14 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
                          lambda: pycolmap.match_vocabtree(db, matching_options=mopt, pairing_options=vo,
                                                           device=dev))
                 log(f"raccord entre repères AR : {vo.num_images} images semblables par photo")
+    elif mode == "semblables" and vocab_tree(al["arbre_vocabulaire"]):
+        # photos sans ordre : chaque photo comparée aux plus semblables (arbre de vocabulaire)
+        vo = pycolmap.VocabTreePairingOptions()
+        vo.vocab_tree_path = vocab_tree(al["arbre_vocabulaire"])
+        vo.num_images = max(30, al["raccord_images_semblables"] * 2)
+        log(f"appariement par images semblables : {vo.num_images} par photo")
+        apparier(lambda: cmx.apparier_semblables(gpu, db, vo.vocab_tree_path, vo.num_images, log, gi),
+                 lambda: pycolmap.match_vocabtree(db, matching_options=mopt, pairing_options=vo, device=dev))
     elif mode == "sequential":
         po = pycolmap.SequentialPairingOptions()
         po.overlap = al["recouvrement_sequentiel"]
@@ -355,7 +477,7 @@ def surface_points(rec, image_ids):
     return np.array(pts)
 
 
-def segment_planes(P, Z, tol, iters, min_pts, max_planes=10):
+def segment_planes(P, Z, tol, iters, min_pts, max_planes=10):  # noqa: D401
     """Plans dominants d'un nuage sans surfaces étiquetées : RANSAC successif.
 
     Renvoie [(n, c, points, horizontal)] du plus grand au plus petit.
@@ -410,8 +532,7 @@ def room_frame(rec, cams, cap, s, cfg):
             downs.append(cam.R.T @ np.array(grav))
     hero = next((cams[by_name[e["file"]]] for e in cap["images"]
                  if e["role"] == "hero" and e["file"] in by_name), None)
-    if hero is None and not downs:
-        raise SystemExit("Ni photo maîtresse ni gravité mesurée : impossible de trouver la verticale")
+    verticale_photos = hero is None and not downs
 
     def ids_for(surface):
         return [by_name[e["file"]] for e in cap["images"]
@@ -424,6 +545,9 @@ def room_frame(rec, cams, cap, s, cfg):
         down = np.mean(downs, 0)
         Z = -down / np.linalg.norm(down)
         vertical_method = "gravité mesurée (IMU)"
+    elif verticale_photos:
+        # ni app ni photo maîtresse (photos en vrac, vidéo) : haut moyen des photos, puis le sol
+        Z, vertical_method, _ = esm.verticale_photos(rec, cams, s, cfg, ransac_plane)
     else:
         # sans app : la photo maîtresse est prise de niveau (fiche P1), puis le sol affine
         up = -(hero.R.T @ np.array([0.0, 1.0, 0.0]))
@@ -516,11 +640,30 @@ def _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method, complexe=
     """
     g = cfg["geometrie"]
     P = np.array([p.xyz for p in rec.points3D.values()]) * s
-    segs = segment_planes(P, Z, g["tolerance_plan_m"], g["iterations_ransac"], g["points_min_plan"])
+    segs = segment_planes(P, Z, g["tolerance_plan_m"], g["iterations_ransac"], g["points_min_plan"],
+                          max_planes=g.get("plans_max_segmentation", 20))
     hz = [x for x in segs if x[3]]
     vt = [x for x in segs if not x[3]]
-    if not hz or not vt:
-        raise SystemExit("Sol ou murs introuvables dans le nuage de points")
+    replis = []
+    log(f"repère : {len(segs)} plans ({len(hz)} horizontaux, {len(vt)} verticaux) dans {len(P)} points")
+    if not hz:
+        # sol peu texturé (pas de plan dans le nuage clairsemé) : le bas du nuage fait le sol
+        hz_all = P @ Z
+        z1 = float(np.percentile(hz_all, 1.0))
+        hz = [(Z, None, P[np.abs(hz_all - z1) < 0.05], True)]
+        replis.append("sol pris au bas du nuage (aucun plan horizontal)")
+    if not vt and hero is None:
+        # murs unis (ETH3D kicker : aucun plan vertical) : axes du nuage vu de dessus
+        Q = P - P.mean(0)
+        Qh = Q - np.outer(Q @ Z, Z)
+        w_, v_ = np.linalg.eigh(Qh.T @ Qh)
+        d0 = v_[:, -1] - (v_[:, -1] @ Z) * Z
+        vt_axe = d0 / np.linalg.norm(d0)
+        replis.append("axes de la salle tirés de l'étendue du nuage (aucun mur plan)")
+    elif not vt:
+        raise SystemExit("Murs introuvables dans le nuage de points")
+    if replis:
+        log("repère : " + " ; ".join(replis))
     heights = [float(np.median(x[2] @ Z)) for x in hz]
     z_floor = min(heights)
     floor = hz[int(np.argmin(heights))]
@@ -529,15 +672,18 @@ def _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method, complexe=
     if hero is not None:
         fwd = hero.R.T @ np.array([0.0, 0.0, 1.0])
         axis_method = "visée de la photo maîtresse (mur LED devant)"
-    else:
+    elif vt:
         n0 = vt[0][0]
         fwd = n0
         axis_method = "plus grand mur (pas de mur LED désigné)"
+    else:
+        fwd = vt_axe
+        axis_method = "étendue du nuage (aucun mur plan)"
     yh = fwd - (fwd @ Z) * Z
     Y = yh / np.linalg.norm(yh)
     # aligne Y sur le mur vertical le plus proche de cette direction
-    best = max(vt, key=lambda x: abs(x[0] @ Y) * len(x[2]) if abs(x[0] @ Y) > 0.9 else 0)
-    if abs(best[0] @ Y) > 0.9:
+    best = max(vt, key=lambda x: abs(x[0] @ Y) * len(x[2]) if abs(x[0] @ Y) > 0.9 else 0) if vt else None
+    if best is not None and abs(best[0] @ Y) > 0.9:
         nb = best[0] - (best[0] @ Z) * Z
         nb /= np.linalg.norm(nb)
         Y = nb if nb @ Y > 0 else -nb
@@ -558,7 +704,10 @@ def _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method, complexe=
         if cand:
             return (min if sign > 0 else max)(cand), "plan"
         return float(np.percentile(qa[:, coord], 99.5 if sign > 0 else 0.5)), "extrémité du nuage"
-    if complexe:
+    # lieu complexe, ou pas de photo maîtresse (photos en vrac, vidéo) : rien ne dit où est le public,
+    # le plan vertical le plus proche du centre des photos est souvent un volume (gradin, régie) ;
+    # la paroi la plus éloignée fait le mur (salle de synthèse en vrac : profondeur 3,2 m au lieu de 8)
+    if complexe or hero is None:
         pe = g.get("percentile_enveloppe", 99.8)
 
         def side(vals, c, sign, coord):  # noqa: F811  la paroi la plus éloignée, sinon l'étendue
@@ -566,7 +715,7 @@ def _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method, complexe=
             cand = [v for v in vals if (v - c) * sign > 0.3 and (v - ext) * sign > -0.5]
             if cand:
                 return (max if sign > 0 else min)(cand), "paroi la plus éloignée"
-            return ext, "étendue du nuage (lieu complexe)"
+            return ext, "étendue du nuage" + (" (lieu complexe)" if complexe else "")
     xl, ml = side(xs, centre[0], -1, 0)
     xr, mr = side(xs, centre[0], 1, 0)
     yb, mb = side(ys, centre[1], 1, 1)
@@ -580,7 +729,7 @@ def _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method, complexe=
     t = -np.array([(xl + xr) / 2, ye, z0])
     dims = dict(width=float(xr - xl), height=float(Hh), depth=float(yb - ye))
     return A, t, dims, dict(entry=me, back_wall=mb, vertical=vertical_method, axis=axis_method,
-                            segmentation="géométrique (surfaces non étiquetées)",
+                            segmentation="géométrique (surfaces non étiquetées)", replis=replis,
                             plane_points={f"plan_{i}": int(len(x[2])) for i, x in enumerate(segs)})
 
 
@@ -824,13 +973,40 @@ def build(cap_dir, out_path, cfg, work=None):
     if ec["source"] in ("auto", "mires"):
         s, scale_resid, n_corners, corners = charuco_scale(image_dir, cams, spec, ec["vues_min_par_coin"])
     scale_method = "charuco"
-    if s is None:
-        if ec["source"] == "mires" or s_ar is None:
-            raise SystemExit("Échelle introuvable : aucune mire ChArUco triangulée"
-                             + ("" if s_ar is not None else " et pas de poses AR"))
+    echelle_sure = True          # False : échelle provisoire, que le plan coté doit fixer
+    cotes_echelle = None
+    pc = cfg.get("plan", {})
+    if s is None and ec["source"] in ("auto", "ar") and s_ar is not None:
         s, scale_resid, scale_method = s_ar, 0.0, "poses AR"
         warnings.append("Échelle tirée des poses AR de l'app (sans mire) : précision de l'ordre de 1 à 2 %.")
         log(f"échelle par les poses AR : {s:.4f}")
+    elif s is None:
+        if ec["source"] in ("mires", "ar"):
+            raise SystemExit("Échelle introuvable : " + ("aucune mire ChArUco triangulée" if ec["source"] == "mires"
+                                                         else "pas de poses AR"))
+        # sans mire ni app (photos d'appareil, vidéo de drone) : cotes connues, sinon plan coté
+        s0 = esm.normaliser(rec, cams)
+        A0, tr0, dims0, _ = room_frame(rec, cams, cap, s0, cfg)
+        f0 = Frame(s0, A0, tr0)
+        facteurs, cotes_echelle = esm.mesurer_cotes(ec.get("cotes") or [], cap, cams, f0, dims0, log)
+        scale_resid = 0.0
+        if facteurs:
+            s = s0 * float(np.median(facteurs))
+            scale_method = f"cotes connues ({len(facteurs)})"
+            if len(facteurs) > 1:
+                scale_resid = float(np.std(facteurs) / np.mean(facteurs) * 100)
+            log(f"échelle par {len(facteurs)} cote(s) connue(s) : {s:.4f}, dispersion {scale_resid:.2f} %")
+        elif pc.get("fichier"):
+            # échelle provisoire (photos supposées prises debout), seulement pour amorcer le calage du
+            # plan coté qui fixe l'échelle ; s'il n'y arrive pas, le traitement s'arrête
+            k, _ = esm.estimer_par_hauteur(cams, f0, 1.55)
+            s, echelle_sure = s0 * (k or 1.0), False
+            scale_method = "provisoire (avant plan coté)"
+            log("échelle provisoire : le plan coté va la fixer")
+        else:
+            raise SystemExit("Échelle introuvable : ni mire ChArUco, ni poses AR de l'app, ni cote connue, ni plan "
+                             "coté. Ajouter une cote connue (application bureau : « Cote connue sur une photo… », "
+                             "ou [[echelle.cotes]] dans vcap.toml) ou un plan coté.")
     else:
         log(f"échelle {s:.4f}, résidu {scale_resid:.2f} %, {n_corners} coins")
     scale_ar_diff = None
@@ -844,7 +1020,9 @@ def build(cap_dir, out_path, cfg, work=None):
     # plan coté (facultatif, vcap ≥ 0.9.0) : lu en traits, calé automatiquement sur le scan
     # (surfaces verticales du nuage SfM vues de dessus) ; s'il fait foi, l'échelle de la capture
     # est recalée sur lui AVANT tout export (paquet Blender, modèle propre Depence)
-    pc = cfg.get("plan", {})
+    if not echelle_sure:
+        # échelle provisoire : le calage du plan cherche l'échelle sur une plage large et la recale
+        pc = dict(pc, ecart_max_pct=max(pc.get("ecart_max_pct", 5.0), ec.get("plan_ecart_estimee_pct", 35.0)))
     plan_info, plan_lu, plan_p = None, None, None
     if pc.get("fichier"):
         try:
@@ -874,9 +1052,10 @@ def build(cap_dir, out_path, cfg, work=None):
                 plan_lu = None
             else:
                 log(f"plan : la capture diffère de {gap:+.2f} % du plan")
-                if pc["recaler_echelle"] and abs(gap) <= pc["ecart_max_pct"]:
+                if (pc["recaler_echelle"] or not echelle_sure) and abs(gap) <= pc["ecart_max_pct"]:
                     s /= plan_p[1]
-                    scale_method += " recalée sur le plan coté"
+                    scale_method = ("plan coté" if not echelle_sure else scale_method + " recalée sur le plan coté")
+                    echelle_sure = True
                     plan_info["echelle_recalee"] = True
                     A, t, dims, geo_q = room_frame(rec, cams, cap, s, cfg)
                     plan_p, st = planm.caler(plan_lu, nuage(s, A, t), pc, init=None, echelle_libre=False, log=log)
@@ -888,6 +1067,9 @@ def build(cap_dir, out_path, cfg, work=None):
                 plan_info["etat"] = "calé"
                 plan_info["correction"] = dict(rotation_deg=round(math.degrees(plan_p[0]) % 360, 3),
                                                echelle=round(float(plan_p[1]), 5))
+    if not echelle_sure:
+        raise SystemExit("Échelle introuvable : le plan coté n'a pas pu être calé sur le scan (sans mire ni cote, "
+                         "c'est lui qui devait donner l'échelle). Ajouter une cote connue ou vérifier le plan.")
     frame = Frame(s, A, t)
     W, H, D = dims["width"], dims["height"], dims["depth"]
     log(f"salle W={W:.3f} H={H:.3f} D={D:.3f} m")
@@ -1167,7 +1349,7 @@ def build(cap_dir, out_path, cfg, work=None):
         color_gain_bgr=gain.round(4).tolist(), textures=tex_quality,
         geometry=geo_q, detailed_model=detail_q, checks=checks, warnings=warnings, ar=ar_q, zones=zone_stats, pieces=pieces_q, processing_s=round(time.time() - t0, 1),
         app_vigilance=vigilance_app(cap),
-        status="ok" if scale_resid <= ec["residu_max_pct"] and not warnings else "à vérifier",
+        status="ok" if scale_resid <= ec["residu_max_pct"] and not warnings and echelle_sure else "à vérifier",
     )
     manifest = dict(
         format="vcap", version=FORMAT_VERSION, format_version=FORMAT_VERSION,
@@ -1180,7 +1362,10 @@ def build(cap_dir, out_path, cfg, work=None):
         led_wall=cap.get("led_wall", cfg["lieu"]["mur_led"]) if led_mode else None,
         content="mur_led" if led_mode else "lieu",
         band_depth=band,
-        scale=dict(method=scale_method, residual_pct=round(scale_resid, 3)),
+        scale=dict(method=scale_method, residual_pct=round(scale_resid, 3), sure=echelle_sure,
+                   cotes=cotes_echelle,
+                   # passage COLMAP -> salle (salle = A @ (s * p) + t) : banc de mesure, débogage
+                   repere=dict(s=float(s), A=np.asarray(A).round(9).tolist(), t=np.asarray(t).round(6).tolist())),
         zones=zones,
         rigging=rigging,
         cotes=cotes,

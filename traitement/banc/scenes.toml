@@ -1,0 +1,77 @@
+# Scènes du banc de mesure (banc/banc.py). Toutes les versions du moteur sont notées sur les
+# mêmes scènes ; banc/reference.json garde la note de la dernière version acceptée.
+#
+# type = "synthese" : salle rendue dans Blender (tests/synth_venue.py), vérité exacte ;
+#        source = dossier de rendu partagé entre scènes, env = variables de synth_venue.py,
+#        effets = dégradations de banc/degrader.py (led, reflets, sombre, flou).
+# type = "eth3d" : vraie salle photographiée et scannée au laser (ETH3D, www.eth3d.net,
+#        licence CC BY-NC-SA 4.0, usage de recherche/évaluation), photos DSLR.
+# mode = "app"  : capture de l'app (capture.json : gravité, poses AR, mires) ;
+#        "vrac" : les photos seules, sans rien d'autre (comme un appareil photo ou un drone).
+# cote = "auto" : une cote connue (distance réelle entre deux points vus sur les photos), tirée
+#        de la vérité terrain, donnée au moteur comme le ferait Arthur avec l'outil « Cote connue ».
+# rapide = true : profil « contrôle rapide » (banc court des PR).
+# court = true  : scène du banc court (lancé sur chaque PR qui touche au moteur).
+
+[[scene]]
+nom = "salle_app"
+description = "salle 6 x 8 m, gradin, régie, pilier : capture de l'app (référence)"
+type = "synthese"
+source = "salle"
+env = { SYNTH_VOLUMES = "1" }
+mode = "app"
+court = true
+
+[[scene]]
+nom = "salle_difficile"
+description = "même salle : écran LED allumé, sol brillant, 30 % de photos sombres, 20 % bougées"
+type = "synthese"
+source = "salle"
+env = { SYNTH_VOLUMES = "1" }
+effets = ["led", "reflets", "sombre", "flou"]
+mode = "app"
+cote = "auto"     # les photos bougées font perdre les mires : une cote connue en secours
+court = true
+
+[[scene]]
+nom = "salle_unie"
+description = "murs et plafond peints unis (presque sans texture)"
+type = "synthese"
+source = "salle_uni"
+env = { SYNTH_VOLUMES = "1", SYNTH_UNI = "1" }
+mode = "app"
+
+[[scene]]
+nom = "salle_sans_app"
+description = "photos seules, ni gravité, ni AR, mires ignorées ; une cote connue pour l'échelle"
+type = "synthese"
+source = "salle"
+env = { SYNTH_VOLUMES = "1" }
+mode = "vrac"
+cote = "auto"
+court = true
+
+[[scene]]
+nom = "eth3d_office"
+description = "ETH3D office : bureau, murs blancs, peu de texture (26 photos)"
+type = "eth3d"
+source = "office"
+mode = "vrac"
+cote = "auto"
+
+[[scene]]
+nom = "eth3d_kicker"
+description = "ETH3D kicker : salle avec baby-foot et mobilier (31 photos)"
+type = "eth3d"
+source = "kicker"
+mode = "vrac"
+cote = "auto"
+court = true
+
+[[scene]]
+nom = "eth3d_terrains"
+description = "ETH3D terrains : pièce avec maquettes sur tables (42 photos)"
+type = "eth3d"
+source = "terrains"
+mode = "vrac"
+cote = "auto"

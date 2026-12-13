@@ -1,0 +1,139 @@
+# Banc de mesure de la qualité des scans (traitement/banc/) : le moteur vcap est noté sur les mêmes
+# scènes (salles de synthèse, dont une « difficile », et vraies salles ETH3D avec scan laser),
+# puis comparé à traitement/banc/reference.json. Le banc ÉCHOUE si la qualité baisse au-delà de
+# traitement/banc/tolerances.toml : une version moins bonne ne peut donc pas être fusionnée.
+# Sur chaque push qui touche au moteur : banc court (scènes « court = true ») au profil du contrôle
+# rapide (environ 1 h), comparé à banc/reference_rapide.json.
+# Chaque lundi et à la demande : toutes les scènes, traitement complet, comparé à banc/reference.json.
+# Tableau dans le résumé du run.
+name: Banc de qualité
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "traitement/vcap/**"
+      - "traitement/banc/**"
+      - "traitement/tests/synth_venue.py"
+      - "traitement/requirements.txt"
+      - ".github/workflows/banc-qualite.yml"
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      scenes:
+        description: "court, tout, ou une liste de scènes séparées par des virgules"
+        default: "tout"
+      profil:
+        description: "complet ou rapide"
+        default: "complet"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: banc-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  banc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    defaults:
+      run:
+        shell: bash
+        working-directory: traitement
+    env:
+      BANC_DONNEES: /home/runner/banc-donnees
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Choix des scènes
+        id: choix
+        run: |
+          S="${{ github.event.inputs.scenes }}"
+          if [ "${{ github.event_name }}" = "schedule" ]; then S=tout; fi
+          P="${{ github.event.inputs.profil }}"
+          if [ "${{ github.event_name }}" = "push" ] || [ "$P" = "rapide" ]; then echo "profil=--rapide" >> "$GITHUB_OUTPUT"; fi
+          if [ -z "$S" ] || [ "$S" = "court" ]; then echo "args=--court" >> "$GITHUB_OUTPUT"; echo "cle=court" >> "$GITHUB_OUTPUT"
+          elif [ "$S" = "tout" ]; then echo "args=" >> "$GITHUB_OUTPUT"; echo "cle=tout" >> "$GITHUB_OUTPUT"
+          else echo "args=--scenes $S" >> "$GITHUB_OUTPUT"; echo "cle=$(echo $S | tr ',' '-')" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Salles de synthèse (cache)
+        id: cache_s
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/banc-donnees/synthese
+          key: banc-synthese-v1-${{ steps.choix.outputs.cle }}-${{ hashFiles('traitement/tests/synth_venue.py', 'traitement/banc/degrader.py', 'traitement/banc/scenes.toml') }}
+
+      - name: Scènes ETH3D (cache)
+        id: cache_e
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/banc-donnees/eth3d
+          key: banc-eth3d-v1-${{ steps.choix.outputs.cle }}
+          restore-keys: banc-eth3d-v1-
+
+      # Blender en module Python (bpy 4.5) exige Python 3.11 : seulement pour rendre les salles
+      - uses: actions/setup-python@v5
+        id: py311
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Dépendances du moteur et du banc
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt scipy rtree
+          nproc; free -g | head -2
+
+      - name: Préparation des scènes (rendu Blender, ETH3D)
+        id: prep
+        run: |
+          if [ "${{ steps.cache_s.outputs.cache-hit }}" != "true" ]; then
+            "${{ steps.py311.outputs.python-path }}" -m venv ~/bpy-venv
+            ~/bpy-venv/bin/pip install -q bpy==4.5.3 "opencv-contrib-python-headless==4.10.0.84"
+            export BANC_BLENDER_PY=~/bpy-venv/bin/python
+          fi
+          export SYNTH_RAPIDE=1 SYNTH_RES=1600x1200
+          python banc/banc.py preparer ${{ steps.choix.outputs.args }}
+          du -sh "$BANC_DONNEES"/* || true
+          if [ -d "$BANC_DONNEES/eth3d" ]; then echo "eth3d=oui" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Sauvegarde des salles de synthèse
+        if: steps.cache_s.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/banc-donnees/synthese
+          key: banc-synthese-v1-${{ steps.choix.outputs.cle }}-${{ hashFiles('traitement/tests/synth_venue.py', 'traitement/banc/degrader.py', 'traitement/banc/scenes.toml') }}
+
+      - name: Sauvegarde des scènes ETH3D
+        if: steps.cache_e.outputs.cache-hit != 'true' && steps.prep.outputs.eth3d == 'oui'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/banc-donnees/eth3d
+          key: banc-eth3d-v1-${{ steps.choix.outputs.cle }}
+
+      - name: Mesure
+        run: python banc/banc.py lancer --sortie ../banc-resultats ${{ steps.choix.outputs.args }} ${{ steps.choix.outputs.profil }}
+
+      - name: Comparaison à la référence
+        run: |
+          echo "----- resultats.json (à recopier dans banc/reference.json, ou reference_rapide.json pour le profil rapide, si la version est acceptée) -----"
+          cat ../banc-resultats/resultats.json
+          echo
+          echo "-----"
+          set +e
+          python banc/banc.py comparer ../banc-resultats/resultats.json --md ../banc-resultats/resume.md
+          code=$?
+          cat ../banc-resultats/resume.md >> "$GITHUB_STEP_SUMMARY"
+          exit $code
+
+      - name: Journaux du moteur en cas d'échec
+        if: failure()
+        run: |
+          for j in ../banc-resultats/*/journal.txt; do echo "===== $j"; tail -60 "$j"; done

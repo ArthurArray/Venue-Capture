@@ -7,11 +7,11 @@ bureau dans `traitement/venuecapture/packaging_info.py` (`APP_VERSION`)
 
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
-| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.13.0 (bilan des pièces et passages ; 0.12.0 = sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
+| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.14.0 (photos en vrac, vidéos, échelle sans mire, banc de mesure ; 0.13.0 = bilan des pièces et passages ; 0.12.0 = sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
 | Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, plan_lignes.json, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M2 rév. A (8 mires : n° 1-6 A3 carré 50 mm, n° 7-8 A4 carré 35 mm) | moteur ≥ 0.8.2 ; n° 1-2 = mires A3 de M1 rév. A ; M1 A4 retirée |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.12.0 | embarque le moteur vcap 0.13.0 ; aperçu en direct (app iPhone ≥ 0.12.0, couverture vérifiée avec l'app ≥ 0.15.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.13.0 | embarque le moteur vcap 0.14.0 ; cote connue pointée sur une photo ; aperçu en direct (app iPhone ≥ 0.12.0, couverture vérifiée avec l'app ≥ 0.15.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
 
 Règle : toute modification du code du traitement (`traitement/vcap/`, `traitement/venuecapture/`,
 `traitement/packaging/`, `requirements*.txt`) monte la version de l'application bureau, et celle
@@ -19,6 +19,51 @@ du moteur si `traitement/vcap/` change ; ajouter ici, en haut, un titre qui cite
 numéros, par ex. `## bureau 0.6.5 · vcap 0.8.5 — <date>`. La CI refuse sinon (voir CLAUDE.md).
 Mettre à jour le tableau ci-dessus si une compatibilité change.
 
+## bureau 0.13.0 · vcap 0.14.0 — 2026-12-13
+
+Améliorer les scans sans iPhone (demande d'Arthur) : photos d'appareil en vrac, vidéo de drone,
+échelle sans mire, photos difficiles, et un banc de mesure qui note chaque version. Photos
+trouvées sur internet écartées (Arthur : jamais à la précision voulue) : l'échelle n'est jamais
+devinée.
+- **Mode vrac** (`dossier.py`) : un dossier de photos et/ou vidéos sans rangement (appareil
+  photo, drone) est accepté ; sans photo maîtresse, paquet « lieu entier » (aussi en mode
+  dossiers, qui l'exigeait).
+- **Vidéos** (`video.py`, `[video]`) : images gardées tous les 6 % de déplacement (flux optique),
+  la plus nette des candidates, images bougées écartées ; une caméra par vidéo (`groupe_camera`,
+  extraction COLMAP par lots, aussi avec colmap.exe CUDA : `--ImageReader.image_list_path`).
+- **Verticale sans IMU ni photo maîtresse** (`echelle_sans_mire.py`) : haut moyen des photos puis
+  plan du sol (avant : arrêt « impossible de trouver la verticale »).
+- **Échelle sans mire ni app** : cotes connues `[[echelle.cotes]]` (points triangulés sur 2 photos
+  ou plus, ou posés au sol sur une seule ; ou une dimension du lieu), sinon plan coté (échelle
+  cherchée sur ±35 %), sinon arrêt « Échelle introuvable » (comme avant). Manifeste :
+  `scale.sure`, `scale.cotes`, `scale.repere` (passage COLMAP -> salle). `source = "cotes"` ignore
+  mires et poses AR.
+- **Photos difficiles** (`preparer_sfm`) : pour l'alignement seulement, photos sombres éclaircies
+  (CLAHE) et zones brûlées (écran LED, projecteurs, reflets) masquées (`[alignement]`
+  `eclaircir_sombres`, `masquer_saturees`).
+- Application bureau : bouton « Cote connue sur une photo… » (deux points au sol pointés à la
+  loupe, distance réelle, ajoutés au `vcap.toml` du dossier de capture).
+- **Banc de mesure** (`banc/`, workflow « Banc de qualité ») : scènes de synthèse (app, difficile,
+  murs unis, photos seules) et ETH3D (office, kicker, terrains) ; notes : photos alignées, échelle,
+  poses, précision / complétude / F-score à 2, 5, 10 cm ; échec si baisse au-delà de
+  `banc/tolerances.toml` par rapport à `banc/reference.json`. Synthèse : `SYNTH_UNI`, `SYNTH_RES`,
+  `SYNTH_RAPIDE` (rendu 10 fois plus rapide, sans débruitage). Dégradations : `banc/degrader.py`.
+- Corrigé grâce au banc : (1) sans poses AR, le contrôle rapide appariait en séquentiel dès
+  60 photos et perdait 26 % des photos : exhaustif jusqu'à 300 photos (`seuil_exhaustif_vrac`) ;
+  (2) sans photo maîtresse (vrac, lieu seul), le plan vertical le plus proche du centre faisait le
+  mur, un gradin coupait la salle (6 x 3,2 m au lieu de 6 x 8) : la paroi la plus éloignée fait le
+  mur, F-score à 5 cm de 24 à 79 sur les photos seules (comme avec l'app).
+- Sans plan horizontal ou vertical dans le nuage clairsemé (murs unis, ETH3D kicker : « Sol ou murs
+  introuvables »), le repère se replie sur le bas du nuage (sol) et ses axes vus de dessus au lieu
+  de s'arrêter ; jusqu'à 20 plans cherchés (10 avant).
+- Référence du banc court (profil rapide, CI 4 cœurs, `banc/reference_rapide.json`) : salle de
+  l'app F-score 79 à 5 cm, échelle −0,12 % ; salle difficile 73 ; photos seules + cote 79, échelle
+  0,0 % ; ETH3D kicker (vraie pièce, 31 photos, murs unis) 97 % des photos, échelle −0,5 % avec une
+  cote, poses 1,3 cm, mais F-score 19 à 5 cm (complétude 11 %) : le point faible à travailler.
+- Essais : `tests/video_test.py` conforme (34 images gardées sur 8 s, aucune floue, 8/8 vues).
+  Salle difficile (profil rapide) : masques des zones brûlées + éclaircissement 120/145 photos
+  alignées, modèle complet (F-score 74 à 5 cm) ; sans eux 101/145 et traitement arrêté (« sol ou
+  murs introuvables »).
 ## bureau 0.12.0 · vcap 0.13.0 — 2026-12-12
 
 Aperçu en direct fidèle à l'iPhone (demande d'Arthur : ne pas faire repasser à un endroit parce

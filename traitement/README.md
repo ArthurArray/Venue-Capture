@@ -1,4 +1,4 @@
-# Venue Capture — traitement (moteur vcap 0.8.4)
+# Venue Capture — traitement (moteur vcap 0.14.0)
 
 Transforme les photos d'un lieu en paquet `.vcap` pour l'add-on Blender LED Wall,
 et en maillage du lieu entier (OBJ, glTF ; FBX via Blender) pour le stage design.
@@ -8,6 +8,42 @@ s'appelle `vcap` et le paquet produit a l'extension `.vcap`, lue par l'add-on Bl
 `python -m venuecapture` est un alias de `python -m vcap`. Jusqu'à la 0.7.0, le moteur s'appelait
 « ledcap » : les anciens paquets `.ledcap`, l'ancien `ledcap.toml` d'un lieu et la variable
 `LEDCAP_GARDER_CONTROLE` restent lus.
+
+## Sans iPhone ni mire : photos d'appareil en vrac, vidéo de drone (0.14.0)
+
+Le moteur accepte maintenant un dossier de **photos et/ou vidéos en vrac** (mode vrac) : appareil
+photo, vidéo de drone (Phantom + GoPro) ou de téléphone. Aucun
+rangement : toutes les photos (.jpg, .heic…) et vidéos (.mp4, .mov…) du dossier et de ses
+sous-dossiers sont lues (sauf les dossiers `plan`, `travail`). Pas de photo maîtresse : paquet
+« lieu entier » (mur LED choisi plus tard, `--photo-maitresse`).
+
+- **Vidéos** : une image gardée à chaque fois que la vue a bougé de 6 % de la largeur, la plus nette
+  des candidates, les images bougées écartées (`[video]`). Une caméra par vidéo (focale et
+  distorsion communes). GoPro : préférer le champ « Moyen » ou « Étroit » ; le très grand angle se
+  corrige moins bien. Essai : `python tests/video_test.py <images>`.
+- **Verticale** sans gravité mesurée ni photo maîtresse : haut moyen des photos, puis plan du sol.
+- **Échelle** sans mire ni app (jamais devinée : sans cote ni plan, le traitement s'arrête) :
+  1. **cote connue** : bouton « Cote connue sur une photo… » de l'application bureau (deux points
+     AU SOL sur une photo, par exemple les coins du terrain de basket, et leur distance réelle),
+     ou à la main dans `vcap.toml` (`[[echelle.cotes]]`, voir `defaults.toml`) : un point vu sur
+     2 photos ou plus est triangulé, n'importe où ; vu sur une seule, il doit être au sol ;
+     `dimension = "largeur"` / `"profondeur"` / `"hauteur"` donne une dimension du lieu ;
+  2. sinon **plan coté** (`[plan]`) : son échelle fait foi, cherchée sur ±35 %.
+- **Photos difficiles**, pour l'alignement seulement (les textures gardent les originales) : photos
+  sombres éclaircies (CLAHE), zones brûlées (écran LED allumé, projecteurs, reflets) masquées
+  (`[alignement] eclaircir_sombres`, `masquer_saturees`).
+
+## Banc de mesure de la qualité (0.14.0)
+
+`banc/` note chaque version du moteur sur les mêmes scènes, avec vérité terrain : salles de
+synthèse (capture de l'app ; « difficile » avec écran LED allumé, sol brillant, 30 % de photos
+sombres, 20 % de photos bougées ; murs unis ; photos seules sans app ni mire) et vraies salles
+ETH3D (photos d'appareil + scan laser). Notes : photos alignées, erreur d'échelle, écart des poses,
+précision, complétude et F-score à 2, 5 et 10 cm (façon ETH3D). Le workflow « Banc de qualité »
+lance le banc court à chaque push qui touche au moteur, le banc complet chaque lundi, et **échoue
+si la qualité baisse** par rapport à `banc/reference.json` au-delà de `banc/tolerances.toml` :
+une version moins bonne ne peut donc pas être fusionnée. Une version meilleure met à jour
+`banc/reference.json` (le run affiche le fichier à recopier). Détails : `banc/LISEZMOI.md`.
 
 ## Lieux complexes : arène, Zénith (0.10.0)
 
