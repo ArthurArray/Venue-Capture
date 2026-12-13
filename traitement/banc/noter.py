@@ -238,6 +238,17 @@ def _etapes(work, man, c, R, t, gt_pts):
             P = _echantillons(m, 600_000, 3)
             out["poisson"] = {k: v for k, v in scores(vers_gt(P), gt_pts).items()
                               if k.startswith(("f_", "precision_5", "completude_5", "points_hors"))}
+            if os.path.exists(pf):   # même maillage, faces loin des points denses retirées
+                sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+                from vcap.dense import pres_des_points
+                V, F = np.asarray(m.vertices), np.asarray(m.faces)
+                Pd = np.asarray(trimesh.load(pf, process=False).vertices, float)
+                for dm in (0.02, 0.04, 0.08):
+                    Fk = F[pres_des_points(V, Pd, dm / s_)[F].all(axis=1)]
+                    if len(Fk):
+                        sc = scores(vers_gt(_echantillons(trimesh.Trimesh(V, Fk, process=False), 400_000, 4)), gt_pts)
+                        out[f"poisson_rogne_{int(dm * 100)}cm"] = {k: sc[k] for k in ("f_2cm", "f_5cm", "precision_5cm_pct",
+                                                                                     "completude_5cm_pct")}
     return out
 
 

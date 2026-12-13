@@ -1009,6 +1009,57 @@ def rogner_loin_des_points(V, F, P, d):
     return F[pres[F].all(axis=1)]
 
 
+def combler_plans(planes, P, md):
+    """Trous des grands plans (mur blanc, plafond uni : la stéréo n'y trouve rien) : sur chaque
+    plan, grille des points denses posés dessus, fermeture morphologique puis remplissage des
+    trous ENTIÈREMENT entourés de surface mesurée. Renvoie (V, F) des carreaux ajoutés."""
+    cel = float(md.get("combler_cellule_m", 0.05))
+    r = max(1, int(round(float(md.get("combler_fermeture_m", 0.3)) / cel)))
+    tol = float(md["plans_tolerance_m"])
+    Vs, Fs, nv = [], [], 0
+    for n, d, a in planes:
+        if a < float(md.get("combler_plan_min_m2", 1.0)):
+            continue
+        n = np.asarray(n, float)
+        sel = np.abs(P @ n - d) < tol
+        if sel.sum() < 200:
+            continue
+        u = np.cross(n, [0, 0, 1.0] if abs(n[2]) < 0.9 else [1.0, 0, 0])
+        u /= np.linalg.norm(u)
+        v = np.cross(n, u)
+        Q = P[sel]
+        q = np.stack([Q @ u, Q @ v], 1)
+        o = q.min(0) - (r + 2) * cel
+        ij = np.floor((q - o) / cel).astype(np.int64)
+        H, W = ij.max(0) + r + 3
+        if H * W > 25_000_000:
+            continue
+        occ = np.zeros((int(W), int(H)), np.uint8)
+        occ[ij[:, 1], ij[:, 0]] = 1
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+        ferme = cv2.morphologyEx(occ, cv2.MORPH_CLOSE, k)
+        # trous fermés : ce qui n'est pas relié au bord de la grille par des cellules vides
+        dehors = (1 - ferme).astype(np.uint8)
+        masque = np.zeros((dehors.shape[0] + 2, dehors.shape[1] + 2), np.uint8)
+        cv2.floodFill(dehors, masque, (0, 0), 2)
+        plein = (dehors != 2)
+        neuf = plein & (cv2.dilate(occ, np.ones((3, 3), np.uint8)) == 0)
+        yy, xx = np.nonzero(neuf)
+        if not len(xx):
+            continue
+        c0 = o[None] + np.stack([xx, yy], 1) * cel
+        coins = [c0, c0 + [cel, 0], c0 + [cel, cel], c0 + [0, cel]]
+        m = len(xx)
+        Vp = np.concatenate([c[:, :1] * u + c[:, 1:] * v + d * n for c in coins])
+        i = np.arange(m) + nv
+        Fs.append(np.concatenate([np.stack([i, i + m, i + 2 * m], 1), np.stack([i, i + 2 * m, i + 3 * m], 1)]))
+        Vs.append(Vp)
+        nv += 4 * m
+    if not Vs:
+        return np.zeros((0, 3)), np.zeros((0, 3), np.int64)
+    return np.concatenate(Vs), np.concatenate(Fs)
+
+
 def clean_mesh(V, F, box_lo, box_hi, min_part):
     """Garde les faces dans la boîte de la salle (+ marge) et les morceaux assez grands."""
     inside = np.all((V >= box_lo) & (V <= box_hi), axis=1)
@@ -1489,6 +1540,7 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
         pres = pres_des_points(V, frame.to_room(P_dense), rg)
     Fp = F if pres is None else F[pres[F].all(axis=1)]
     sur_plan = np.zeros(len(V), bool)
+    planes = []
     if md["redresser_plans"] and len(Fp):
         planes = find_planes(V, Fp, md if boite_sure else dict(md, plans_redresser_axes_deg=0.0),
                              np.random.default_rng(0))
@@ -1508,6 +1560,20 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
         stats["rognage_points_pct"] = round(100 * (n0 - len(F)) / max(n0, 1), 1)
         _log(f"maillage : {stats['rognage_points_pct']} % des faces retirées, à plus de {rg * 100:.0f} cm "
              "des points denses et hors des plans")
+    # trous des grands plans entourés de surface mesurée (murs blancs) : comblés à plat (vcap 0.15.0)
+    if md.get("combler_plans") and md["redresser_plans"] and P_dense is not None and planes:
+        Pr = frame.to_room(P_dense[:: max(1, len(P_dense) // 2_000_000)])
+        Vc, Fc = combler_plans(planes, Pr, md)
+        if len(Fc):
+            if pres is not None:   # pas sur les faces déjà là (Poisson a parfois bouché le trou)
+                Fc = Fc[~pres_des_points(Vc, V[np.unique(F)], float(md.get("combler_cellule_m", 0.05)))[Fc].all(1)]
+            if len(Fc):
+                aire = float(np.linalg.norm(np.cross(Vc[Fc[:, 1]] - Vc[Fc[:, 0]], Vc[Fc[:, 2]] - Vc[Fc[:, 0]]),
+                                            axis=1).sum() / 2)
+                F = np.concatenate([F, Fc + len(V)])
+                V = np.concatenate([V, Vc])
+                stats["plans_combles_m2"] = round(aire, 2)
+                _log(f"maillage : {aire:.1f} m² de trous comblés sur les grands plans")
     # simplification après redressement : les zones planes se réduisent à peu de faces
     if fmax and len(F) > fmax:
         V, F = simplify(frame.to_colmap(V), F, fmax / len(F), work)
