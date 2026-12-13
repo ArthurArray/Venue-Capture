@@ -56,6 +56,10 @@ devinée.
 - Sans plan horizontal ou vertical dans le nuage clairsemé (murs unis, ETH3D kicker : « Sol ou murs
   introuvables »), le repère se replie sur le bas du nuage (sol) et ses axes vus de dessus au lieu
   de s'arrêter ; jusqu'à 20 plans cherchés (10 avant).
+- Référence du banc court (profil rapide, CI 4 cœurs, `banc/reference_rapide.json`) : salle de
+  l'app F-score 79 à 5 cm, échelle −0,12 % ; salle difficile 73 ; photos seules + cote 79, échelle
+  0,0 % ; ETH3D kicker (vraie pièce, 31 photos, murs unis) 97 % des photos, échelle −0,5 % avec une
+  cote, poses 1,3 cm, mais F-score 19 à 5 cm (complétude 11 %) : le point faible à travailler.
 - Essais : `tests/video_test.py` conforme (34 images gardées sur 8 s, aucune floue, 8/8 vues).
   Salle difficile (profil rapide) : masques des zones brûlées + éclaircissement 120/145 photos
   alignées, modèle complet (F-score 74 à 5 cm) ; sans eux 101/145 et traitement arrêté (« sol ou

@@ -125,6 +125,7 @@ jobs:
         run: |
           echo "----- resultats.json (à recopier dans banc/reference.json, ou reference_rapide.json pour le profil rapide, si la version est acceptée) -----"
           cat ../banc-resultats/resultats.json
+          echo
           echo "-----"
           set +e
           python banc/banc.py comparer ../banc-resultats/resultats.json --md ../banc-resultats/resume.md
