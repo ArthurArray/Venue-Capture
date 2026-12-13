@@ -282,6 +282,30 @@ def sgbm_depth(dense_dir, ca, cb, zr, md, cache):
     except cv2.error:
         return np.zeros((ca.h, ca.w), np.float32)
     ok = (disp > dmin + 0.5) & valid_a
+    # murs unis : là où la pleine résolution ne trouve rien, la même paire en plus petit (fenêtre
+    # de corrélation 2 ou 4 fois plus large) trouve souvent ; la fusion exige toujours une vue
+    # qui confirme (vcap 0.15.0)
+    hh, ww = ra.shape[:2]
+    for e in md.get("sgbm_echelles_secours", []) or []:
+        e = float(e)
+        w2, h2 = int(ww * e), int(hh * e)
+        dmin2 = int(dmin * e)
+        nd2 = max(16, int(np.ceil(nd * e / 16.0)) * 16)
+        if w2 < 64 or dmin2 + nd2 >= w2 - bs:
+            continue
+        sg2 = cv2.StereoSGBM_create(minDisparity=dmin2, numDisparities=nd2, blockSize=bs,
+                                    P1=8 * 3 * bs * bs, P2=32 * 3 * bs * bs, disp12MaxDiff=1,
+                                    uniquenessRatio=10, speckleWindowSize=int(100 * e * e) + 10,
+                                    speckleRange=2, mode=cv2.STEREO_SGBM_MODE_SGBM_3WAY)
+        try:
+            d2 = sg2.compute(np.ascontiguousarray(cv2.resize(ra, (w2, h2), interpolation=cv2.INTER_AREA)),
+                             np.ascontiguousarray(cv2.resize(rb, (w2, h2), interpolation=cv2.INTER_AREA)))
+        except cv2.error:
+            continue
+        d2 = cv2.resize(d2.astype(np.float32) / 16 / e, (ww, hh), interpolation=cv2.INTER_NEAREST)
+        trou = ~ok & valid_a & (d2 > dmin + 0.5)
+        disp = np.where(trou, d2, disp)
+        ok = ok | trou
     if flip:
         disp, ok = disp[:, ::-1], ok[:, ::-1]
     if vertical:
@@ -1403,14 +1427,24 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
     W_, H_, D_ = dims["width"], dims["height"], dims["depth"]
     mg = md["marge_salle_m"]
     boite_sure = getattr(frame, "boite_sure", True)
-    if boite_sure:
-        lo = np.array([-W_ / 2 - mg, -mg, -mg])
-        hi = np.array([W_ / 2 + mg, D_ + mg, H_ + mg])
-    else:
-        # repère de repli (ni sol ni mur plan dans le nuage clairsemé) : la boîte de la salle est
-        # incertaine, la découpe y retirerait de vraies surfaces (ETH3D terrains : 70 % -> 3 %)
+    lo = np.array([-W_ / 2 - mg, -mg, -mg])
+    hi = np.array([W_ / 2 + mg, D_ + mg, H_ + mg])
+    if P_dense is not None and len(P_dense):
+        # la boîte vient du nuage clairsemé : si elle laisse dehors trop de points denses, elle est
+        # fausse (salle unie : profondeur 1,5 m au lieu de 8 ; ETH3D terrains : 33 × 1,4 m)
+        Pr = frame.to_room(P_dense[:: max(1, len(P_dense) // 200_000)])
+        dedans = float(np.all((Pr >= lo) & (Pr <= hi), axis=1).mean() * 100)
+        stats["points_dans_boite_pct"] = round(dedans, 1)
+        if dedans < float(md.get("boite_points_min_pct", 95.0)):
+            boite_sure = False
+            _log(f"maillage : la boîte de la salle ne contient que {dedans:.0f} % des points denses : "
+                 "pas de découpe à la boîte")
+    if not boite_sure:
+        # repère de repli (ni sol ni mur plan dans le nuage clairsemé) ou boîte fausse : la découpe
+        # y retirerait de vraies surfaces (ETH3D terrains : complétude 70 % -> 3 %)
         lo, hi = V.min(0) - 1, V.max(0) + 1
-        _log("maillage : repère de repli, pas de découpe à la boîte de la salle")
+        if not getattr(frame, "boite_sure", True):
+            _log("maillage : repère de repli, pas de découpe à la boîte de la salle")
     V, F = clean_mesh(V, F, lo, hi, md["morceau_min_m2"])
     _log(f"maillage : {len(F)} faces après nettoyage")
     av.etape("texture")

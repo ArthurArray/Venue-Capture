@@ -205,6 +205,9 @@ base_axe_max = 0.55
 paires_par_photo = 4
 disparites_max = 256
 sgbm_bloc = 5
+# Murs unis : là où la stéréo pleine résolution échoue, la même paire réduite (× 0,5 puis × 0,25)
+# comble les trous ; [] = jamais.
+sgbm_echelles_secours = [0.5, 0.25]
 # Fusion : une profondeur est gardée si au moins N autres vues la confirment à coherence_rel près.
 vues_coherentes_min = 1
 voisins_fusion = 12
@@ -239,6 +242,9 @@ secours_soutien_min = 0.25
 # Nettoyage : marge autour de la salle (m), morceaux isolés plus petits que (m²) supprimés.
 marge_salle_m = 0.3
 morceau_min_m2 = 0.05
+# Pas de découpe à la boîte de la salle si elle contient moins de ce pourcentage des points denses
+# (boîte tirée d'un nuage clairsemé incomplet : elle couperait de vraies surfaces).
+boite_points_min_pct = 95.0
 # Faces dont un sommet est à plus de rognage_points_m des points denses retirées (surfaces
 # inventées par Poisson) ; 0 = jamais.
 rognage_points_m = 0.08
