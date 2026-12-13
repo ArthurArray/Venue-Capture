@@ -1,111 +1,255 @@
 {
- "version": "0.14.0",
- "date": "2026-12-12",
+ "version": "0.15.0",
+ "date": "2026-12-13",
  "profil": "rapide",
  "scenes": {
   "salle_app": {
    "photos": 145,
-   "photos_alignees": 126,
-   "photos_alignees_pct": 86.9,
+   "photos_alignees": 127,
+   "photos_alignees_pct": 87.6,
    "echelle_methode": "charuco",
-   "temps_s": 949.2,
+   "temps_s": 904.7,
    "statut": "à vérifier",
-   "avertissements": 2,
-   "photos_communes": 126,
-   "poses_ecart_median_cm": 0.1,
-   "poses_ecart_90_cm": 0.51,
-   "echelle_erreur_pct": -0.12,
+   "avertissements": 1,
+   "photos_communes": 127,
+   "poses_ecart_median_cm": 0.09,
+   "poses_ecart_90_cm": 0.49,
+   "echelle_erreur_pct": -0.13,
    "faces": 150000,
-   "points_hors_zone_pct": 0.0,
-   "precision_2cm_pct": 81.6,
-   "completude_2cm_pct": 66.4,
-   "f_2cm": 73.2,
-   "precision_5cm_pct": 90.5,
-   "completude_5cm_pct": 70.6,
-   "f_5cm": 79.3,
-   "precision_10cm_pct": 96.2,
-   "completude_10cm_pct": 74.6,
-   "f_10cm": 84.0,
+   "points_hors_zone_pct": 0.4,
+   "precision_2cm_pct": 85.5,
+   "completude_2cm_pct": 81.7,
+   "f_2cm": 83.6,
+   "precision_5cm_pct": 91.4,
+   "completude_5cm_pct": 86.2,
+   "f_5cm": 88.7,
+   "precision_10cm_pct": 94.0,
+   "completude_10cm_pct": 88.4,
+   "f_10cm": 91.1,
    "ecart_median_cm": 0.91,
-   "duree_s": 950
+   "etapes": {
+    "fusion": {
+     "points": 3071272,
+     "f_2cm": 79.0,
+     "precision_5cm_pct": 95.9,
+     "completude_5cm_pct": 82.3,
+     "f_5cm": 88.6,
+     "f_10cm": 91.6
+    },
+    "poisson": {
+     "points_hors_zone_pct": 2.0,
+     "f_2cm": 77.2,
+     "precision_5cm_pct": 84.7,
+     "completude_5cm_pct": 86.0,
+     "f_5cm": 85.4,
+     "f_10cm": 89.7
+    },
+    "poisson_rogne_2cm": {
+     "f_2cm": 80.5,
+     "f_5cm": 88.1,
+     "precision_5cm_pct": 92.8,
+     "completude_5cm_pct": 83.7
+    },
+    "poisson_rogne_4cm": {
+     "f_2cm": 78.4,
+     "f_5cm": 87.3,
+     "precision_5cm_pct": 89.8,
+     "completude_5cm_pct": 84.9
+    },
+    "poisson_rogne_8cm": {
+     "f_2cm": 75.6,
+     "f_5cm": 85.8,
+     "precision_5cm_pct": 85.7,
+     "completude_5cm_pct": 85.9
+    }
+   },
+   "duree_s": 905
   },
   "salle_difficile": {
    "photos": 145,
-   "photos_alignees": 124,
-   "photos_alignees_pct": 85.5,
+   "photos_alignees": 123,
+   "photos_alignees_pct": 84.8,
    "echelle_methode": "cotes connues (1)",
-   "temps_s": 484.4,
+   "temps_s": 458.1,
    "statut": "à vérifier",
-   "avertissements": 3,
-   "photos_communes": 124,
-   "poses_ecart_median_cm": 0.23,
-   "poses_ecart_90_cm": 5.12,
-   "echelle_erreur_pct": 0.04,
-   "faces": 150000,
-   "points_hors_zone_pct": 0.1,
-   "precision_2cm_pct": 78.8,
-   "completude_2cm_pct": 56.5,
-   "f_2cm": 65.8,
-   "precision_5cm_pct": 89.8,
-   "completude_5cm_pct": 61.1,
-   "f_5cm": 72.8,
-   "precision_10cm_pct": 95.7,
-   "completude_10cm_pct": 64.6,
-   "f_10cm": 77.1,
-   "ecart_median_cm": 1.1,
-   "duree_s": 485
+   "avertissements": 2,
+   "photos_communes": 123,
+   "poses_ecart_median_cm": 0.22,
+   "poses_ecart_90_cm": 5.09,
+   "echelle_erreur_pct": 0.02,
+   "faces": 149999,
+   "points_hors_zone_pct": 0.4,
+   "precision_2cm_pct": 80.1,
+   "completude_2cm_pct": 71.8,
+   "f_2cm": 75.7,
+   "precision_5cm_pct": 89.9,
+   "completude_5cm_pct": 79.1,
+   "f_5cm": 84.2,
+   "precision_10cm_pct": 93.1,
+   "completude_10cm_pct": 82.1,
+   "f_10cm": 87.2,
+   "ecart_median_cm": 1.11,
+   "etapes": {
+    "fusion": {
+     "points": 2998454,
+     "f_2cm": 70.5,
+     "precision_5cm_pct": 96.2,
+     "completude_5cm_pct": 73.7,
+     "f_5cm": 83.5,
+     "f_10cm": 87.4
+    },
+    "poisson": {
+     "points_hors_zone_pct": 10.7,
+     "f_2cm": 69.9,
+     "precision_5cm_pct": 82.2,
+     "completude_5cm_pct": 77.4,
+     "f_5cm": 79.7,
+     "f_10cm": 85.1
+    },
+    "poisson_rogne_2cm": {
+     "f_2cm": 74.2,
+     "f_5cm": 83.3,
+     "precision_5cm_pct": 93.0,
+     "completude_5cm_pct": 75.4
+    },
+    "poisson_rogne_4cm": {
+     "f_2cm": 71.8,
+     "f_5cm": 82.5,
+     "precision_5cm_pct": 89.7,
+     "completude_5cm_pct": 76.5
+    },
+    "poisson_rogne_8cm": {
+     "f_2cm": 68.7,
+     "f_5cm": 80.6,
+     "precision_5cm_pct": 84.3,
+     "completude_5cm_pct": 77.2
+    }
+   },
+   "duree_s": 458
   },
   "salle_sans_app": {
    "photos": 145,
-   "photos_alignees": 125,
-   "photos_alignees_pct": 86.2,
+   "photos_alignees": 127,
+   "photos_alignees_pct": 87.6,
    "echelle_methode": "cotes connues (1)",
-   "temps_s": 964.4,
+   "temps_s": 913.7,
    "statut": "à vérifier",
-   "avertissements": 2,
-   "photos_communes": 125,
-   "poses_ecart_median_cm": 0.09,
-   "poses_ecart_90_cm": 0.5,
-   "echelle_erreur_pct": -0.0,
+   "avertissements": 1,
+   "photos_communes": 127,
+   "poses_ecart_median_cm": 0.1,
+   "poses_ecart_90_cm": 0.51,
+   "echelle_erreur_pct": 0.0,
    "faces": 149999,
-   "points_hors_zone_pct": 0.0,
-   "precision_2cm_pct": 81.5,
-   "completude_2cm_pct": 66.1,
-   "f_2cm": 73.0,
-   "precision_5cm_pct": 90.0,
-   "completude_5cm_pct": 70.0,
-   "f_5cm": 78.7,
-   "precision_10cm_pct": 95.7,
-   "completude_10cm_pct": 73.7,
-   "f_10cm": 83.3,
-   "ecart_median_cm": 0.87,
-   "duree_s": 965
+   "points_hors_zone_pct": 0.5,
+   "precision_2cm_pct": 85.3,
+   "completude_2cm_pct": 82.0,
+   "f_2cm": 83.6,
+   "precision_5cm_pct": 91.5,
+   "completude_5cm_pct": 86.2,
+   "f_5cm": 88.8,
+   "precision_10cm_pct": 94.1,
+   "completude_10cm_pct": 88.4,
+   "f_10cm": 91.1,
+   "ecart_median_cm": 0.85,
+   "etapes": {
+    "fusion": {
+     "points": 3035861,
+     "f_2cm": 78.9,
+     "precision_5cm_pct": 96.0,
+     "completude_5cm_pct": 82.2,
+     "f_5cm": 88.6,
+     "f_10cm": 91.5
+    },
+    "poisson": {
+     "points_hors_zone_pct": 1.6,
+     "f_2cm": 77.6,
+     "precision_5cm_pct": 85.6,
+     "completude_5cm_pct": 85.7,
+     "f_5cm": 85.6,
+     "f_10cm": 89.8
+    },
+    "poisson_rogne_2cm": {
+     "f_2cm": 80.3,
+     "f_5cm": 87.9,
+     "precision_5cm_pct": 92.7,
+     "completude_5cm_pct": 83.6
+    },
+    "poisson_rogne_4cm": {
+     "f_2cm": 78.3,
+     "f_5cm": 87.2,
+     "precision_5cm_pct": 89.8,
+     "completude_5cm_pct": 84.8
+    },
+    "poisson_rogne_8cm": {
+     "f_2cm": 75.9,
+     "f_5cm": 86.0,
+     "precision_5cm_pct": 86.3,
+     "completude_5cm_pct": 85.6
+    }
+   },
+   "duree_s": 914
   },
   "eth3d_kicker": {
    "photos": 31,
    "photos_alignees": 30,
    "photos_alignees_pct": 96.8,
    "echelle_methode": "cotes connues (1)",
-   "temps_s": 158.0,
+   "temps_s": 204.1,
    "statut": "à vérifier",
    "avertissements": 5,
    "photos_communes": 30,
-   "poses_ecart_median_cm": 1.28,
-   "poses_ecart_90_cm": 2.29,
-   "echelle_erreur_pct": -0.5,
+   "poses_ecart_median_cm": 1.27,
+   "poses_ecart_90_cm": 3.17,
+   "echelle_erreur_pct": -0.3,
    "faces": 150000,
-   "points_hors_zone_pct": 0.1,
-   "precision_2cm_pct": 29.2,
-   "completude_2cm_pct": 5.9,
-   "f_2cm": 9.8,
-   "precision_5cm_pct": 59.3,
-   "completude_5cm_pct": 11.2,
-   "f_5cm": 18.9,
-   "precision_10cm_pct": 83.9,
-   "completude_10cm_pct": 16.7,
-   "f_10cm": 27.9,
-   "ecart_median_cm": 3.78,
-   "duree_s": 158
+   "points_hors_zone_pct": 4.6,
+   "precision_2cm_pct": 30.4,
+   "completude_2cm_pct": 14.8,
+   "f_2cm": 19.9,
+   "precision_5cm_pct": 61.7,
+   "completude_5cm_pct": 28.3,
+   "f_5cm": 38.8,
+   "precision_10cm_pct": 81.7,
+   "completude_10cm_pct": 38.5,
+   "f_10cm": 52.3,
+   "ecart_median_cm": 3.57,
+   "etapes": {
+    "fusion": {
+     "points": 835211,
+     "f_2cm": 21.6,
+     "precision_5cm_pct": 73.0,
+     "completude_5cm_pct": 28.7,
+     "f_5cm": 41.2,
+     "f_10cm": 56.3
+    },
+    "poisson": {
+     "points_hors_zone_pct": 7.7,
+     "f_2cm": 17.9,
+     "precision_5cm_pct": 46.2,
+     "completude_5cm_pct": 33.2,
+     "f_5cm": 38.7,
+     "f_10cm": 54.9
+    },
+    "poisson_rogne_2cm": {
+     "f_2cm": 18.5,
+     "f_5cm": 38.6,
+     "precision_5cm_pct": 60.1,
+     "completude_5cm_pct": 28.5
+    },
+    "poisson_rogne_4cm": {
+     "f_2cm": 17.9,
+     "f_5cm": 39.0,
+     "precision_5cm_pct": 52.7,
+     "completude_5cm_pct": 30.9
+    },
+    "poisson_rogne_8cm": {
+     "f_2cm": 17.1,
+     "f_5cm": 38.5,
+     "precision_5cm_pct": 46.7,
+     "completude_5cm_pct": 32.7
+    }
+   },
+   "duree_s": 204
   }
  }
 }
