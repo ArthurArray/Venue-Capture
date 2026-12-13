@@ -40,7 +40,8 @@ puis redressé avant l'alignement.
 - **Appariement « ar » avec vidéo** (`ar.py`) : avant, une image sans pose AR était appariée à
   toutes les autres (400 images de drone × tout le scan) ; maintenant ses `recouvrement_sequentiel`
   voisines, et une sur `video_raccord_pas` (6) avec tout le reste ; mode « ar » gardé quand ≥ 80 %
-  des photos de l'iPhone ont une pose. Synthèse : 30 photos iPhone + 40 vues GoPro, 70/70 alignées
+  des photos de l'iPhone ont une pose. Synthèse : capture de l'app (30 photos) + vidéo GoPro fisheye dans drone/ (87 images
+  tirées et redressées), 117/117 alignées
   dans un seul modèle.
 - **Retour du drone en direct** (`venuecapture/drone.py`, bouton « Drone… » de la fenêtre
   d'aperçu) : ffmpeg (imageio-ffmpeg, embarqué) écoute en RTMP `rtmp://<ordinateur>:1935/live/drone`
