@@ -42,7 +42,9 @@ def analyse(script, extra_hidden=()):
 
 # fenêtre de l'aperçu en direct : pywebview (WebKit sur Mac, WebView2 sur Windows)
 VUE = ["venuecapture.vue_apercu", "webview"]
-for pkg in ["webview"] + (["pythonnet", "clr_loader"] if os.name == "nt" else []):
+# retour vidéo du drone en direct (RTMP de DJI Fly) : ffmpeg d'imageio-ffmpeg, programme à part
+VUE.append("venuecapture.drone")
+for pkg in ["webview", "imageio_ffmpeg"] + (["pythonnet", "clr_loader"] if os.name == "nt" else []):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b

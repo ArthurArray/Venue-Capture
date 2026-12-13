@@ -40,6 +40,7 @@ import json
 import os
 import unicodedata
 
+from . import objectif as objm
 from .video import VIDEO_EXT, est_video, extraire as extraire_video
 
 IMG_EXT = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".tif", ".tiff"}
@@ -165,6 +166,109 @@ def _people_mask(src, image_path, dst, margin_pct):
     cv2.imwrite(dst, np.where(people, 0, 255).astype(np.uint8))
 
 
+# sous-dossiers d'une capture de l'app lus comme apports d'autres caméras (drone, GoPro, appareil)
+DOSSIERS_AJOUTS = ("ajouts", "ajout", "drone", "gopro", "videos", "video")
+
+
+def sources_ajouts(cap_dir, cfg):
+    """Dossiers ou fichiers d'autres caméras à joindre au même scan (vcap ≥ 0.15.0) :
+    sous-dossiers ajouts/, drone/… de la capture, et [ajouts] sources (option --ajout)."""
+    out = []
+    if os.path.isdir(cap_dir):
+        for d in sorted(os.listdir(cap_dir)):
+            if os.path.isdir(os.path.join(cap_dir, d)) and _norm(d) in DOSSIERS_AJOUTS:
+                out.append(os.path.join(cap_dir, d))
+    for s in (cfg.get("ajouts") or {}).get("sources") or []:
+        s = os.path.abspath(os.path.expanduser(s))
+        if s not in out:
+            out.append(s)
+    return out
+
+
+def items_ajouts(sources):
+    items = []
+    for s in sources:
+        if os.path.isfile(s):
+            if os.path.splitext(s)[1].lower() in IMG_EXT | VIDEO_EXT:
+                items.append((s, "link", None))
+        elif os.path.isdir(s):
+            items += scan_vrac(s)
+        else:
+            raise SystemExit(f"Apport introuvable : {s}")
+    return items
+
+
+def _spec_mires(cfg, cap=None):
+    from .pipeline import spec_mires
+    return spec_mires(cfg["echelle"], ((cap or {}).get("scale") or {}).get("charuco"))
+
+
+def preparer_items(items, cap_dir, img_out, work, cfg, log=print, debut=0, ajout=False, cap=None):
+    """Photos et vidéos -> entrées de capture (photos préparées, images tirées des vidéos,
+    objectif fisheye redressé). `debut` numérote les noms à la suite d'autres photos."""
+    images = []
+    from . import avancement as av
+    vcfg = cfg.get("video") or {}
+    spec = None
+    for k, (src, role, surface) in enumerate(items):
+        i = debut + k
+        av.progres(k, len(items))
+        tag = role if surface is None else f"{role}_{surface}"
+        if ajout:
+            tag = "ajout"
+        stem = _norm(os.path.splitext(os.path.basename(src))[0]).replace(".", "_")
+        try:
+            rel = os.path.relpath(src, cap_dir)
+        except ValueError:  # autre disque (Windows)
+            rel = src
+        if rel.startswith(".."):
+            rel = src
+        if est_video(src):
+            # images tirées de la vidéo : une caméra commune (groupe), rôle de son dossier
+            pref = f"{i:04d}_{tag}_{stem}"
+            marque = os.path.join(img_out, f".{pref}.fait")
+            if os.path.exists(marque):
+                with open(marque, encoding="utf-8") as f:
+                    fait = json.load(f)
+            else:
+                tirees = extraire_video(src, img_out, pref, vcfg, log)
+                fait = dict(images=tirees, objectif=None)
+                if objm.est_fisheye(src, vcfg.get("objectif", "auto")) and tirees:
+                    if spec is None:
+                        spec = _spec_mires(cfg, cap)
+                    fait["objectif"] = objm.traiter_video([os.path.join(img_out, n) for n, _, _ in tirees],
+                                                          spec, vcfg, work, pref, log)
+                with open(marque, "w", encoding="utf-8") as f:
+                    json.dump(fait, f)
+            if isinstance(fait, list):  # marque d'avant 0.15.0
+                fait = dict(images=fait, objectif=None)
+            obj = fait.get("objectif")
+            for nom, t, _ in fait["images"]:
+                e = dict(file=nom, role="link" if role in ("scale", "hero") else role,
+                         source=rel, video_t=t, groupe_camera=pref)
+                if obj:
+                    e["intrinsics"], e["size"], e["objectif"] = obj["intrinsics"], obj["size"], "fisheye redressé"
+                if surface:
+                    e["surface"] = surface
+                if ajout:
+                    e["ajout"] = True
+                images.append(e)
+            continue
+        name = f"{i:04d}_{tag}_{os.path.splitext(os.path.basename(src))[0]}.jpg"
+        dst = os.path.join(img_out, name)
+        if not os.path.exists(dst):
+            _prepare_image(src, dst)
+        e = dict(file=name, role="link" if role == "scale" else role, source=rel)
+        if role == "scale":
+            e["pass"] = "echelle"
+        if surface:
+            e["surface"] = surface
+        if ajout:
+            e["ajout"] = True
+        images.append(e)
+    return images
+
+
 def load_capture(cap_dir, work, cfg, log=print):
     """Renvoie (dossier d'images préparées, description de capture)."""
     img_out = os.path.join(work, "images")
@@ -190,6 +294,17 @@ def load_capture(cap_dir, work, cfg, log=print):
         if n_masks:
             log(f"personnes masquées sur {n_masks} photo(s)")
         cap["mode"] = "application"
+        ajouts = items_ajouts(sources_ajouts(cap_dir, cfg))
+        if ajouts:
+            # autres caméras (vidéo de drone, GoPro, appareil photo) jointes au scan de l'iPhone :
+            # alignées avec lui, elles prennent son échelle et ses mires
+            log(f"apports d'autres caméras : {len(ajouts)} photo(s) ou vidéo(s)")
+            plus = preparer_items(ajouts, cap_dir, img_out, work, cfg, log, debut=len(cap["images"]),
+                                  ajout=True, cap=cap)
+            n_vid = len({e["groupe_camera"] for e in plus if e.get("groupe_camera")})
+            log(f"apports : {len(plus)} image(s) ajoutée(s) au scan de l'iPhone"
+                + (f", dont {sum(1 for e in plus if e.get('groupe_camera'))} tirées de {n_vid} vidéo(s)" if n_vid else ""))
+            cap["images"] += plus
         return img_out, cap
 
     items, unknown = scan_folders(cap_dir)
@@ -199,46 +314,19 @@ def load_capture(cap_dir, work, cfg, log=print):
         mode = "vrac"
         if items:
             log(f"mode vrac : {len(items)} photo(s) ou vidéo(s) sans rangement par passe")
+    if mode == "dossiers":
+        # sous-dossiers ajouts/, drone/… : apports d'autres caméras (lus en vrac)
+        unknown = [u for u in unknown if _norm(u) not in DOSSIERS_AJOUTS]
+    extra = items_ajouts(sources_ajouts(cap_dir, cfg) if mode == "dossiers"
+                         else [s for s in sources_ajouts(cap_dir, cfg) if not s.startswith(os.path.abspath(cap_dir))])
+    connus = {os.path.abspath(p) for p, _, _ in items}
+    items += [x for x in extra if os.path.abspath(x[0]) not in connus]
     if unknown:
         log("dossiers ignorés (nom non reconnu) :", ", ".join(unknown))
     if not items:
         raise SystemExit("Aucune photo trouvée : ni capture.json, ni dossiers 1_echelle, "
                          "2_photo_maitresse, 3_bandes/..., 4_liaison, ni photos ou vidéos en vrac")
-    images = []
-    from . import avancement as av
-    vcfg = cfg.get("video") or {}
-    for i, (src, role, surface) in enumerate(items):
-        av.progres(i, len(items))
-        tag = role if surface is None else f"{role}_{surface}"
-        stem = _norm(os.path.splitext(os.path.basename(src))[0]).replace(".", "_")
-        if est_video(src):
-            # images tirées de la vidéo : une caméra commune (groupe), rôle de son dossier
-            pref = f"{i:04d}_{tag}_{stem}"
-            marque = os.path.join(img_out, f".{pref}.fait")
-            if os.path.exists(marque):
-                with open(marque, encoding="utf-8") as f:
-                    tirees = json.load(f)
-            else:
-                tirees = extraire_video(src, img_out, pref, vcfg, log)
-                with open(marque, "w", encoding="utf-8") as f:
-                    json.dump(tirees, f)
-            for nom, t, _ in tirees:
-                e = dict(file=nom, role="link" if role in ("scale", "hero") else role,
-                         source=os.path.relpath(src, cap_dir), video_t=t, groupe_camera=pref)
-                if surface:
-                    e["surface"] = surface
-                images.append(e)
-            continue
-        name = f"{i:04d}_{tag}_{os.path.splitext(os.path.basename(src))[0]}.jpg"
-        dst = os.path.join(img_out, name)
-        if not os.path.exists(dst):
-            _prepare_image(src, dst)
-        e = dict(file=name, role="link" if role == "scale" else role, source=os.path.relpath(src, cap_dir))
-        if role == "scale":
-            e["pass"] = "echelle"
-        if surface:
-            e["surface"] = surface
-        images.append(e)
+    images = preparer_items(items, cap_dir, img_out, work, cfg, log)
     counts = {}
     for e in images:
         k = e.get("surface") or e.get("pass") or ("vidéo" if e.get("groupe_camera") else e["role"])

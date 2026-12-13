@@ -7,17 +7,50 @@ bureau dans `traitement/venuecapture/packaging_info.py` (`APP_VERSION`)
 
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
-| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.14.0 (photos en vrac, vidéos, échelle sans mire, banc de mesure ; 0.13.0 = bilan des pièces et passages ; 0.12.0 = sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
+| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.15.0 (vidéo de drone jointe au scan de l'iPhone, GoPro fisheye redressée ; 0.14.0 = photos en vrac, vidéos, échelle sans mire, banc de mesure ; 0.13.0 = bilan des pièces et passages ; 0.12.0 = sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
 | Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, plan_lignes.json, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M2 rév. A (8 mires : n° 1-6 A3 carré 50 mm, n° 7-8 A4 carré 35 mm) | moteur ≥ 0.8.2 ; n° 1-2 = mires A3 de M1 rév. A ; M1 A4 retirée |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.13.0 | embarque le moteur vcap 0.14.0 ; cote connue pointée sur une photo ; aperçu en direct (app iPhone ≥ 0.12.0, couverture vérifiée avec l'app ≥ 0.15.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.14.0 | embarque le moteur vcap 0.15.0 ; vidéos drone jointes au scan ; retour vidéo du drone en direct (DJI Fly en RTMP, ffmpeg embarqué) ; cote connue pointée sur une photo ; aperçu en direct (app iPhone ≥ 0.12.0, couverture vérifiée avec l'app ≥ 0.15.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
 
 Règle : toute modification du code du traitement (`traitement/vcap/`, `traitement/venuecapture/`,
 `traitement/packaging/`, `requirements*.txt`) monte la version de l'application bureau, et celle
 du moteur si `traitement/vcap/` change ; ajouter ici, en haut, un titre qui cite les nouveaux
 numéros, par ex. `## bureau 0.6.5 · vcap 0.8.5 — <date>`. La CI refuse sinon (voir CLAUDE.md).
 Mettre à jour le tableau ci-dessus si une compatibilité change.
+
+## bureau 0.14.0 · vcap 0.15.0 — 2026-12-13
+
+Un même scan avec l'iPhone et la vidéo du drone, et le retour du drone en direct (demande
+d'Arthur). Méthode actuelle : une vidéo de drone ne se traitait qu'en vrac, seule, avec une cote
+connue pour l'échelle, et la GoPro en grand angle était mal corrigée (modèle RADIAL). Nouvelle
+méthode : la vidéo se joint au scan de l'iPhone et en prend l'échelle ; le fisheye est étalonné
+puis redressé avant l'alignement.
+- **Apports d'autres caméras** (`dossier.py`, `[ajouts]`, option `--ajout`, bouton « Vidéos drone /
+  autres caméras » de l'appli bureau) : vidéos et photos des sous-dossiers `drone/`, `ajouts/`,
+  `gopro/`, `videos/` de la capture de l'app ou désignées à part, ajoutées au scan (`ajout: true`).
+  Les intrinsèques ARKit ne s'appliquent plus qu'aux photos de l'iPhone ; extraction par lots avec
+  des paramètres de départ propres à chaque lot (aussi avec colmap.exe CUDA).
+- **Objectif fisheye** (`objectif.py`, `[video] objectif`, défaut `auto` : nom GoPro ou dossier
+  gopro/fisheye/phantom) : auto-étalonnage OPENCV_FISHEYE (focale, centre, k1..k4) sur la vidéo,
+  parti des mires ChArUco si elles couvrent ≥ 60 % du champ ; sinon mires ; sinon profil générique
+  « à vérifier ». Images redressées (champ gardé ≤ 110°), focale connue pour l'alignement.
+  Synthèse (`tests/objectif_test.py`) : auto-étalonnage 0,14 px d'écart au vrai redressement ;
+  mires sur un film d'étalonnage 1,8 px ; mires vues au centre seulement : refusées.
+- **Appariement « ar » avec vidéo** (`ar.py`) : avant, une image sans pose AR était appariée à
+  toutes les autres (400 images de drone × tout le scan) ; maintenant ses `recouvrement_sequentiel`
+  voisines, et une sur `video_raccord_pas` (6) avec tout le reste ; mode « ar » gardé quand ≥ 80 %
+  des photos de l'iPhone ont une pose. Synthèse : 30 photos iPhone + 40 vues GoPro, 70/70 alignées
+  dans un seul modèle.
+- **Retour du drone en direct** (`venuecapture/drone.py`, bouton « Drone… » de la fenêtre
+  d'aperçu) : ffmpeg (imageio-ffmpeg, embarqué) écoute en RTMP `rtmp://<ordinateur>:1935/live/drone`
+  (DJI Fly, Diffusion en direct), ou récepteur vidéo USB (Phantom 2 en analogique). Image en
+  direct, images utiles (même règle que `video.py`, gardées dans `drone/` de l'aperçu), flou,
+  trop sombre, trop rapide (> 30 % de l'image par seconde). Commandes locales seulement (refusées
+  à travers le tunnel). Essai `tests/drone_test.py` conforme.
+- Limites : non essayé sur une vraie vidéo de Phantom ni avec DJI Fly ; le drone n'est pas placé
+  dans la vue 3D de l'aperçu (pas de pose en direct) ; ffmpeg d'imageio-ffmpeg est un programme à
+  part (licence GPL/LGPL de FFmpeg).
 
 ## bureau 0.13.0 · vcap 0.14.0 — 2026-12-13
 

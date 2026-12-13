@@ -54,7 +54,9 @@ jobs:
           python -c "import tkinter, platform; print('Tk', tkinter.TkVersion, platform.machine())"
 
       - name: Vérification depuis les sources
-        run: python -m vcap --verifier
+        run: |
+          python -m vcap --verifier
+          python -c "from venuecapture.drone import ffmpeg_exe; import subprocess; e = ffmpeg_exe(); print(e); subprocess.run([e, '-hide_banner', '-protocols'], check=True, capture_output=True)"
 
       - name: PyInstaller
         run: pyinstaller --noconfirm --clean packaging/venuecapture.spec

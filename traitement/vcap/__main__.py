@@ -45,6 +45,10 @@ def main(argv=None):
     ap.add_argument("--plan-echelle", metavar="x1,y1,x2,y2,metres",
                     help="échelle d'un plan PDF ou image : deux points (pixels, PDF rendu à 200 dpi) et leur "
                          "distance réelle")
+    ap.add_argument("--ajout", action="append", metavar="DOSSIER_OU_VIDEO",
+                    help="autre caméra à joindre au même scan (vidéo de drone ou de GoPro, photos "
+                         "d'appareil) ; répétable. Les sous-dossiers ajouts/, drone/ de la capture sont "
+                         "lus d'office")
     ap.add_argument("--version", action="version", version=f"Venue Capture, moteur vcap {__version__}")
     ap.add_argument("--afficher-reglages", action="store_true", help="affiche les réglages retenus et quitte")
     ap.add_argument("--verifier", action="store_true",
@@ -76,6 +80,9 @@ def main(argv=None):
         return
     if not a.capture:
         ap.error("indiquez le dossier de capture")
+    if a.ajout:
+        import os
+        over["ajouts"] = {"sources": [os.path.abspath(x) for x in a.ajout]}
     if a.bande:
         over["textures"] = {"bande_m": a.bande}
     if a.photo_maitresse:

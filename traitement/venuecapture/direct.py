@@ -437,6 +437,7 @@ class Direct:
         self.fichier_cle = FICHIER_CLE
         self.erreurs = 0
         self.dossier = dossier
+        self.drone = None  # retour vidéo du drone (drone.RecepteurDrone), facultatif
         if dossier:
             os.makedirs(os.path.join(dossier, "photos"), exist_ok=True)
 
@@ -680,6 +681,22 @@ def faire_handler(direct: Direct):
         def do_POST(self):
             u = urlparse(self.path)
             n = int(self.headers.get("Content-Length") or 0)
+            if u.path in ("/api/drone/demarrer", "/api/drone/arreter"):
+                if n:
+                    self.rfile.read(min(n, 4096))
+                if not self._commande_locale():
+                    return self._json({"erreur": "réservé à cet ordinateur"}, 403)
+                from .drone import RecepteurDrone
+                q = parse_qs(u.query)
+                if direct.drone:
+                    direct.drone.arreter()
+                    if u.path.endswith("arreter"):
+                        return self._json({"ok": True})
+                if u.path.endswith("demarrer"):
+                    src = (q.get("source") or ["rtmp"])[0]
+                    direct.drone = RecepteurDrone(direct.dossier, source="usb" if src == "usb" else "rtmp",
+                                                  peripherique=int((q.get("n") or ["0"])[0] or 0)).demarrer()
+                return self._json({"ok": True})
             if u.path in ("/api/nouvelle-cle", "/api/ouvrir-dossier"):
                 if n:
                     self.rfile.read(min(n, 4096))
@@ -726,6 +743,18 @@ def faire_handler(direct: Direct):
                 buf = io.BytesIO()
                 qr_image(info["lien"], 8).save(buf, "PNG")
                 return self._envoyer(200, buf.getvalue(), "image/png")
+            if u.path == "/api/drone":
+                d = direct.drone
+                e = d.etat() if d else {"actif": False, "etat": "arrêté"}
+                port = d.port if d else 1935
+                from .drone import CHEMIN_RTMP
+                e["urls"] = [f"rtmp://{ip}:{port}/{CHEMIN_RTMP}" for _, ip in direct.adresses]
+                return self._json(e)
+            if u.path == "/api/drone/image":
+                d = direct.drone
+                if not d or not d.derniere:
+                    return self._json({"erreur": "aucune image"}, 404)
+                return self._envoyer(200, d.derniere, "image/jpeg")
             sid = (q.get("scene") or [None])[0]
             with direct.lock:
                 s = direct.scene(sid)
@@ -909,6 +938,8 @@ class Serveur:
         return self
 
     def arreter(self):
+        if self.direct.drone:
+            self.direct.drone.arreter()
         if self.direct.tunnel:
             self.direct.tunnel.arreter()
         self.httpd.shutdown()
