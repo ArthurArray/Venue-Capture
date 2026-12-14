@@ -60,6 +60,10 @@ residu_max_pct = 1.0
 vues_min_par_coin = 3
 
 [alignement]
+# Graine aléatoire de l'alignement (RANSAC, reconstruction) : -1 = libre ; ≥ 0 = résultat
+# reproductible d'un passage à l'autre (banc de mesure), au prix d'un alignement bien plus lent
+# (appariement et reconstruction sur un seul fil).
+graine = -1
 # SIMPLE_RADIAL (1 coefficient de distorsion) ou RADIAL (2 coefficients).
 modele_camera = "RADIAL"
 # AUTO : une caméra par objectif/résolution (sûr si l'on change d'objectif)
@@ -203,12 +207,26 @@ angle_axes_max_deg = 35.0
 # Part maximale de la base le long de l'axe de visée (0 = base perpendiculaire, 1 = dans l'axe).
 base_axe_max = 0.55
 paires_par_photo = 4
+# Rectification des paires : alpha = -1 garde la focale des photos (1 = toute l'image visible,
+# mais réduite jusqu'à × 0,25 quand les vues tournent : SGBM y perdait la moitié des pixels).
+rectification_alpha = -1
+# Paire écartée si la rectification change la focale de plus de ce facteur (ou l'inverse).
+rectification_focale_max = 1.6
 disparites_max = 256
 sgbm_bloc = 5
+# SGBM : marge d'unicité (%) et pénalité des sauts de disparité (P2 = sgbm_p2 × 3 × bloc²).
+sgbm_unicite = 10
+sgbm_p2 = 32
+# Murs unis : là où la stéréo pleine résolution échoue, la même paire réduite (× 0,5 puis × 0,25)
+# comble les trous ; [] = jamais.
+sgbm_echelles_secours = [0.5, 0.25]
 # Fusion : une profondeur est gardée si au moins N autres vues la confirment à coherence_rel près.
 vues_coherentes_min = 1
 voisins_fusion = 12
 coherence_rel = 0.015
+# Une profondeur sur laquelle deux paires stéréo de la même photo s'accordent (3 photos) est
+# déjà confirmée, même si les cartes des vues voisines n'ont rien là (murs peu texturés).
+paires_concordantes_confirment = true
 # Taille des cellules de fusion des points (m).
 voxel_m = 0.01
 # Profondeur LiDAR de l'app (mode LiDAR) : utilisée par les moteurs colmap et integre.
@@ -222,6 +240,12 @@ lidar_sans_confirmation = true
 # et rognage des surfaces inventées loin des points (0 = aucun ; 5 à 8 conseillé).
 poisson_profondeur = 11
 poisson_rognage = 7.0
+# Points isolés au-delà de l'étendue du nuage (percentiles poisson_percentile_etendue et
+# 100 - …, + 10 %) écartés avant Poisson ; profondeur montée jusqu'à poisson_profondeur_max pour
+# des cellules d'au plus poisson_cellule_m (0 = profondeur fixe).
+poisson_percentile_etendue = 0.2
+poisson_cellule_m = 0.01
+poisson_profondeur_max = 11
 # Fils de calcul de Poisson : "auto" = 1 seul fil sur processeur ARM (Mac Apple Silicon : la
 # version parallèle de PoissonRecon y a une course de données, « Failed to close loop »),
 # tous les fils ailleurs ; ou un nombre (-1 = tous).
@@ -239,12 +263,26 @@ secours_soutien_min = 0.25
 # Nettoyage : marge autour de la salle (m), morceaux isolés plus petits que (m²) supprimés.
 marge_salle_m = 0.3
 morceau_min_m2 = 0.05
+# Pas de découpe à la boîte de la salle si elle contient moins de ce pourcentage des points denses
+# (boîte tirée d'un nuage clairsemé incomplet : elle couperait de vraies surfaces).
+boite_points_min_pct = 95.0
+# Faces dont un sommet est à plus de rognage_points_m des points denses retirées (surfaces
+# inventées par Poisson) ; 0 = jamais.
+rognage_points_m = 0.03
 # Plans redressés : murs, sol, marches, faces de scène rendus parfaitement plans et nets.
 redresser_plans = true
 plans_max = 30
 plans_tolerance_m = 0.02
 plans_angle_deg = 15.0
 plans_surface_min_m2 = 0.3
+# Trous des grands plans (≥ combler_plan_min_m2) entièrement entourés de surface mesurée (mur
+# blanc, plafond uni) comblés à plat : grille de combler_cellule_m, fermeture de combler_fermeture_m.
+# Désactivé : gain faible (+1 à 2 points sur la salle unie) et instable (salle difficile : 13 à
+# 20 m² comblés selon le passage, précision −4 points).
+combler_plans = false
+combler_plan_min_m2 = 1.0
+combler_cellule_m = 0.05
+combler_fermeture_m = 0.6
 # Un plan à moins de cet angle d'un axe de la salle devient exactement vertical / horizontal.
 plans_redresser_axes_deg = 3.0
 # Nombre maximal de faces de la version pleine (0 = sans limite). La simplification a lieu

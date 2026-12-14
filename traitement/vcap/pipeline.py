@@ -254,6 +254,17 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
     av.etape("appariement")
     mopt = pycolmap.FeatureMatchingOptions()
     mopt.num_threads = threads
+    # graine fixe (banc de mesure) : RANSAC de vérification et reconstruction reproductibles
+    graine = int(al.get("graine", -1))
+    vopt = pycolmap.TwoViewGeometryOptions()
+    if graine >= 0:
+        vopt.ransac.random_seed = graine
+        pycolmap.set_random_seed(graine)
+        # l'apparieur approché de COLMAP sur processeur varie d'un passage à l'autre quand il
+        # tourne sur plusieurs fils (salle difficile : précision 84 à 91 avec le même moteur) ;
+        # sur un seul fil il est identique d'un passage à l'autre (l'apparieur exact l'était
+        # aussi, mais 15 fois plus lent : 3 h 47 pour une salle en CI)
+        mopt.num_threads = 1
 
     def apparier(sur_gpu, sur_cpu):
         nonlocal gpu
@@ -276,7 +287,7 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
         po = pycolmap.ImportedPairingOptions()
         po.match_list_path = pp
         apparier(lambda: cmx.apparier_paires(gpu, db, pp, log, gi),
-                 lambda: pycolmap.match_image_pairs(db, matching_options=mopt, pairing_options=po, device=dev))
+                 lambda: pycolmap.match_image_pairs(db, matching_options=mopt, pairing_options=po, verification_options=vopt, device=dev))
         frames = {p[0] for p in poses.values()}
         if al["raccord_images_semblables"] > 0 and (len(frames) > 1 or len(poses) < n):
             tree = vocab_tree(al["arbre_vocabulaire"])
@@ -286,7 +297,7 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
                 vo.num_images = al["raccord_images_semblables"]
                 apparier(lambda: cmx.apparier_semblables(gpu, db, tree, vo.num_images, log, gi),
                          lambda: pycolmap.match_vocabtree(db, matching_options=mopt, pairing_options=vo,
-                                                          device=dev))
+                                                          verification_options=vopt, device=dev))
                 log(f"raccord entre repères AR : {vo.num_images} images semblables par photo")
     elif mode == "semblables" and vocab_tree(al["arbre_vocabulaire"]):
         # photos sans ordre : chaque photo comparée aux plus semblables (arbre de vocabulaire)
@@ -295,16 +306,16 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
         vo.num_images = max(30, al["raccord_images_semblables"] * 2)
         log(f"appariement par images semblables : {vo.num_images} par photo")
         apparier(lambda: cmx.apparier_semblables(gpu, db, vo.vocab_tree_path, vo.num_images, log, gi),
-                 lambda: pycolmap.match_vocabtree(db, matching_options=mopt, pairing_options=vo, device=dev))
+                 lambda: pycolmap.match_vocabtree(db, matching_options=mopt, pairing_options=vo, verification_options=vopt, device=dev))
     elif mode == "sequential":
         po = pycolmap.SequentialPairingOptions()
         po.overlap = al["recouvrement_sequentiel"]
         po.quadratic_overlap = True
         apparier(lambda: cmx.apparier_sequentiel(gpu, db, po.overlap, True, log, gi),
-                 lambda: pycolmap.match_sequential(db, matching_options=mopt, pairing_options=po, device=dev))
+                 lambda: pycolmap.match_sequential(db, matching_options=mopt, pairing_options=po, verification_options=vopt, device=dev))
     else:
         apparier(lambda: cmx.apparier_exhaustif(gpu, db, log, gi),
-                 lambda: pycolmap.match_exhaustive(db, matching_options=mopt, device=dev))
+                 lambda: pycolmap.match_exhaustive(db, matching_options=mopt, verification_options=vopt, device=dev))
     log("appariement terminé")
     av.etape("alignement")
     vues = [0]
@@ -312,10 +323,14 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
     def suivante():
         vues[0] += 1
         av.progres(vues[0], n_img)
+    iopt = pycolmap.IncrementalPipelineOptions()
+    if graine >= 0:
+        iopt.random_seed = graine
+        iopt.num_threads = 1
     try:
-        recs = pycolmap.incremental_mapping(db, image_dir, sparse, next_image_callback=suivante)
+        recs = pycolmap.incremental_mapping(db, image_dir, sparse, options=iopt, next_image_callback=suivante)
     except TypeError:  # pycolmap sans rappel
-        recs = pycolmap.incremental_mapping(db, image_dir, sparse)
+        recs = pycolmap.incremental_mapping(db, image_dir, sparse, options=iopt)
     rec = max(recs.values(), key=lambda r: r.num_reg_images())
     return rec
 
@@ -1071,6 +1086,7 @@ def build(cap_dir, out_path, cfg, work=None):
         raise SystemExit("Échelle introuvable : le plan coté n'a pas pu être calé sur le scan (sans mire ni cote, "
                          "c'est lui qui devait donner l'échelle). Ajouter une cote connue ou vérifier le plan.")
     frame = Frame(s, A, t)
+    frame.boite_sure = not (geo_q or {}).get("replis")
     W, H, D = dims["width"], dims["height"], dims["depth"]
     log(f"salle W={W:.3f} H={H:.3f} D={D:.3f} m")
 

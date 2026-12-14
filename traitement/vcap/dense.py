@@ -193,6 +193,23 @@ def _scene_depths(urec):
     return out, shared
 
 
+def _rectification_ok(ca, cb, md):
+    """Rectification utilisable : focale rectifiée positive et proche de celle des photos."""
+    R = cb.R @ ca.R.T
+    T = cb.t - R @ ca.t
+    z5 = np.zeros(5)
+    try:
+        _, _, P1, _, _, _, _ = cv2.stereoRectify(ca.K, z5, cb.K, z5, (ca.w, ca.h), R.astype(np.float64),
+                                                 T.reshape(3, 1).astype(np.float64),
+                                                 alpha=float(md.get("rectification_alpha", 1)),
+                                                 flags=cv2.CALIB_ZERO_DISPARITY)
+    except cv2.error:
+        return False
+    k = P1[0, 0] / ca.f
+    lim = float(md.get("rectification_focale_max", 1.6))
+    return 1.0 / lim <= k <= lim
+
+
 def choose_pairs(cams, depths, shared, md):
     """Pour chaque photo, les partenaires de stéréo : axes proches, base latérale,
     angle de triangulation autour de la cible, points communs nombreux."""
@@ -222,6 +239,10 @@ def choose_pairs(cams, depths, shared, md):
             common = len(shared[a] & shared[b])
             if common < 30:
                 continue
+            # rectification dégénérée (rotation forte, épipôle dans l'image) : la focale rectifiée
+            # explose ou change de signe et SGBM ne trouve rien (salle unie : 1 paire sur 3)
+            if not _rectification_ok(ca, cb, md):
+                continue
             cand.append((common * np.exp(-((ang - target) / target) ** 2), b))
         cand.sort(reverse=True)
         pairs += [(a, b) for _, b in cand[:md["paires_par_photo"]]]
@@ -249,7 +270,8 @@ def sgbm_depth(dense_dir, ca, cb, zr, md, cache):
     size = (ca.w, ca.h)
     z5 = np.zeros(5)
     R1, R2, P1, P2, _, _, _ = cv2.stereoRectify(ca.K, z5, cb.K, z5, size, R.astype(np.float64),
-                                                T.reshape(3, 1).astype(np.float64), alpha=1,
+                                                T.reshape(3, 1).astype(np.float64),
+                                                alpha=float(md.get("rectification_alpha", 1)),
                                                 flags=cv2.CALIB_ZERO_DISPARITY)
     vertical = abs(P2[1, 3]) > abs(P2[0, 3])
     m1 = cv2.initUndistortRectifyMap(ca.K, z5, R1, P1, size, cv2.CV_32FC1)
@@ -271,9 +293,10 @@ def sgbm_depth(dense_dir, ca, cb, zr, md, cache):
     nd = int(np.ceil((dmax - dmin) / 16.0)) * 16
     nd = max(16, min(nd, md["disparites_max"]))
     bs = md["sgbm_bloc"]
+    uni, p2 = int(md.get("sgbm_unicite", 10)), int(md.get("sgbm_p2", 32))
     sg = cv2.StereoSGBM_create(minDisparity=int(dmin), numDisparities=nd, blockSize=bs,
-                               P1=8 * 3 * bs * bs, P2=32 * 3 * bs * bs, disp12MaxDiff=1,
-                               uniquenessRatio=10, speckleWindowSize=100, speckleRange=2,
+                               P1=8 * 3 * bs * bs, P2=p2 * 3 * bs * bs, disp12MaxDiff=1,
+                               uniquenessRatio=uni, speckleWindowSize=100, speckleRange=2,
                                mode=cv2.STEREO_SGBM_MODE_SGBM_3WAY)
     if int(dmin) + nd >= ra.shape[1] - bs:  # base trop grande pour cette taille d'image
         return np.zeros((ca.h, ca.w), np.float32)
@@ -282,6 +305,30 @@ def sgbm_depth(dense_dir, ca, cb, zr, md, cache):
     except cv2.error:
         return np.zeros((ca.h, ca.w), np.float32)
     ok = (disp > dmin + 0.5) & valid_a
+    # murs unis : là où la pleine résolution ne trouve rien, la même paire en plus petit (fenêtre
+    # de corrélation 2 ou 4 fois plus large) trouve souvent ; la fusion exige toujours une vue
+    # qui confirme (vcap 0.15.0)
+    hh, ww = ra.shape[:2]
+    for e in md.get("sgbm_echelles_secours", []) or []:
+        e = float(e)
+        w2, h2 = int(ww * e), int(hh * e)
+        dmin2 = int(dmin * e)
+        nd2 = max(16, int(np.ceil(nd * e / 16.0)) * 16)
+        if w2 < 64 or dmin2 + nd2 >= w2 - bs:
+            continue
+        sg2 = cv2.StereoSGBM_create(minDisparity=dmin2, numDisparities=nd2, blockSize=bs,
+                                    P1=8 * 3 * bs * bs, P2=p2 * 3 * bs * bs, disp12MaxDiff=1,
+                                    uniquenessRatio=uni, speckleWindowSize=int(100 * e * e) + 10,
+                                    speckleRange=2, mode=cv2.STEREO_SGBM_MODE_SGBM_3WAY)
+        try:
+            d2 = sg2.compute(np.ascontiguousarray(cv2.resize(ra, (w2, h2), interpolation=cv2.INTER_AREA)),
+                             np.ascontiguousarray(cv2.resize(rb, (w2, h2), interpolation=cv2.INTER_AREA)))
+        except cv2.error:
+            continue
+        d2 = cv2.resize(d2.astype(np.float32) / 16 / e, (ww, hh), interpolation=cv2.INTER_NEAREST)
+        trou = ~ok & valid_a & (d2 > dmin + 0.5)
+        disp = np.where(trou, d2, disp)
+        ok = ok | trou
     if flip:
         disp, ok = disp[:, ::-1], ok[:, ::-1]
     if vertical:
@@ -320,6 +367,7 @@ def integrated_depths(dense_dir, urec, cams, md, mask_dir):
     pairs = choose_pairs(small, depths, shared, md)
     _log(f"stéréo intégrée : {len(pairs)} paires, images {next(iter(small.values())).w} px")
     out = {}
+    accords = {}   # pixels où deux paires (donc 3 photos) donnent la même profondeur
     cache = {}
     # images réduites une fois pour toutes
     tmp = os.path.join(dense_dir, "stereo_px")
@@ -345,8 +393,10 @@ def integrated_depths(dense_dir, urec, cams, md, mask_dir):
             merged[both & ~agree] = 0
             merged[agree] = 0.5 * (cur[agree] + d[agree])
             out[a] = merged
+            accords[a] = (accords[a] & ~(both & ~agree)) | agree
         else:
             out[a] = d
+            accords[a] = np.zeros(d.shape, bool)
         av.progres(i + 1, len(pairs))
         if (i + 1) % 25 == 0:
             _log(f"  {i + 1}/{len(pairs)} paires ({time.time() - t0:.0f} s)")
@@ -354,6 +404,7 @@ def integrated_depths(dense_dir, urec, cams, md, mask_dir):
         m = _mask(mask_dir, n, d.shape)
         if m is not None:
             d[~m] = 0
+    integrated_depths.accords = accords
     return out, small
 
 
@@ -518,10 +569,11 @@ class AccSieges:
         return [f.result()[:2] for f in self.fins]
 
 
-def fuse(depth_maps, cams, colors_dir, md, acc, trusted=()):
+def fuse(depth_maps, cams, colors_dir, md, acc, trusted=(), confirmes=None):
     """Ajoute à acc les points 3D (monde COLMAP) confirmés par au moins N autres vues.
 
     trusted : vues dont la profondeur est mesurée (LiDAR) et gardée sans confirmation.
+    confirmes : {vue: masque des pixels déjà confirmés} (deux paires stéréo concordantes).
     """
     names = list(depth_maps)
     centers = np.array([cams[n].C for n in names])
@@ -556,6 +608,8 @@ def fuse(depth_maps, cams, colors_dir, md, acc, trusted=()):
                 zj[ins] = dj[vi[ins], ui[ins]]
                 votes += ((zj > 0) & (np.abs(zj - z) < md["coherence_rel"] * z)).astype(np.int32)
             keep = votes >= need
+            if confirmes is not None and n in confirmes:
+                keep |= confirmes[n][ok]
         if not keep.any():
             continue
         img = cv2.imread(os.path.join(colors_dir, "images", n), cv2.IMREAD_COLOR)
@@ -631,6 +685,26 @@ def poisson(P, N, C, work, md, s):
     pin = os.path.join(work, "points_fusion.ply")
     pout = os.path.join(work, "maillage_poisson.ply")
     depth = int(md["poisson_profondeur"])
+    # points isolés très loin (reflets, fenêtres) : ils agrandissent la boîte de l'octree et
+    # grossissent les cellules de Poisson (ETH3D terrains : 33 m pour une pièce de 8 m)
+    pq = float(md.get("poisson_percentile_etendue", 0) or 0)
+    if pq > 0 and len(P) > 1000:
+        lo_, hi_ = np.percentile(P, pq, axis=0), np.percentile(P, 100 - pq, axis=0)
+        mg_ = 0.1 * (hi_ - lo_) + 0.5 / s
+        ok = np.all((P >= lo_ - mg_) & (P <= hi_ + mg_), axis=1)
+        if (~ok).any():
+            _log(f"Poisson : {int((~ok).sum())} points isolés hors de l'étendue écartés "
+                 f"({float(np.ptp(P, 0).max() * s):.1f} m -> {float(np.ptp(P[ok], 0).max() * s):.1f} m)")
+            P, N, C = P[ok], N[ok], C[ok]
+    # profondeur : assez pour des cellules de poisson_cellule_m au plus, sans dépasser le plafond
+    cel = float(md.get("poisson_cellule_m", 0) or 0)
+    if cel > 0 and len(P):
+        L = float(np.ptp(P, 0).max() * s)
+        besoin = int(np.ceil(np.log2(max(L, cel) / cel)))
+        d2 = max(depth, min(int(md.get("poisson_profondeur_max", depth)), besoin))
+        if d2 != depth:
+            _log(f"Poisson : étendue {L:.1f} m, profondeur {depth} -> {d2} (cellules {L / 2 ** d2 * 100:.1f} cm)")
+            depth = d2
     pas = float(md.get("poisson_pas_nettoyage_m", 0.004))
     # Fils de calcul : sur processeur ARM (Mac Apple Silicon), l'extraction parallèle de la
     # surface de PoissonRecon a une course de données (« Failed to close loop », signalée
@@ -921,6 +995,93 @@ def components(F, nv):
                 break
             parent = nxt
     return parent
+
+
+def pres_des_points(V, P, d):
+    """Sommets V à moins d'environ d de l'un des points P (grille de pas d, cellules voisines
+    comprises : distance réelle entre d et 2√3·d au plus). numpy seul (pas de scipy dans les
+    exécutables)."""
+    o = np.minimum(V.min(0), P.min(0)) - 2 * d
+
+    def cles(Q):
+        ijk = np.floor((Q - o) / d).astype(np.int64)
+        return ijk
+
+    ijk = np.unique(cles(P), axis=0)
+    m = ijk.max(0) + 3
+    occ = []
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                q = ijk + (dx, dy, dz)
+                occ.append((q[:, 0] * m[1] + q[:, 1]) * m[2] + q[:, 2])
+    occ = np.unique(np.concatenate(occ))
+    q = cles(V)
+    ok = np.all((q >= 0) & (q < m), axis=1)
+    k = (q[:, 0] * m[1] + q[:, 1]) * m[2] + q[:, 2]
+    i = np.clip(np.searchsorted(occ, k), 0, len(occ) - 1)
+    return ok & (occ[i] == k)
+
+
+def rogner_loin_des_points(V, F, P, d):
+    """Retire les faces dont un sommet est loin des points denses : surfaces inventées par
+    Poisson (bouchage de trous, bulles derrière les murs)."""
+    if d <= 0 or P is None or not len(P) or not len(F):
+        return F
+    pres = pres_des_points(V, P, d)
+    return F[pres[F].all(axis=1)]
+
+
+def combler_plans(planes, P, md):
+    """Trous des grands plans (mur blanc, plafond uni : la stéréo n'y trouve rien) : sur chaque
+    plan, grille des points denses posés dessus, fermeture morphologique puis remplissage des
+    trous ENTIÈREMENT entourés de surface mesurée. Renvoie (V, F) des carreaux ajoutés."""
+    cel = float(md.get("combler_cellule_m", 0.05))
+    r = max(1, int(round(float(md.get("combler_fermeture_m", 0.3)) / cel)))
+    tol = float(md["plans_tolerance_m"])
+    Vs, Fs, nv = [], [], 0
+    for n, d, a in planes:
+        if a < float(md.get("combler_plan_min_m2", 1.0)):
+            continue
+        n = np.asarray(n, float)
+        sel = np.abs(P @ n - d) < tol
+        if sel.sum() < 200:
+            continue
+        u = np.cross(n, [0, 0, 1.0] if abs(n[2]) < 0.9 else [1.0, 0, 0])
+        u /= np.linalg.norm(u)
+        v = np.cross(n, u)
+        Q = P[sel]
+        q = np.stack([Q @ u, Q @ v], 1)
+        o = q.min(0) - (r + 2) * cel
+        ij = np.floor((q - o) / cel).astype(np.int64)
+        H, W = ij.max(0) + r + 3
+        if H * W > 25_000_000:
+            continue
+        occ = np.zeros((int(W), int(H)), np.uint8)
+        occ[ij[:, 1], ij[:, 0]] = 1
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+        ferme = cv2.morphologyEx(occ, cv2.MORPH_CLOSE, k)
+        # trous fermés : ce qui n'est pas relié au bord de la grille par des cellules vides
+        dehors = (1 - ferme).astype(np.uint8)
+        masque = np.zeros((dehors.shape[0] + 2, dehors.shape[1] + 2), np.uint8)
+        cv2.floodFill(dehors, masque, (0, 0), 2)
+        plein = (dehors != 2)
+        neuf = plein & (cv2.dilate(occ, np.ones((3, 3), np.uint8)) == 0)
+        yy, xx = np.nonzero(neuf)
+        # pas plus de surface devinée que de surface mesurée sur ce plan
+        if not len(xx) or len(xx) > float(md.get("combler_max_rel", 1.0)) * occ.sum():
+            continue
+        c0 = o[None] + np.stack([xx, yy], 1) * cel
+        coins = [c0, c0 + [cel, 0], c0 + [cel, cel], c0 + [0, cel]]
+        m = len(xx)
+        Vp = np.concatenate([c[:, :1] * u + c[:, 1:] * v + d * n for c in coins])
+        i = np.arange(m) + nv
+        Fs.append(np.concatenate([np.stack([i, i + m, i + 2 * m], 1), np.stack([i, i + 2 * m, i + 3 * m], 1)]))
+        Vs.append(Vp)
+        nv += 4 * m
+    if not Vs:
+        return np.zeros((0, 3)), np.zeros((0, 3), np.int64)
+    return np.concatenate(Vs), np.concatenate(Fs)
 
 
 def clean_mesh(V, F, box_lo, box_hi, min_part):
@@ -1327,7 +1488,8 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
         if maps:
             src = os.path.join(dense_dir, "stereo_px")
             src = src if os.path.isdir(src) else dense_dir
-            n_st = fuse(maps, small, src, md, acc)
+            conf = getattr(integrated_depths, "accords", None) if md.get("paires_concordantes_confirment") else None
+            n_st = fuse(maps, small, src, md, acc, confirmes=conf)
             stats["points_stereo"] = n_st
             del maps
         if md["lidar"]:
@@ -1367,8 +1529,25 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
     V = frame.to_room(V)
     W_, H_, D_ = dims["width"], dims["height"], dims["depth"]
     mg = md["marge_salle_m"]
+    boite_sure = getattr(frame, "boite_sure", True)
     lo = np.array([-W_ / 2 - mg, -mg, -mg])
     hi = np.array([W_ / 2 + mg, D_ + mg, H_ + mg])
+    if P_dense is not None and len(P_dense):
+        # la boîte vient du nuage clairsemé : si elle laisse dehors trop de points denses, elle est
+        # fausse (salle unie : profondeur 1,5 m au lieu de 8 ; ETH3D terrains : 33 × 1,4 m)
+        Pr = frame.to_room(P_dense[:: max(1, len(P_dense) // 200_000)])
+        dedans = float(np.all((Pr >= lo) & (Pr <= hi), axis=1).mean() * 100)
+        stats["points_dans_boite_pct"] = round(dedans, 1)
+        if dedans < float(md.get("boite_points_min_pct", 95.0)):
+            boite_sure = False
+            _log(f"maillage : la boîte de la salle ne contient que {dedans:.0f} % des points denses : "
+                 "pas de découpe à la boîte")
+    if not boite_sure:
+        # repère de repli (ni sol ni mur plan dans le nuage clairsemé) ou boîte fausse : la découpe
+        # y retirerait de vraies surfaces (ETH3D terrains : complétude 70 % -> 3 %)
+        lo, hi = V.min(0) - 1, V.max(0) + 1
+        if not getattr(frame, "boite_sure", True):
+            _log("maillage : repère de repli, pas de découpe à la boîte de la salle")
     V, F = clean_mesh(V, F, lo, hi, md["morceau_min_m2"])
     _log(f"maillage : {len(F)} faces après nettoyage")
     av.etape("texture")
@@ -1376,13 +1555,51 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
     if fmax and len(F) > 4 * fmax:  # dégrossi avant la recherche des plans
         V, F = simplify(frame.to_colmap(V), F, 4 * fmax / len(F), work)
         V = frame.to_room(V)
-    if md["redresser_plans"]:
-        planes = find_planes(V, F, md, np.random.default_rng(0))
+    # surfaces inventées par Poisson loin des points denses (vcap 0.15.0 ; ETH3D : précision du
+    # nuage 81-86 %, du maillage 56-64 %) : retirées, sauf si elles prolongent un plan mesuré
+    # (trou d'un mur uni bouché à plat)
+    rg = float(md.get("rognage_points_m", 0) or 0)
+    pres = None
+    if rg > 0 and P_dense is not None and len(F):
+        pres = pres_des_points(V, frame.to_room(P_dense), rg)
+    Fp = F if pres is None else F[pres[F].all(axis=1)]
+    sur_plan = np.zeros(len(V), bool)
+    planes = []
+    if md["redresser_plans"] and len(Fp):
+        planes = find_planes(V, Fp, md if boite_sure else dict(md, plans_redresser_axes_deg=0.0),
+                             np.random.default_rng(0))
         V, moved = snap_to_planes(V, F, planes, md)
+        if planes:
+            Nm = np.array([p[0] for p in planes])
+            Dm = np.array([p[1] for p in planes])
+            sur_plan = np.abs(V @ Nm.T - Dm).min(1) < 1e-4
         stats["plans"] = [dict(normale=[round(float(x), 4) for x in n], d_m=round(float(d), 4),
                                surface_m2=round(a, 2)) for n, d, a in planes]
         stats["sommets_redresses_pct"] = round(100 * moved / max(len(V), 1), 1)
         _log(f"{len(planes)} plans redressés, {stats['sommets_redresses_pct']} % des sommets")
+    if pres is not None:
+        n0 = len(F)
+        # prolongement d'un plan gardé seulement si le repère de la salle est sûr (ailleurs, des
+        # plans parasites gardaient des surfaces inventées : ETH3D terrains)
+        F = F[((pres | sur_plan) if boite_sure else pres)[F].all(axis=1)]
+        V, F = clean_mesh(V, F, V.min(0) - 1, V.max(0) + 1, md["morceau_min_m2"])
+        stats["rognage_points_pct"] = round(100 * (n0 - len(F)) / max(n0, 1), 1)
+        _log(f"maillage : {stats['rognage_points_pct']} % des faces retirées, à plus de {rg * 100:.0f} cm "
+             "des points denses et hors des plans")
+    # trous des grands plans entourés de surface mesurée (murs blancs) : comblés à plat (vcap 0.15.0)
+    if md.get("combler_plans") and md["redresser_plans"] and P_dense is not None and planes and boite_sure:
+        Pr = frame.to_room(P_dense[:: max(1, len(P_dense) // 2_000_000)])
+        Vc, Fc = combler_plans(planes, Pr, md)
+        if len(Fc):
+            if pres is not None:   # pas sur les faces déjà là (Poisson a parfois bouché le trou)
+                Fc = Fc[~pres_des_points(Vc, V[np.unique(F)], float(md.get("combler_cellule_m", 0.05)))[Fc].all(1)]
+            if len(Fc):
+                aire = float(np.linalg.norm(np.cross(Vc[Fc[:, 1]] - Vc[Fc[:, 0]], Vc[Fc[:, 2]] - Vc[Fc[:, 0]]),
+                                            axis=1).sum() / 2)
+                F = np.concatenate([F, Fc + len(V)])
+                V = np.concatenate([V, Vc])
+                stats["plans_combles_m2"] = round(aire, 2)
+                _log(f"maillage : {aire:.1f} m² de trous comblés sur les grands plans")
     # simplification après redressement : les zones planes se réduisent à peu de faces
     if fmax and len(F) > fmax:
         V, F = simplify(frame.to_colmap(V), F, fmax / len(F), work)
