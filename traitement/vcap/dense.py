@@ -47,6 +47,9 @@ OPENMVS_TOOLS = ("InterfaceCOLMAP", "DensifyPointCloud", "ReconstructMesh", "Ref
 def find_openmvs(md):
     """Dossier des binaires OpenMVS : réglage openmvs_dossier, variable OPENMVS_BIN, ou PATH."""
     dirs = [md.get("openmvs_dossier") or "", os.environ.get("OPENMVS_BIN", "")]
+    if getattr(sys, "frozen", False):   # application bureau : OpenMVS embarqué (bureau ≥ 0.16.0)
+        e = os.path.dirname(sys.executable)
+        dirs += [os.path.join(e, "openmvs", "bin"), os.path.join(e, "..", "Resources", "openmvs", "bin")]
     for d in dirs:
         if d and all(_exe(os.path.join(d, t)) for t in OPENMVS_TOOLS):
             return d

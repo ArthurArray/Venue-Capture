@@ -37,6 +37,10 @@ ARKit de l'iPhone pour compléter les murs unis.
   `plans_ar*`) : app iPhone ≥ 0.16.0 (capture.json `plans_ar`). Dans le contour de chaque plan
   ARKit d'au moins 1 m², les carreaux de 5 cm où le maillage n'a rien sont ajoutés à plat, sur
   le plan recalé sur la surface mesurée voisine. Marqués devinés par le contrôle de fidélité.
+- **OpenMVS embarqué dans l'application bureau** (Mac et Windows) : OpenMVS 2.4.0 de conda-forge,
+  version CPU, seulement les 4 outils et leurs bibliothèques (`packaging/openmvs_bundle.py`).
+  Le moteur le trouve à côté de l'exécutable ; en « auto », il passe avant COLMAP CUDA et le
+  moteur intégré. Licence AGPL-3.0 (programme à part, licence et lien vers la source fournis).
 - **Banc** : étape OpenMVS (conda-forge, version CPU) quand l'essai de réglages le demande ;
   scène `salle_unie_ar` (murs unis, poses et plans ARKit simulés).
 
