@@ -95,6 +95,18 @@ jobs:
           pip install -r requirements.txt scipy rtree
           nproc; free -g | head -2
 
+      # OpenMVS (conda-forge, version CPU) : seulement quand l'essai de réglages le demande, pour que
+      # le banc habituel reste sur le moteur intégré de la référence
+      - name: OpenMVS (essai du moteur openmvs)
+        if: contains(github.event.inputs.reglages, 'openmvs')
+        run: |
+          mkdir -p ~/mm && cd ~/mm
+          curl -sL https://github.com/mamba-org/micromamba-releases/releases/download/2.4.0-0/micromamba-linux-64 -o micromamba
+          chmod +x micromamba
+          MAMBA_ROOT_PREFIX=~/mm/root ./micromamba create -y -q -p ~/mm/omvs -c conda-forge "openmvs=2.4.0=cpu*"
+          echo "OPENMVS_BIN=$HOME/mm/omvs/bin" >> "$GITHUB_ENV"
+          ~/mm/omvs/bin/DensifyPointCloud --help | head -2
+
       - name: Préparation des scènes (rendu Blender, ETH3D)
         id: prep
         run: |
