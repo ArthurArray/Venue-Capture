@@ -1,5 +1,5 @@
 """Objectifs fisheye (GoPro du Phantom 2, caméras d'action) : étalonnage et redressement
-(vcap ≥ 0.15.0).
+(vcap ≥ 0.16.0).
 
 L'alignement (COLMAP, modèle RADIAL) et toute la suite du moteur supposent un objectif
 « normal » : une ligne droite reste presque droite sur la photo. Une GoPro en grand angle

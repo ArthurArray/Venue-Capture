@@ -7,11 +7,11 @@ bureau dans `traitement/venuecapture/packaging_info.py` (`APP_VERSION`)
 
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
-| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.15.0 (vidéo de drone jointe au scan de l'iPhone, GoPro fisheye redressée ; 0.14.0 = photos en vrac, vidéos, échelle sans mire, banc de mesure ; 0.13.0 = bilan des pièces et passages ; 0.12.0 = sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
+| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.16.0 (vidéo de drone jointe au scan de l'iPhone, GoPro fisheye redressée ; 0.15.0 = stéréo sur murs peu texturés, ETH3D ; 0.14.0 = photos en vrac, vidéos, échelle sans mire, banc de mesure ; 0.13.0 = bilan des pièces et passages ; 0.12.0 = sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
 | Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, plan_lignes.json, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M2 rév. A (8 mires : n° 1-6 A3 carré 50 mm, n° 7-8 A4 carré 35 mm) | moteur ≥ 0.8.2 ; n° 1-2 = mires A3 de M1 rév. A ; M1 A4 retirée |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.14.0 | embarque le moteur vcap 0.15.0 ; vidéos drone jointes au scan ; retour vidéo du drone en direct (DJI Fly en RTMP, ffmpeg embarqué) ; cote connue pointée sur une photo ; aperçu en direct (app iPhone ≥ 0.12.0, couverture vérifiée avec l'app ≥ 0.15.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.15.0 | embarque le moteur vcap 0.16.0 ; vidéos drone jointes au scan ; retour vidéo du drone en direct (DJI Fly en RTMP, ffmpeg embarqué) ; cote connue pointée sur une photo ; aperçu en direct (app iPhone ≥ 0.12.0, couverture vérifiée avec l'app ≥ 0.15.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
 
 Règle : toute modification du code du traitement (`traitement/vcap/`, `traitement/venuecapture/`,
 `traitement/packaging/`, `requirements*.txt`) monte la version de l'application bureau, et celle
@@ -19,7 +19,7 @@ du moteur si `traitement/vcap/` change ; ajouter ici, en haut, un titre qui cite
 numéros, par ex. `## bureau 0.6.5 · vcap 0.8.5 — <date>`. La CI refuse sinon (voir CLAUDE.md).
 Mettre à jour le tableau ci-dessus si une compatibilité change.
 
-## bureau 0.14.0 · vcap 0.15.0 — 2026-12-13
+## bureau 0.15.0 · vcap 0.16.0 — 2026-12-14
 
 Un même scan avec l'iPhone et la vidéo du drone, et le retour du drone en direct (demande
 d'Arthur). Méthode actuelle : une vidéo de drone ne se traitait qu'en vrac, seule, avec une cote
@@ -52,6 +52,35 @@ puis redressé avant l'alignement.
 - Limites : non essayé sur une vraie vidéo de Phantom ni avec DJI Fly ; le drone n'est pas placé
   dans la vue 3D de l'aperçu (pas de pose en direct) ; ffmpeg d'imageio-ffmpeg est un programme à
   part (licence GPL/LGPL de FFmpeg).
+
+## bureau 0.14.0 · vcap 0.15.0 — 2026-12-13
+
+Monter le score sur les vraies pièces ETH3D (demande d'Arthur : c'est ce qui ressemble le plus à
+un vrai lieu, où l'on se déplacera à l'iPhone). Profil rapide, F-score à 5 cm : office (murs
+blancs) 12,6 → 47,9 ; kicker 23,3 → 35,6 ; terrains 5,5 → 60,3.
+- **Stéréo intégrée : rectification sans réduction** (`rectification_alpha = -1`) : avec
+  alpha = 1, deux vues qui tournent l'une par rapport à l'autre étaient réduites jusqu'à × 0,24
+  avant SGBM, qui ne trouvait presque rien sur les murs peu texturés. Paires dont la
+  rectification change trop la focale écartées (`rectification_focale_max`).
+- Secours à échelle réduite (`sgbm_echelles_secours = [0.5, 0.25]`) là où la pleine résolution
+  ne trouve rien ; une profondeur sur laquelle deux paires de la même photo s'accordent est déjà
+  confirmée (`paires_concordantes_confirment`) ; SGBM réglable (`sgbm_unicite`, `sgbm_p2`).
+- **Découpe à la boîte de la salle** seulement si le repère est sûr et si la boîte contient au
+  moins `boite_points_min_pct` des points denses (la boîte tirée du nuage clairsemé coupait de
+  vraies surfaces : ETH3D terrains, salle unie de synthèse 4,7 → 35).
+- Verticale des photos en vrac : photos prises en portrait reconnues (haut = l'un des 4 bords).
+- Maillage : faces à plus de `rognage_points_m` (3 cm) des points denses retirées (surfaces
+  inventées par Poisson), sauf prolongement d'un plan mesuré quand le repère est sûr ; comblement
+  à plat des trous des grands plans disponible mais désactivé (`combler_plans = false` : gain
+  faible et instable d'un passage à l'autre) ; Poisson sans les points isolés lointains, profondeur selon
+  l'étendue (`poisson_cellule_m`, `poisson_profondeur_max`).
+- Alignement reproductible au choix (`[alignement] graine`, -1 = libre) : graine des RANSAC et
+  de la reconstruction, appariement et reconstruction sur un seul fil (sur plusieurs fils, le
+  résultat variait : salle difficile, précision 84 à 91 avec le même moteur ; l'appariement
+  exact, essayé d'abord, prenait 3 h 47 par salle en CI). Le banc fixe la graine à 0 et Poisson
+  sur un fil (choix d'Arthur : banc fiable, plus lent : environ 1 h pour le banc court).
+- Banc : note de chaque étape (nuage fusionné, Poisson, rognages) dans `etapes`, essais de
+  réglages en CI (`reglages` du lancement manuel → BANC_REGLAGES).
 
 ## bureau 0.13.0 · vcap 0.14.0 — 2026-12-13
 

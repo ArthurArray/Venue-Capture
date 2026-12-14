@@ -171,7 +171,7 @@ DOSSIERS_AJOUTS = ("ajouts", "ajout", "drone", "gopro", "videos", "video")
 
 
 def sources_ajouts(cap_dir, cfg):
-    """Dossiers ou fichiers d'autres caméras à joindre au même scan (vcap ≥ 0.15.0) :
+    """Dossiers ou fichiers d'autres caméras à joindre au même scan (vcap ≥ 0.16.0) :
     sous-dossiers ajouts/, drone/… de la capture, et [ajouts] sources (option --ajout)."""
     out = []
     if os.path.isdir(cap_dir):
@@ -240,7 +240,7 @@ def preparer_items(items, cap_dir, img_out, work, cfg, log=print, debut=0, ajout
                                                           spec, vcfg, work, pref, log)
                 with open(marque, "w", encoding="utf-8") as f:
                     json.dump(fait, f)
-            if isinstance(fait, list):  # marque d'avant 0.15.0
+            if isinstance(fait, list):  # marque d'avant 0.16.0
                 fait = dict(images=fait, objectif=None)
             obj = fait.get("objectif")
             for nom, t, _ in fait["images"]:

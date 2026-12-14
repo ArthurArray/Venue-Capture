@@ -133,7 +133,7 @@ def ar_pairs(cap, poses, neighbours=20, max_angle_deg=100.0, seq_overlap=5, junc
     - raccords : toutes les paires entre photos de mires (passe Échelle), et entre les
       `junction` premières et dernières photos de chaque repère AR et tous les autres repères ;
     - photos sans pose AR : appariées à toutes les autres ;
-    - images d'une vidéo (drone, GoPro, vcap ≥ 0.15.0) : chacune avec les `video_overlap`
+    - images d'une vidéo (drone, GoPro, vcap ≥ 0.16.0) : chacune avec les `video_overlap`
       suivantes de la même vidéo, et une sur `video_raccord_pas` avec toutes les photos de
       l'iPhone et des autres vidéos (le reste du raccord passe par l'arbre de vocabulaire).
     """

@@ -1,4 +1,4 @@
-# Venue Capture — traitement (moteur vcap 0.15.0)
+# Venue Capture — traitement (moteur vcap 0.16.0)
 
 Transforme les photos d'un lieu en paquet `.vcap` pour l'add-on Blender LED Wall,
 et en maillage du lieu entier (OBJ, glTF ; FBX via Blender) pour le stage design.
@@ -9,7 +9,7 @@ s'appelle `vcap` et le paquet produit a l'extension `.vcap`, lue par l'add-on Bl
 « ledcap » : les anciens paquets `.ledcap`, l'ancien `ledcap.toml` d'un lieu et la variable
 `LEDCAP_GARDER_CONTROLE` restent lus.
 
-## Un même scan : iPhone + vidéo du drone (0.15.0)
+## Un même scan : iPhone + vidéo du drone (0.16.0)
 
 La vidéo du drone (ou de la GoPro, ou des photos d'appareil) se joint au scan de l'iPhone : tout
 est aligné ensemble, et la vidéo prend l'échelle, les mires et la verticale de l'iPhone (plus
@@ -27,7 +27,7 @@ gradins, toits.
   `python tests/objectif_test.py` (salle de synthèse, sans Blender).
 - **Appariement** : les photos de l'iPhone gardent leurs paires guidées par l'AR ; chaque image de
   vidéo est appariée à ses voisines, une sur six à tout le reste, plus l'arbre de vocabulaire.
-- **Aperçu en direct du drone** (application bureau ≥ 0.14.0) : bouton « Drone… » de la fenêtre
+- **Aperçu en direct du drone** (application bureau ≥ 0.15.0) : bouton « Drone… » de la fenêtre
   d'aperçu ; DJI Fly envoie son retour en RTMP vers `rtmp://<ordinateur>:1935/live/drone` (même
   réseau), ou récepteur vidéo USB. Images utiles comptées, flou, manque de lumière et vitesse
   signalés (`venuecapture/drone.py`, essai `python tests/drone_test.py`).
@@ -42,7 +42,7 @@ sous-dossiers sont lues (sauf les dossiers `plan`, `travail`). Pas de photo maî
 
 - **Vidéos** : une image gardée à chaque fois que la vue a bougé de 6 % de la largeur, la plus nette
   des candidates, les images bougées écartées (`[video]`). Une caméra par vidéo (focale et
-  distorsion communes). GoPro en grand angle : redressée (0.15.0, ci-dessus). Essai : `python tests/video_test.py <images>`.
+  distorsion communes). GoPro en grand angle : redressée (0.16.0, ci-dessus). Essai : `python tests/video_test.py <images>`.
 - **Verticale** sans gravité mesurée ni photo maîtresse : haut moyen des photos, puis plan du sol.
 - **Échelle** sans mire ni app (jamais devinée : sans cote ni plan, le traitement s'arrête) :
   1. **cote connue** : bouton « Cote connue sur une photo… » de l'application bureau (deux points

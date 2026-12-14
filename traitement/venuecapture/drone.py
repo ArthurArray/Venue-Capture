@@ -1,4 +1,4 @@
-"""Retour vidéo du drone en direct dans l'aperçu (application bureau ≥ 0.14.0), facultatif.
+"""Retour vidéo du drone en direct dans l'aperçu (application bureau ≥ 0.15.0), facultatif.
 
 Le drone ne connaît pas sa position dans le scan de l'iPhone : l'aperçu montre son image en
 direct et juge, image par image, si la vidéo fera un bon apport au scan, avec la même règle que

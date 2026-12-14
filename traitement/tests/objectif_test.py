@@ -1,4 +1,4 @@
-"""Essai de l'objectif fisheye et du scan iPhone + vidéo de drone (vcap ≥ 0.15.0).
+"""Essai de l'objectif fisheye et du scan iPhone + vidéo de drone (vcap ≥ 0.16.0).
 
 Usage : python tests/objectif_test.py [dossier_de_sortie]
 

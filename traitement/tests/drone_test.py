@@ -1,4 +1,4 @@
-"""Essai du retour vidéo du drone en direct (application bureau ≥ 0.14.0).
+"""Essai du retour vidéo du drone en direct (application bureau ≥ 0.15.0).
 
 Usage : python tests/drone_test.py
 
