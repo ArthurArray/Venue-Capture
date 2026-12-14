@@ -914,6 +914,7 @@ def openmvs_mesh(dense_dir, md, mask_dir):
            "--max-resolution", str(md["stereo_px"])]
     if mask_dir:
         cmd += ["--ignore-mask-label", "0"]
+    cmd += ["--estimate-normals", "1"]  # normales dans dense.ply : Poisson qui bouche les trous
     _run(cmd, w)
     _run([tool("ReconstructMesh"), "dense.mvs", "-o", "mesh.mvs", "--export-type", "ply"], w)
     if md["openmvs_affiner"]:
@@ -925,6 +926,99 @@ def openmvs_mesh(dense_dir, md, mask_dir):
     import trimesh
     m = trimesh.load(mp, process=False)
     return np.asarray(m.vertices, float), np.asarray(m.faces, np.int64)
+
+
+def openmvs_points(dense_dir):
+    """Nuage dense d'OpenMVS (dense.ply : x y z, normales, couleurs) ; None s'il manque."""
+    p = os.path.join(dense_dir, "openmvs", "dense.ply")
+    if not os.path.isfile(p):
+        return None
+    with open(p, "rb") as f:
+        n, props, fmt = 0, [], "binary_little_endian"
+        types = {"float": "f4", "float32": "f4", "double": "f8", "float64": "f8", "uchar": "u1",
+                 "uint8": "u1", "char": "i1", "int8": "i1", "ushort": "u2", "uint16": "u2", "short": "i2",
+                 "int16": "i2", "uint": "u4", "uint32": "u4", "int": "i4", "int32": "i4"}
+        elem = None
+        while True:
+            line = f.readline().decode("ascii", "replace").strip()
+            if line.startswith("format"):
+                fmt = line.split()[1]
+            elif line.startswith("element"):
+                elem = line.split()[1]
+                if elem == "vertex":
+                    n = int(line.split()[-1])
+            elif line.startswith("property") and elem == "vertex":
+                parts = line.split()
+                if parts[1] == "list":
+                    return None
+                props.append((parts[2], types[parts[1]]))
+            elif line == "end_header":
+                break
+        if fmt == "ascii":
+            return None
+        bo = "<" if fmt == "binary_little_endian" else ">"
+        dt = np.dtype([(k, bo + t) for k, t in props])
+        data = np.frombuffer(f.read(n * dt.itemsize), dtype=dt, count=n)
+    names = data.dtype.names
+    P = np.column_stack([data["x"], data["y"], data["z"]]).astype(float)
+    N = (np.column_stack([data["nx"], data["ny"], data["nz"]]).astype(float)
+         if "nx" in names else np.zeros_like(P))
+    C = (np.column_stack([data["red"], data["green"], data["blue"]]).astype(np.uint8)
+         if "red" in names else np.full((n, 3), 128, np.uint8))
+    return P, N, C
+
+
+def points_sur_faces(V, F, pas):
+    """Points répartis sur les faces (au moins un tous les pas environ), sommets compris."""
+    A, B, C = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
+    cote = np.maximum(np.linalg.norm(B - A, axis=1), np.linalg.norm(C - A, axis=1))
+    cote = np.maximum(cote, np.linalg.norm(C - B, axis=1))
+    k = np.clip(np.ceil(cote / pas).astype(np.int64), 1, 64)
+    out = [V[np.unique(F)]]
+    for kk in np.unique(k[k > 1]):
+        sel = k == kk
+        i, j = np.meshgrid(np.arange(kk + 1), np.arange(kk + 1), indexing="ij")
+        m = (i + j) <= kk
+        u, v = (i[m] / kk)[:, None], (j[m] / kk)[:, None]          # barycentriques
+        a, b, c = A[sel][:, None], B[sel][:, None], C[sel][:, None]
+        out.append((a + u.T[..., None] * (b - a) + v.T[..., None] * (c - a)).reshape(-1, 3))
+    return np.concatenate(out)
+
+
+def combler_trous(V, F, Vp, Fp, md, s):
+    """Trous du maillage mesuré (OpenMVS) bouchés par les faces de Poisson qui les recouvrent :
+    seules les faces de Poisson loin du maillage mesuré, groupées en morceaux qui touchent ce
+    maillage (trou entre des bords mesurés) et pas trop grands, sont ajoutées. Les morceaux
+    isolés (surface inventée en l'air) sont écartés. Retourne V, F, aire ajoutée (m²), nombre
+    de faces de départ (les faces ajoutées sont à la fin)."""
+    d = float(md.get("combler_trous_ecart_m", 0.03)) / s
+    if not len(Fp) or not len(F):
+        return V, F, 0.0, len(F)
+    pres = pres_des_points(Vp, points_sur_faces(V, F, d), d)   # sommets de Poisson sur le maillage mesuré
+    loin = ~pres[Fp].all(axis=1)                          # faces au moins en partie dans un trou
+    if not loin.any():
+        return V, F, 0.0, len(F)
+    # morceaux connexes des faces « trou » ; un morceau qui touche un sommet sur le maillage
+    # mesuré borde une surface mesurée
+    Ft = Fp[loin]
+    comp = components(Ft, len(Vp))
+    lab = comp[Ft[:, 0]]
+    bord = pres[Ft].any(axis=1)
+    aires = np.linalg.norm(np.cross(Vp[Ft[:, 1]] - Vp[Ft[:, 0]], Vp[Ft[:, 2]] - Vp[Ft[:, 0]]), axis=1) / 2 * s * s
+    u, inv = np.unique(lab, return_inverse=True)
+    a_c = np.bincount(inv, weights=aires, minlength=len(u))
+    b_c = np.bincount(inv, weights=bord.astype(float), minlength=len(u)) > 0
+    amax = float(md.get("combler_trous_max_m2", 6.0))
+    garder = (b_c & (a_c <= amax))[inv]
+    Ft = Ft[garder]
+    if not len(Ft):
+        return V, F, 0.0, len(F)
+    used, Fl = np.unique(Ft, return_inverse=True)
+    Fl = Fl.reshape(-1, 3)
+    n0 = len(F)
+    V2 = np.concatenate([V, Vp[used]])
+    F2 = np.concatenate([F, Fl + len(V)])
+    return V2, F2, float(aires[garder].sum()), n0
 
 
 def read_ply_points(path):
@@ -1468,8 +1562,24 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
     P_dense = cnt_dense = None
     if engine == "openmvs":
         V, F = openmvs_mesh(dense_dir, md, mask_dir)
+        av.etape("maillage")
+        stats["maillage"] = "openmvs"
         if md["lidar"] and any(e.get("depth") for e in cap.get("images", [])):
             stats["remarque"] = "profondeur LiDAR non utilisée par le moteur openmvs"
+        dp = openmvs_points(dense_dir)
+        if dp is not None and len(dp[0]) >= 1000:
+            P_dense = dp[0]   # contrôle de la boîte, rognage, contrôle de fidélité
+            stats["points_denses"] = int(len(P_dense))
+            mode = str(md.get("openmvs_combler", "poisson"))
+            if mode == "poisson" and np.abs(dp[1]).sum() > 0:
+                Vp, Fp = poisson(dp[0], dp[1], dp[2], work, md, s)
+                V, F, aire, _ = combler_trous(V, F, Vp, Fp, md, s)
+                stats["maillage"] = "openmvs+" + getattr(poisson, "dernier", "poisson")
+                stats["trous_combles_m2"] = round(aire, 2)
+                _log(f"maillage OpenMVS : {aire:.1f} m² de trous bouchés par Poisson")
+            elif mode == "poisson_seul" and np.abs(dp[1]).sum() > 0:
+                V, F = poisson(dp[0], dp[1], dp[2], work, md, s)
+                stats["maillage"] = "poisson (points openmvs)"
     else:
         acc = VoxelAccumulator(md["voxel_m"] / s)
         pm = cfg.get("modele_propre", {})
@@ -1560,7 +1670,9 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
     # (trou d'un mur uni bouché à plat)
     rg = float(md.get("rognage_points_m", 0) or 0)
     pres = None
-    if rg > 0 and P_dense is not None and len(F):
+    if rg > 0 and P_dense is not None and len(F) and engine != "openmvs":
+        # (OpenMVS : maillage déjà tiré des points et des lignes de vue ; ses trous bouchés par
+        # Poisson sont loin des points par nature, le contrôle de fidélité les marque devinés)
         pres = pres_des_points(V, frame.to_room(P_dense), rg)
     Fp = F if pres is None else F[pres[F].all(axis=1)]
     sur_plan = np.zeros(len(V), bool)

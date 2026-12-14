@@ -105,7 +105,7 @@ jobs:
           chmod +x micromamba
           MAMBA_ROOT_PREFIX=~/mm/root ./micromamba create -y -q -p ~/mm/omvs -c conda-forge "openmvs=2.4.0=cpu*"
           echo "OPENMVS_BIN=$HOME/mm/omvs/bin" >> "$GITHUB_ENV"
-          ~/mm/omvs/bin/DensifyPointCloud --help | head -2
+          test -x ~/mm/omvs/bin/DensifyPointCloud && test -x ~/mm/omvs/bin/ReconstructMesh
 
       - name: Préparation des scènes (rendu Blender, ETH3D)
         id: prep

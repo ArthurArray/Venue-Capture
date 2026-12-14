@@ -225,6 +225,13 @@ openmvs_dossier = ""
 # OpenMVS : réduction des photos (0 = pleine résolution, 1 = moitié) ; affinage du maillage.
 openmvs_niveau_resolution = 1
 openmvs_affiner = true
+# OpenMVS : trous du maillage (murs unis…) bouchés par Poisson calculé sur le nuage dense d'OpenMVS
+# ("poisson"), maillage OpenMVS seul ("non"), ou Poisson seul sur ce nuage ("poisson_seul").
+# Seuls les morceaux de Poisson qui bordent le maillage mesuré et font au plus combler_trous_max_m2
+# sont ajoutés ; à plus de combler_trous_ecart_m du maillage, une face est dans un trou.
+openmvs_combler = "poisson"
+combler_trous_ecart_m = 0.03
+combler_trous_max_m2 = 6.0
 # Taille maximale des photos redressées (px, grand côté) et des photos de la stéréo.
 photos_px = 4032
 stereo_px = 1600
