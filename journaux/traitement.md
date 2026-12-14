@@ -41,9 +41,10 @@ blancs) 12,6 → 47,9 ; kicker 23,3 → 35,6 ; terrains 5,5 → 60,3.
   la surface mesurée du plan) ; Poisson sans les points isolés lointains, profondeur selon
   l'étendue (`poisson_cellule_m`, `poisson_profondeur_max`).
 - Alignement reproductible au choix (`[alignement] graine`, -1 = libre) : graine des RANSAC et
-  de la reconstruction, appariement exact sur processeur (l'approché variait : salle difficile,
-  précision 84 à 91 avec le même moteur). Le banc fixe la graine à 0 et Poisson sur un fil
-  (choix d'Arthur : banc reproductible, plus lent).
+  de la reconstruction, appariement sur un seul fil (sur plusieurs fils il variait : salle
+  difficile, précision 84 à 91 avec le même moteur ; l'appariement exact, essayé d'abord, prenait
+  3 h 47 par salle). Le banc fixe la graine à 0 et Poisson sur un fil (choix d'Arthur : banc
+  reproductible, plus lent).
 - Banc : note de chaque étape (nuage fusionné, Poisson, rognages) dans `etapes`, essais de
   réglages en CI (`reglages` du lancement manuel → BANC_REGLAGES).
 

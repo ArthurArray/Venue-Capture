@@ -62,7 +62,7 @@ vues_min_par_coin = 3
 [alignement]
 # Graine aléatoire de l'alignement (RANSAC, reconstruction) : -1 = libre ; ≥ 0 = résultat
 # reproductible d'un passage à l'autre (banc de mesure), au prix d'un alignement bien plus lent
-# (appariement exact sur processeur, reconstruction sur un fil).
+# (appariement et reconstruction sur un seul fil).
 graine = -1
 # SIMPLE_RADIAL (1 coefficient de distorsion) ou RADIAL (2 coefficients).
 modele_camera = "RADIAL"
