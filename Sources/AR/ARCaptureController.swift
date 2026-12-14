@@ -419,6 +419,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         for a in anchors {
             coverages[a.identifier] = nil
             anchorsByID[a.identifier] = nil
+            store.arPlanes["\(store.arFrame):\(a.identifier.uuidString)"] = nil   // fusionné dans un autre
             overlays[a.identifier]?.removeFromParentNode()
             overlays[a.identifier] = nil
         }
@@ -454,6 +455,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             }
             cov.dirty = true
             coverages[plane.identifier] = cov
+            recordPlane(plane, classification: cov.classification, facingDown: cov.facingDown)
             // surface apparue après des photos : elle hérite de leur couverture
             if isNew {
                 let occ = Array(coverages.values)
@@ -465,6 +467,23 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             }
         }
         surfacesFound = coverages.count
+    }
+
+    /// Plan ARKit gardé pour le traitement : pose (lignes de la matrice 4 × 4, repère AR courant),
+    /// contour dans le plan (x, z locaux), orientation, classement.
+    private func recordPlane(_ plane: ARPlaneAnchor, classification: SurfaceKey?, facingDown: Bool?) {
+        let t = plane.transform
+        let rows: [[Double]] = (0..<4).map { r in (0..<4).map { c in Double(t[c][r]) } }
+        let contour = plane.geometry.boundaryVertices.map { [Double($0.x), Double($0.z)] }
+        var d: [String: Any] = [
+            "ar_frame": store.arFrame, "id": plane.identifier.uuidString, "transform": rows,
+            "alignement": plane.alignment == .vertical ? "vertical" : "horizontal",
+            "contour": contour,
+            "etendue": [Double(plane.planeExtent.width), Double(plane.planeExtent.height)],
+        ]
+        if let c = classification { d["classe"] = c.rawValue }
+        if let f = facingDown { d["vers_le_bas"] = f }
+        store.arPlanes["\(store.arFrame):\(plane.identifier.uuidString)"] = d
     }
 
     /// Touche sur l'écran : en préparation, désigne le mur LED.

@@ -280,3 +280,26 @@ def rig_points(cap, sims, frame, angle_min_deg=3.0):
             r["valeur_m"] = float(p["valeur_m"])
         out.append(r)
     return out, warnings
+
+
+def plans_ar(cap, sims, frame, aire_min_m2=1.0):
+    """Plans détectés par ARKit (capture.json plans_ar, app ≥ 0.16.0) en repère salle :
+    [(normale (3,), contour (k, 3), classe, alignement)]. Seuls les repères AR recalés comptent."""
+    out = []
+    for pl in cap.get("plans_ar", []) if cap else []:
+        sim = sims.get(int(pl.get("ar_frame", 0)))
+        M = np.array(pl.get("transform") or [], float)
+        c = np.array(pl.get("contour") or [], float)
+        if sim is None or M.shape != (4, 4) or c.ndim != 2 or len(c) < 3 or not np.isfinite(M).all():
+            continue
+        x, z = c[:, 0], c[:, 1]
+        aire = 0.5 * abs(float(np.dot(x, np.roll(z, -1)) - np.dot(z, np.roll(x, -1))))
+        if aire < aire_min_m2:
+            continue
+        loc = np.column_stack([x, np.zeros(len(c)), z, np.ones(len(c))])
+        Pw = (loc @ M.T)[:, :3]                           # repère AR
+        Pr = frame.to_room(sim.to_colmap(Pw))
+        n = frame.A @ sim.dir_to_colmap(M[:3, 1])         # y local du plan = normale
+        n = n / max(np.linalg.norm(n), 1e-12)
+        out.append((n, Pr, pl.get("classe"), pl.get("alignement")))
+    return out

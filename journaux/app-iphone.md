@@ -6,10 +6,19 @@ Release : tag `ios-v<version>` (IPA non signée, à installer avec Sideloadly).
 
 Compatible avec : écrit le format de capture 2 (champs LiDAR ajoutés), lu par le moteur ≥ 0.3.0 ;
 confiance et pose LiDAR utilisées par ≥ 0.5.0 ; couverture_lieu.json lue et reprise.json écrit
-par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0 ; siège modèle et cote Entraxe lus par ≥ 0.12.0 ; pièces et passages lus par ≥ 0.13.0.
+par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0 ; siège modèle et cote Entraxe lus par ≥ 0.12.0 ; pièces et passages lus par ≥ 0.13.0 ; plans ARKit (plans_ar) lus par ≥ 0.17.0.
 
 Règle : toute modification de `Sources/`, `Resources/` ou `project.yml` monte la version (les deux
 fichiers) et ajoute ici, en haut, un titre `## <version> — <date>`. La CI refuse sinon.
+
+## 0.16.0 — 2026-12-15
+
+Plans ARKit exportés pour compléter les murs unis (demande d'Arthur, piste 2 ; moteur ≥ 0.17.0).
+- capture.json porte `plans_ar` : chaque plan détecté par ARKit (sol, plafond, murs), avec sa pose
+  dans le repère AR, son contour, son orientation et son classement. Les plans fusionnés par ARKit
+  sont retirés ; les plans d'un ancien repère AR sont gardés. Une capture rouverte les garde.
+- Le traitement s'en sert pour boucher les trous des murs unis que la stéréo ne voit pas ; ces
+  morceaux sont marqués « devinés » dans le contrôle de fidélité.
 
 ## 0.15.0 — 2026-12-12
 

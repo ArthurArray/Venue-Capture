@@ -318,6 +318,14 @@ plans_surface_min_m2 = 0.3
 # Désactivé : gain faible (+1 à 2 points sur la salle unie) et instable (salle difficile : 13 à
 # 20 m² comblés selon le passage, précision −4 points).
 combler_plans = false
+# Plans détectés par ARKit (app ≥ 0.16.0) : dans leur contour, les trous du maillage (murs unis)
+# sont bouchés à plat, en carreaux de plans_ar_cellule_m, marqués devinés par le contrôle de
+# fidélité. Plan recalé sur le maillage à moins de plans_ar_ecart_m s'il y a assez de points.
+plans_ar = true
+plans_ar_aire_min_m2 = 1.0
+plans_ar_cellule_m = 0.05
+plans_ar_ecart_m = 0.10
+plans_ar_points_recalage = 500
 combler_plan_min_m2 = 1.0
 combler_cellule_m = 0.05
 combler_fermeture_m = 0.6

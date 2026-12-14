@@ -42,6 +42,15 @@ env = { SYNTH_VOLUMES = "1", SYNTH_UNI = "1" }
 mode = "app"
 
 [[scene]]
+nom = "salle_unie_ar"
+description = "murs et plafond unis, capture de l'app avec poses et plans ARKit (simulés)"
+type = "synthese"
+source = "salle_uni"
+env = { SYNTH_VOLUMES = "1", SYNTH_UNI = "1" }
+mode = "app"
+ar = true
+
+[[scene]]
 nom = "salle_sans_app"
 description = "photos seules, ni gravité, ni AR, mires ignorées ; une cote connue pour l'échelle"
 type = "synthese"

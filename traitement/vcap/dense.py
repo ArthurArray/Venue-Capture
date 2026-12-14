@@ -1178,6 +1178,56 @@ def combler_plans(planes, P, md):
     return np.concatenate(Vs), np.concatenate(Fs)
 
 
+def combler_plans_ar(plans, V, F, md):
+    """Murs unis complétés par les plans d'ARKit (contour mesuré par l'iPhone) : dans chaque
+    contour, les carreaux où le maillage n'a rien sont ajoutés à plat. Le plan est recalé sur le
+    maillage proche s'il y en a assez (ARKit est à quelques cm près). Renvoie (V, F, aire m²)."""
+    cel = float(md.get("plans_ar_cellule_m", 0.05))
+    tol = float(md.get("plans_ar_ecart_m", 0.10))
+    S = points_sur_faces(V, F, cel / 2) if len(F) else np.zeros((0, 3))
+    Vs, Fs, nv, aire = [], [], 0, 0.0
+    for n, Pc, _cl, _al in plans:
+        d0 = float(np.median(Pc @ n))
+        near = S[np.abs(S @ n - d0) < tol]
+        u = np.cross(n, [0, 0, 1.0] if abs(n[2]) < 0.9 else [1.0, 0, 0])
+        u /= np.linalg.norm(u)
+        v = np.cross(n, u)
+        q = np.stack([Pc @ u, Pc @ v], 1)
+        o = q.min(0) - 2 * cel
+        W, H = (np.ceil((q.max(0) - o) / cel).astype(int) + 3)
+        if W * H > 25_000_000:
+            continue
+        poly = np.zeros((H, W), np.uint8)
+        cv2.fillPoly(poly, [np.round((q - o) / cel).astype(np.int32)], 1)
+        dans = np.zeros((H, W), bool)
+        d = d0
+        if len(near):
+            qn = np.stack([near @ u, near @ v], 1)
+            ij = np.floor((qn - o) / cel).astype(int)
+            ok = (ij[:, 0] >= 0) & (ij[:, 0] < W) & (ij[:, 1] >= 0) & (ij[:, 1] < H)
+            ij, nr = ij[ok], near[ok]
+            inside = poly[ij[:, 1], ij[:, 0]] > 0
+            if inside.sum() >= int(md.get("plans_ar_points_recalage", 500)):
+                d = float(np.median(nr[inside] @ n))     # recalé sur la surface mesurée
+            dans[ij[:, 1], ij[:, 0]] = True
+        occ = cv2.dilate(dans.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+        neuf = (poly > 0) & ~occ
+        yy, xx = np.nonzero(neuf)
+        if not len(xx):
+            continue
+        c0 = o[None] + np.stack([xx, yy], 1) * cel
+        coins = [c0, c0 + [cel, 0], c0 + [cel, cel], c0 + [0, cel]]
+        m = len(xx)
+        Vs.append(np.concatenate([c[:, :1] * u + c[:, 1:] * v + d * n for c in coins]))
+        i = np.arange(m) + nv
+        Fs.append(np.concatenate([np.stack([i, i + m, i + 2 * m], 1), np.stack([i, i + 2 * m, i + 3 * m], 1)]))
+        nv += 4 * m
+        aire += m * cel * cel
+    if not Vs:
+        return V, F, 0.0
+    return np.concatenate([V, np.concatenate(Vs)]), np.concatenate([F, np.concatenate(Fs) + len(V)]), aire
+
+
 def clean_mesh(V, F, box_lo, box_hi, min_part):
     """Garde les faces dans la boîte de la salle (+ marge) et les morceaux assez grands."""
     inside = np.all((V >= box_lo) & (V <= box_hi), axis=1)
@@ -1712,6 +1762,15 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
                 V = np.concatenate([V, Vc])
                 stats["plans_combles_m2"] = round(aire, 2)
                 _log(f"maillage : {aire:.1f} m² de trous comblés sur les grands plans")
+    # murs unis complétés par les plans ARKit (app ≥ 0.16.0) : morceaux devinés (vcap 0.17.0)
+    if md.get("plans_ar") and sims:
+        from . import ar as arm
+        pa = arm.plans_ar(cap, sims, frame, float(md.get("plans_ar_aire_min_m2", 1.0)))
+        if pa:
+            V, F, aire = combler_plans_ar(pa, V, F, md)
+            stats["plans_ar"] = len(pa)
+            stats["plans_ar_combles_m2"] = round(aire, 2)
+            _log(f"maillage : {len(pa)} plans ARKit, {aire:.1f} m² de murs unis complétés")
     # simplification après redressement : les zones planes se réduisent à peu de faces
     if fmax and len(F) > fmax:
         V, F = simplify(frame.to_colmap(V), F, fmax / len(F), work)
