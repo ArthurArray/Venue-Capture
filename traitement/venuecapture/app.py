@@ -69,7 +69,7 @@ class App:
         root.title(f"Venue Capture {APP_VERSION} — traitement")
         root.minsize(760, 520)
         self.v = {k: tk.StringVar() for k in ("capture", "sortie", "travail", "config", "bande", "maitresse",
-                                              "plan", "plan_echelle")}
+                                              "plan", "plan_echelle", "ajouts")}
         self.detail = tk.BooleanVar(value=False)
         self.etat = tk.StringVar(value="Prêt.")
         self._prefs_lire()
@@ -84,6 +84,8 @@ class App:
             ("Réglages .toml (facultatif)", "config", self.choisir_config, "Parcourir…"),
             ("Photo maîtresse (facultatif)", "maitresse", self.choisir_maitresse, "Choisir…"),
             ("Plan coté vu de dessus (facultatif)", "plan", self.choisir_plan, "Choisir…"),
+            # vidéos du drone (GoPro fisheye redressée), photos d'appareil : jointes au scan de l'iPhone
+            ("Vidéos drone / autres caméras (facultatif)", "ajouts", self.choisir_ajouts, "Ajouter…"),
         ]
         for i, (lab, key, cmd, txt) in enumerate(lignes):
             ttk.Label(f, text=lab).grid(row=i, column=0, sticky="w", pady=2)
@@ -191,9 +193,20 @@ class App:
         d = os.path.normpath(d)
         self.v["capture"].set(d)
         self.v["maitresse"].set("")
+        self.v["ajouts"].set("")
         nom = os.path.basename(d)
         self.v["sortie"].set(os.path.join(os.path.dirname(d), nom + ".vcap"))
         self.v["travail"].set(os.path.join(os.path.dirname(d), nom + "_travail"))
+
+    def choisir_ajouts(self):
+        fs = filedialog.askopenfilenames(
+            title="Vidéos du drone ou photos d'une autre caméra, à joindre au même scan",
+            filetypes=[("Vidéos et photos", "*.mp4 *.MP4 *.mov *.MOV *.m4v *.avi *.mkv *.mts *.jpg *.JPG *.jpeg *.heic *.png"),
+                       ("Tous les fichiers", "*")])
+        if not fs:
+            return
+        deja = [x.strip() for x in self.v["ajouts"].get().split(";") if x.strip()]
+        self.v["ajouts"].set(" ; ".join(deja + [os.path.normpath(x) for x in fs if os.path.normpath(x) not in deja]))
 
     def choisir_sortie(self):
         p = filedialog.asksaveasfilename(title="Paquet .vcap", defaultextension=".vcap",
@@ -386,6 +399,13 @@ class App:
             a += ["--bande", bande]
         if self.v["maitresse"].get().strip():
             a += ["--photo-maitresse", self.v["maitresse"].get().strip()]
+        for x in (y.strip() for y in self.v["ajouts"].get().split(";")):
+            if not x:
+                continue
+            if not os.path.exists(x):
+                messagebox.showerror("Venue Capture", f"Vidéo ou dossier introuvable :\n{x}")
+                return None
+            a += ["--ajout", x]
         pa = self._args_plan()
         if pa is None:
             return None

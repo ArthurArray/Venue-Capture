@@ -58,7 +58,9 @@ def matching_mode(cap, cfg, poses):
     # alignées en séquentiel contre 145 en exhaustif sur la salle de synthèse)
     if n <= al["seuil_exhaustif"] or (len(poses) < 0.8 * n and n <= al.get("seuil_exhaustif_vrac", 300)):
         return "exhaustive"
-    if len(poses) >= 0.8 * n:
+    # iPhone + apports (drone, GoPro) : les photos de l'iPhone guident par leurs poses AR
+    n_app = sum(1 for e in cap["images"] if not e.get("ajout"))
+    if len(poses) >= 0.8 * n or (n_app and len(poses) >= 0.8 * n_app and n_app < n):
         return "ar"
     video = sum(1 for e in cap["images"] if e.get("groupe_camera"))
     return "semblables" if vrac and video < 0.5 * n else "sequential"
@@ -90,9 +92,11 @@ def vocab_tree(src):
 
 def app_intrinsics(cap):
     """(f, cx, cy) médians des photos de l'app si elles ont toutes la même taille, sinon None."""
-    K = [e["intrinsics"] for e in cap.get("images", []) if e.get("intrinsics") and e.get("size")]
-    sizes = {tuple(e["size"]) for e in cap.get("images", []) if e.get("size")}
-    if not K or len(K) < len(cap["images"]) or len(sizes) != 1:
+    # photos de l'iPhone seulement : les apports (drone, GoPro) ont leur propre caméra
+    ims = [e for e in cap.get("images", []) if not e.get("groupe_camera") and not e.get("ajout")]
+    K = [e["intrinsics"] for e in ims if e.get("intrinsics") and e.get("size")]
+    sizes = {tuple(e["size"]) for e in ims if e.get("size")}
+    if not K or len(K) < len(ims) or len(sizes) != 1:
         return None
     K = np.array(K, float)
     return float(np.median((K[:, 0] + K[:, 1]) / 2)), float(np.median(K[:, 2])), float(np.median(K[:, 3]))
@@ -105,6 +109,20 @@ def groupes_camera(cap):
         if e.get("groupe_camera"):
             g.setdefault(e["groupe_camera"], []).append(e["file"])
     return g
+
+
+def params_groupe(cap, groupe, modele):
+    """Focale et centre connus des images d'une vidéo redressée (objectif fisheye, vcap ≥ 0.16.0),
+    au format des paramètres COLMAP du modèle ; "" si inconnus."""
+    for e in (cap or {}).get("images", []):
+        if e.get("groupe_camera") == groupe and e.get("intrinsics"):
+            f, _, cx, cy = e["intrinsics"]
+            extra = {"SIMPLE_PINHOLE": "", "PINHOLE": None, "SIMPLE_RADIAL": ",0", "RADIAL": ",0,0"}.get(modele)
+            if extra is None:
+                return ""
+            # OpenCV (centre du 1er pixel en 0) -> COLMAP (en 0.5)
+            return f"{f},{cx + 0.5},{cy + 0.5}{extra}"
+    return ""
 
 
 def preparer_sfm(image_dir, work, cfg, cap=None):
@@ -202,12 +220,13 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
         reader.mask_path = masks  # zones à 0 (personnes, zones brûlées) ignorées par l'alignement
     camera_mode = al["mode_camera"]
     known = app_intrinsics(cap) if (cap and al["intrinseques_app"]) else None
+    params_app = ""
     if known:
         # photos de l'app : focale et centre connus par ARKit (les JPEG n'ont pas d'EXIF de focale)
         f, cx, cy = known
         extra = {"SIMPLE_PINHOLE": "", "PINHOLE": None, "SIMPLE_RADIAL": ",0", "RADIAL": ",0,0"}.get(al["modele_camera"])
         if extra is not None:
-            reader.camera_params = f"{f},{cx},{cy}{extra}"
+            params_app = f"{f},{cx},{cy}{extra}"
             camera_mode = "SINGLE"
             log(f"intrinsèques de l'app : f={f:.1f} px, centre ({cx:.1f}, {cy:.1f})")
     # GPU par COLMAP CUDA (colmap.exe) quand pycolmap n'a pas CUDA (Windows) ; repli processeur
@@ -216,25 +235,32 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
     av.etape("points")  # avancement : lignes « Processed file [i/n] » de COLMAP, lues par l'appli
     gi = al.get("gpu_index", 0)
     # une caméra par vidéo (même objectif pour toutes ses images), le reste selon mode_camera
+    # lots d'extraction (noms, mode de caméra, paramètres de départ) : une caméra par vidéo ;
+    # photos de l'iPhone (focale ARKit) ; photos d'autres appareils jointes au scan (vcap ≥ 0.16.0)
     groupes = groupes_camera(cap)
     dans_groupes = {f for v in groupes.values() for f in v}
-    reste = [e["file"] for e in (cap or {}).get("images", []) if e["file"] not in dans_groupes]
-    lots = [(sorted(v), "SINGLE") for v in groupes.values()]
-    if not groupes:
-        lots = [([], camera_mode)]
-    elif reste:
-        lots.append((reste, camera_mode))
+    ims = (cap or {}).get("images", [])
+    reste = [e["file"] for e in ims if e["file"] not in dans_groupes and not e.get("ajout")]
+    autres = [e["file"] for e in ims if e["file"] not in dans_groupes and e.get("ajout")]
+    lots = [(sorted(v), "SINGLE", params_groupe(cap, g, al["modele_camera"])) for g, v in groupes.items()]
+    if not groupes and not autres:
+        lots = [([], camera_mode, params_app)]
+    else:
+        if reste:
+            lots.append((reste, camera_mode, params_app))
+        if autres:
+            lots.append((autres, al["mode_camera"], ""))
     if groupes:
         log(f"{len(groupes)} vidéo(s) : une caméra par vidéo")
     if gpu:
         try:
-            for k, (noms, mode_c) in enumerate(lots):
+            for k, (noms, mode_c, params) in enumerate(lots):
                 liste = ""
                 if noms:
                     liste = os.path.join(work, f"liste_photos_{k}.txt")
                     with open(liste, "w", encoding="utf-8") as f:
                         f.writelines(n + "\n" for n in noms)
-                cmx.extraire(gpu, db, sfm_dir, al["modele_camera"], mode_c, reader.camera_params, masks,
+                cmx.extraire(gpu, db, sfm_dir, al["modele_camera"], mode_c, params, masks,
                              al["points_par_photo"], log, gi, image_list=liste)
         except Exception as e:  # noqa: BLE001
             log(f"COLMAP CUDA en échec ({e}) : extraction refaite sur le processeur")
@@ -247,7 +273,8 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
         ext.sift.max_num_features = al["points_par_photo"]
         if al.get("taille_max_px", 0) > 0:  # photos réduites pour l'extraction (contrôle rapide)
             ext.max_image_size = int(al["taille_max_px"])
-        for noms, mode_c in lots:
+        for noms, mode_c, params in lots:
+            reader.camera_params = params
             pycolmap.extract_features(db, sfm_dir, image_names=noms, camera_mode=getattr(pycolmap.CameraMode, mode_c),
                                       reader_options=reader, extraction_options=ext, device=dev)
     log("points d'intérêt extraits" + (" (GPU)" if gpu else ""))
@@ -278,7 +305,9 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
         sur_cpu()
     if mode == "ar" and poses:
         pairs = arm.ar_pairs(cap, poses, al["voisins_ar"], al["angle_voisins_ar_deg"],
-                             seq_overlap=5, junction=al["raccord_photos"])
+                             seq_overlap=5, junction=al["raccord_photos"],
+                             video_overlap=al["recouvrement_sequentiel"],
+                             video_raccord_pas=al.get("video_raccord_pas", 6))
         pp = os.path.join(work, "paires_ar.txt")
         with open(pp, "w", encoding="utf-8") as f:
             f.writelines(f"{a} {b}\n" for a, b in pairs)

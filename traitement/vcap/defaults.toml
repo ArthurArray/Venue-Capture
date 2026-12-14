@@ -88,6 +88,9 @@ seuil_exhaustif = 300
 # au-delà, comparaison aux images les plus semblables (arbre de vocabulaire), séquentielle pour la vidéo.
 seuil_exhaustif_vrac = 300
 recouvrement_sequentiel = 15
+# iPhone + vidéo (drone, GoPro) : une image de vidéo sur video_raccord_pas est appariée à toutes
+# les photos de l'iPhone (les autres suivent la vidéo et l'arbre de vocabulaire).
+video_raccord_pas = 6
 # Appariement "ar" : nombre de voisines par photo, écart de visée maximal (degrés),
 # photos de début et de fin de chaque repère AR comparées aux autres repères.
 voisins_ar = 20
@@ -123,8 +126,7 @@ gpu_index = 0
 # Une image est gardée chaque fois que la vue s'est déplacée de deplacement_pct % de la largeur
 # (ou après ecart_max_s secondes), la plus nette des candidates ; les images plus floues que
 # nettete_min_rel × la médiane de leurs voisines sont écartées. Une caméra par vidéo.
-# GoPro : préférer un champ « Moyen » ou « Étroit » (ou « Linéaire ») ; le très grand angle
-# (fisheye) se corrige moins bien.
+# GoPro en grand angle (fisheye) : étalonnée puis redressée (réglages objectif ci-dessous).
 analyse_ips = 4.0
 deplacement_pct = 6.0
 ecart_max_s = 4.0
@@ -133,6 +135,35 @@ images_max = 400
 taille_max_px = 0
 luminance_min = 0.04
 qualite_jpeg = 95
+# Objectif fisheye (vcap ≥ 0.16.0) : "auto" (GoPro reconnue au nom du fichier GOPR…, GP…, GX…,
+# ou dossier nommé gopro, fisheye, phantom), "fisheye" ou "normal". Une vidéo fisheye est
+# étalonnée (mires ChArUco filmées, sinon auto-étalonnage, sinon profil générique « à
+# vérifier ») puis redressée avant l'alignement (vcap/objectif.py).
+objectif = "auto"
+# Champ horizontal approximatif du fisheye (°), point de départ de l'étalonnage
+# (GoPro HERO3/4 en grand angle : environ 120°).
+fisheye_champ_deg = 120.0
+# Champ horizontal gardé après redressement (°) : une image rectiligne ne peut pas tout montrer.
+redresse_champ_max_deg = 110.0
+# Étalonnage par les mires : images où une mire est vue avec au moins mire_coins_min coins.
+mire_images_min = 8
+mire_coins_min = 12
+# Part du champ (grille 8 × 6) où des coins de mire doivent avoir été vus : sinon la distorsion
+# des bords serait devinée, et l'auto-étalonnage prend le relais.
+mire_couverture_min = 0.6
+mire_erreur_max_px = 1.5
+auto_etalonnage = true
+auto_images_max = 60
+# Profil d'objectif déjà calculé (objectif_<vidéo>.json du dossier de travail) à réutiliser
+# pour d'autres vidéos de la même caméra ; vide = calcul pour chaque vidéo.
+profil = ""
+
+[ajouts]
+# Autres caméras jointes au même scan (vcap ≥ 0.16.0) : vidéos de drone ou de GoPro, photos
+# d'appareil, ajoutées à la capture de l'iPhone. Elles sont alignées avec ses photos et en
+# prennent l'échelle (mires, poses AR). Aussi lus d'office : sous-dossiers ajouts/, drone/,
+# gopro/, videos/ du dossier de capture. Option --ajout (répétable) ou bouton de l'appli bureau.
+sources = []
 
 [ar]
 # Recalage des poses AR de l'app sur l'alignement photo (un recalage par repère AR).

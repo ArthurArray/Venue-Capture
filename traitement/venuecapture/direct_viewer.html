@@ -73,6 +73,11 @@
   #badge .cle { color: var(--doux); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
   @media (max-width: 640px) { #carte { grid-template-columns: 1fr; justify-items: center; } }
   .aide { color: var(--doux); font-size: 11px; margin-top: 8px; }
+  /* retour vidéo du drone (bureau ≥ 0.15.0) : panneau à droite, sous le badge */
+  #drone { top: 56px; right: 12px; width: min(34vw, 440px); display: none; }
+  #drone img { width: 100%; display: block; border-radius: 6px; background: #000; min-height: 60px; margin: 6px 0; }
+  #drone code { font-size: 11px; color: var(--texte); word-break: break-all; }
+  #drone .alerte { color: var(--faible); font-weight: 600; min-height: 18px; }
 </style>
 </head>
 <body>
@@ -144,6 +149,7 @@
       <button id="recentrer">Recentrer</button>
       <button id="plyCubes">PLY cubes</button>
       <button id="plyPoints">PLY points</button>
+      <button id="bDrone" title="Retour vidéo du drone (DJI Fly en RTMP ou récepteur USB)">Drone…</button>
     </div>
     <div class="aide">Glisser : tourner · Maj + glisser ou clic droit : déplacer · Molette : zoom.
       Couverture calculée par l'iPhone avec toutes les photos enregistrées (celles du modèle
@@ -151,6 +157,31 @@
       à compléter garde sa teinte orange ou rouge ; un cube encore sans couleur prend celle de
       sa couverture. Aperçu grossier : le modèle précis se calcule à la fin.</div>
   </fieldset>
+</div>
+
+<div class="panneau" id="drone">
+  <h1>Drone en direct</h1>
+  <div class="etat"><span class="pastille" id="drPastille"></span><span id="drEtat">Arrêté</span></div>
+  <div class="modes" role="group" aria-label="Source">
+    <button id="drRtmp" aria-pressed="true" title="DJI Fly : Diffusion en direct, RTMP">DJI Fly (RTMP)</button>
+    <button id="drUsb" aria-pressed="false" title="Récepteur vidéo analogique branché en USB (Phantom 2)">Récepteur USB</button>
+  </div>
+  <div id="drAide" class="aide" style="margin-top:4px"></div>
+  <img id="drImage" alt="Retour vidéo du drone" style="display:none">
+  <div class="alerte" id="drAlerte"></div>
+  <div class="chiffres">
+    <span title="Images qui seraient gardées pour le scan (vue assez déplacée, la plus nette)">Images utiles</span><b id="drUtiles">0</b>
+    <span>Floues écartées</span><b id="drFloues">0</b>
+    <span>Trop sombres</span><b id="drSombres">0</b>
+    <span>Glissement de la vue</span><b id="drVitesse">–</b>
+  </div>
+  <div class="boutons">
+    <button class="prim" id="drGo">Recevoir le drone</button>
+    <button id="drFermer">Masquer</button>
+  </div>
+  <div class="aide">L'aperçu juge la vidéo comme le traitement : il compte les images utiles et
+    signale le flou, le manque de lumière et les passages trop rapides. Pour le modèle final,
+    joindre la vidéo de la carte SD au scan de l'iPhone (« Vidéos drone » de l'appli bureau).</div>
 </div>
 
 <div class="panneau" id="image" style="display:none">
@@ -573,6 +604,42 @@ bCle.onclick = async () => {
 window.addEventListener("keydown", e => { if (e.key === "Escape" && carteOuverte) montrerCarte(false); });
 async function boucleAppairage() { await appairage(); setTimeout(boucleAppairage, carteOuverte ? 1500 : 3000); }
 boucleAppairage();
+
+// --- drone en direct --------------------------------------------------------------
+let droneSource = "rtmp", droneOuvert = false;
+const $ = id => document.getElementById(id);
+function droneMontrer(v) { droneOuvert = v; $("drone").style.display = v ? "block" : "none"; if (v) sonderDrone(); }
+$("bDrone").onclick = () => droneMontrer(!droneOuvert);
+$("drFermer").onclick = () => droneMontrer(false);
+for (const [id, src] of [["drRtmp", "rtmp"], ["drUsb", "usb"]]) {
+  $(id).onclick = () => { droneSource = src; $("drRtmp").setAttribute("aria-pressed", src === "rtmp");
+                          $("drUsb").setAttribute("aria-pressed", src === "usb"); sonderDrone(); };
+}
+let droneActif = false;
+$("drGo").onclick = async () => {
+  try { await commande(droneActif ? "/api/drone/arreter" : `/api/drone/demarrer?source=${droneSource}&n=0`); }
+  catch (e) { $("drAlerte").textContent = "Commande refusée."; }
+  sonderDrone();
+};
+async function sonderDrone() {
+  let e;
+  try { e = await (await fetch(api("/api/drone"), { cache: "no-store" })).json(); } catch (x) { return; }
+  droneActif = !!e.actif;
+  $("drGo").textContent = droneActif ? "Arrêter la réception" : "Recevoir le drone";
+  pastille("drPastille", !droneActif ? "" : e.recu && e.etat === "reçu" ? "ok" : "lent");
+  $("drEtat").textContent = !droneActif ? "Arrêté" : e.etat === "reçu" ? "Image reçue" : "En attente du drone…";
+  $("drAide").innerHTML = droneSource === "rtmp"
+    ? "Dans DJI Fly : Diffusion en direct &gt; RTMP, adresse :<br>" + (e.urls || []).map(u => `<code>${u}</code>`).join("<br>")
+      + "<br>Téléphone et ordinateur sur le même réseau (partage de connexion ou Wi-Fi)."
+    : "Récepteur vidéo 5,8 GHz branché en USB (clé de capture vue comme une webcam).";
+  $("drAlerte").textContent = e.erreur || (droneActif ? e.alerte || "" : "");
+  $("drUtiles").textContent = e.utiles ?? 0; $("drFloues").textContent = e.floues ?? 0;
+  $("drSombres").textContent = e.sombres ?? 0;
+  $("drVitesse").textContent = e.vitesse_pct_s != null ? `${e.vitesse_pct_s} % de l'image/s` : "–";
+  if (e.recu) { $("drImage").style.display = "block"; $("drImage").src = api("/api/drone/image", { t: Date.now() }); }
+}
+async function boucleDrone() { if (droneOuvert) await sonderDrone(); setTimeout(boucleDrone, 1000); }
+boucleDrone();
 
 async function boucle() { await scenes(); await sonder(); setTimeout(boucle, 800); }
 boucle();

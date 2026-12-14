@@ -121,7 +121,8 @@ def ar_scale(sims):
 # Appariement guidé par les poses AR
 # ---------------------------------------------------------------------------
 
-def ar_pairs(cap, poses, neighbours=20, max_angle_deg=100.0, seq_overlap=5, junction=15):
+def ar_pairs(cap, poses, neighbours=20, max_angle_deg=100.0, seq_overlap=5, junction=15,
+             video_overlap=15, video_raccord_pas=6):
     """Liste de paires (nom1, nom2) à apparier.
 
     - même repère AR : pour chaque photo, les `neighbours` photos qui regardent la même zone
@@ -131,7 +132,10 @@ def ar_pairs(cap, poses, neighbours=20, max_angle_deg=100.0, seq_overlap=5, junc
     - ordre de prise de vue : chaque photo avec les seq_overlap suivantes ;
     - raccords : toutes les paires entre photos de mires (passe Échelle), et entre les
       `junction` premières et dernières photos de chaque repère AR et tous les autres repères ;
-    - photos sans pose AR : appariées à toutes les autres.
+    - photos sans pose AR : appariées à toutes les autres ;
+    - images d'une vidéo (drone, GoPro, vcap ≥ 0.16.0) : chacune avec les `video_overlap`
+      suivantes de la même vidéo, et une sur `video_raccord_pas` avec toutes les photos de
+      l'iPhone et des autres vidéos (le reste du raccord passe par l'arbre de vocabulaire).
     """
     names = [e["file"] for e in cap["images"]]
     idx = {n: i for i, n in enumerate(names)}
@@ -190,7 +194,21 @@ def ar_pairs(cap, poses, neighbours=20, max_angle_deg=100.0, seq_overlap=5, junc
             for a in js:
                 for b in others:
                     add(a, b)
-    no_pose = [n for n in names if n not in poses]
+    groupe = {e["file"]: e.get("groupe_camera") for e in cap["images"]}
+    videos = {}
+    for n in names:
+        if n not in poses and groupe.get(n):
+            videos.setdefault(groupe[n], []).append(n)
+    for g, lst in videos.items():
+        lst.sort(key=lambda n: idx[n])
+        for i, a in enumerate(lst):
+            for b in lst[i + 1:i + 1 + video_overlap]:
+                add(a, b)
+        for a in lst[::max(1, video_raccord_pas)]:
+            for b in names:
+                if groupe.get(b) != g:
+                    add(a, b)
+    no_pose = [n for n in names if n not in poses and not groupe.get(n)]
     for a in no_pose:
         for b in names:
             add(a, b)
