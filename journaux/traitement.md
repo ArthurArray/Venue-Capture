@@ -36,12 +36,12 @@ blancs) 12,6 → 47,9 ; kicker 23,3 → 35,6 ; terrains 5,5 → 60,3.
   vraies surfaces : ETH3D terrains, salle unie de synthèse 4,7 → 35).
 - Verticale des photos en vrac : photos prises en portrait reconnues (haut = l'un des 4 bords).
 - Maillage : faces à plus de `rognage_points_m` (3 cm) des points denses retirées (surfaces
-  inventées par Poisson), sauf prolongement d'un plan mesuré quand le repère est sûr ; trous des
-  grands plans entourés de surface mesurée comblés à plat (`combler_plans`, au plus autant que
-  la surface mesurée du plan) ; Poisson sans les points isolés lointains, profondeur selon
+  inventées par Poisson), sauf prolongement d'un plan mesuré quand le repère est sûr ; comblement
+  à plat des trous des grands plans disponible mais désactivé (`combler_plans = false` : gain
+  faible et instable d'un passage à l'autre) ; Poisson sans les points isolés lointains, profondeur selon
   l'étendue (`poisson_cellule_m`, `poisson_profondeur_max`).
 - Alignement reproductible au choix (`[alignement] graine`, -1 = libre) : graine des RANSAC et
-  de la reconstruction, appariement sur un seul fil (sur plusieurs fils il variait : salle
+  de la reconstruction, appariement et reconstruction sur un seul fil (sur plusieurs fils il variait : salle
   difficile, précision 84 à 91 avec le même moteur ; l'appariement exact, essayé d'abord, prenait
   3 h 47 par salle). Le banc fixe la graine à 0 et Poisson sur un fil (choix d'Arthur : banc
   reproductible, plus lent).

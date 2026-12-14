@@ -326,6 +326,7 @@ def run_sfm(image_dir, work, cfg, cap=None, threads=-1):
     iopt = pycolmap.IncrementalPipelineOptions()
     if graine >= 0:
         iopt.random_seed = graine
+        iopt.num_threads = 1
     try:
         recs = pycolmap.incremental_mapping(db, image_dir, sparse, options=iopt, next_image_callback=suivante)
     except TypeError:  # pycolmap sans rappel

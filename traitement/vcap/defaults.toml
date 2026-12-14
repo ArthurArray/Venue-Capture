@@ -277,7 +277,9 @@ plans_angle_deg = 15.0
 plans_surface_min_m2 = 0.3
 # Trous des grands plans (≥ combler_plan_min_m2) entièrement entourés de surface mesurée (mur
 # blanc, plafond uni) comblés à plat : grille de combler_cellule_m, fermeture de combler_fermeture_m.
-combler_plans = true
+# Désactivé : gain faible (+1 à 2 points sur la salle unie) et instable (salle difficile : 13 à
+# 20 m² comblés selon le passage, précision −4 points).
+combler_plans = false
 combler_plan_min_m2 = 1.0
 combler_cellule_m = 0.05
 combler_fermeture_m = 0.6
