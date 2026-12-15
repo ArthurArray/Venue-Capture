@@ -7,7 +7,7 @@ bureau dans `traitement/venuecapture/packaging_info.py` (`APP_VERSION`)
 
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
-| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.17.0 (maillage OpenMVS avec trous bouchés par Poisson, murs unis complétés par les plans ARKit ; 0.16.0 = vidéo de drone jointe au scan de l'iPhone, GoPro fisheye redressée ; 0.15.0 = stéréo sur murs peu texturés, ETH3D ; 0.14.0 = photos en vrac, vidéos, échelle sans mire, banc de mesure ; 0.13.0 = bilan des pièces et passages ; 0.12.0 = sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
+| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.17.0 (maillage OpenMVS (Poisson en secours), murs unis complétés par les plans ARKit ; 0.16.0 = vidéo de drone jointe au scan de l'iPhone, GoPro fisheye redressée ; 0.15.0 = stéréo sur murs peu texturés, ETH3D ; 0.14.0 = photos en vrac, vidéos, échelle sans mire, banc de mesure ; 0.13.0 = bilan des pièces et passages ; 0.12.0 = sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
 | Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, plan_lignes.json, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M2 rév. A (8 mires : n° 1-6 A3 carré 50 mm, n° 7-8 A4 carré 35 mm) | moteur ≥ 0.8.2 ; n° 1-2 = mires A3 de M1 rév. A ; M1 A4 retirée |
@@ -26,13 +26,15 @@ la stéréo intégrée voit mal les murs unis et Poisson invente des surfaces en
 (ETH3D : précision du nuage 75-80 %, du maillage 55-60 %). Nouvelle méthode : maillage OpenMVS
 tiré des points et des lignes de vue, Poisson gardé pour boucher ses trous et en secours, plans
 ARKit de l'iPhone pour compléter les murs unis.
-- **Maillage OpenMVS + Poisson** (`dense.py`, `openmvs_combler`) : le nuage dense d'OpenMVS est
-  gardé (normales estimées) ; Poisson calculé sur ce nuage ne sert qu'à boucher les trous du
-  maillage OpenMVS : seuls ses morceaux qui bordent le maillage mesuré et font au plus
-  `combler_trous_max_m2` (6 m²) sont ajoutés, les morceaux isolés sont écartés. Variantes
-  `"non"` (OpenMVS seul) et `"poisson_seul"` pour le banc. Plus de rognage à 3 cm des points
-  sur ce maillage (il vient déjà des points) ; contrôle de la boîte et contrôle de fidélité
-  reprennent le nuage OpenMVS.
+- **Maillage OpenMVS, Poisson en secours** (`dense.py`, `openmvs_combler`) : le nuage dense
+  d'OpenMVS est gardé (normales estimées ; lecteur PLY qui saute les listes de vues). Trois
+  variantes mesurées au banc ETH3D complet (F5 cm office / kicker / terrains) : OpenMVS seul
+  46,3 / 57,5 / 60,4 (réglage par défaut `"non"`), OpenMVS + Poisson qui bouche ses trous
+  46,0 / 54,3 / 61,1 (`"poisson"` : seuls les morceaux de Poisson qui bordent le maillage mesuré
+  et font au plus `combler_trous_max_m2` sont ajoutés), Poisson seul sur ce nuage
+  (`"poisson_seul"`) ; moteur intégré 47,7 / 40,8 / 61,6. Si OpenMVS échoue, le modèle est refait
+  par COLMAP CUDA ou le moteur intégré avec Poisson. Plus de rognage à 3 cm des points sur ce
+  maillage ; contrôle de la boîte et contrôle de fidélité reprennent le nuage OpenMVS.
 - **Murs unis complétés par les plans ARKit** (`ar.plans_ar`, `dense.combler_plans_ar`,
   `plans_ar*`) : app iPhone ≥ 0.16.0 (capture.json `plans_ar`). Dans le contour de chaque plan
   ARKit d'au moins 1 m², les carreaux de 5 cm où le maillage n'a rien sont ajoutés à plat, sur
@@ -41,8 +43,7 @@ ARKit de l'iPhone pour compléter les murs unis.
   version CPU, seulement les 4 outils et leurs bibliothèques (`packaging/openmvs_bundle.py`).
   Le moteur le trouve à côté de l'exécutable ; en « auto », il passe avant COLMAP CUDA et le
   moteur intégré pour le modèle complet. Le contrôle rapide garde le moteur intégré.
-  Banc ETH3D complet (F5 cm, intégré → OpenMVS + Poisson) : office 47,9 → 46,0, kicker
-  40,1 → 54,3, terrains 60,8 → 61,1 ; précision du maillage 73-87 % ; 3 à 5 fois plus long. Licence AGPL-3.0 (programme à part, licence et lien vers la source fournis).
+  Durée du modèle complet sur 4 cœurs : 2,5 à 3,7 fois celle du moteur intégré. Licence AGPL-3.0 (programme à part, licence et lien vers la source fournis).
 - **Banc** : étape OpenMVS (conda-forge, version CPU) quand l'essai de réglages le demande ;
   scène `salle_unie_ar` (murs unis, poses et plans ARKit simulés).
 

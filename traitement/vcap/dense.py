@@ -1670,7 +1670,13 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
     lidar_used = 0
     P_dense = cnt_dense = None
     if engine == "openmvs":
-        V, F = openmvs_mesh(dense_dir, md, mask_dir)
+        try:
+            V, F = openmvs_mesh(dense_dir, md, mask_dir)
+        except Exception as e:  # noqa: BLE001 — secours : stéréo de COLMAP ou intégrée + Poisson
+            engine = "colmap" if colmap_cuda(cfg) else "integre"
+            stats.update(moteur=engine, openmvs_echec=str(e).splitlines()[0][:200])
+            _log(f"OpenMVS en échec ({stats['openmvs_echec']}) : secours par le moteur {engine} et Poisson")
+    if engine == "openmvs":
         av.etape("maillage")
         stats["maillage"] = "openmvs"
         if md["lidar"] and any(e.get("depth") for e in cap.get("images", [])):
