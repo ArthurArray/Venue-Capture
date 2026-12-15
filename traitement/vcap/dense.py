@@ -898,7 +898,10 @@ def _run(cmd, cwd):
 
 
 def openmvs_mesh(dense_dir, md, mask_dir):
-    b = find_openmvs(md)
+    b = os.path.abspath(find_openmvs(md))
+    # chemins absolus : les outils tournent dans dense/openmvs (chemins relatifs faux sinon)
+    dense_dir = os.path.abspath(dense_dir)
+    mask_dir = os.path.abspath(mask_dir) if mask_dir else mask_dir
 
     def tool(t):
         return os.path.join(b, t + (".exe" if os.path.isfile(os.path.join(b, t + ".exe")) else ""))
@@ -1619,7 +1622,7 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
         stats["maillage"] = "openmvs"
         if md["lidar"] and any(e.get("depth") for e in cap.get("images", [])):
             stats["remarque"] = "profondeur LiDAR non utilisée par le moteur openmvs"
-        dp = openmvs_points(dense_dir)
+        dp = openmvs_points(os.path.abspath(dense_dir))
         if dp is not None and len(dp[0]) >= 1000:
             P_dense = dp[0]   # contrôle de la boîte, rognage, contrôle de fidélité
             stats["points_denses"] = int(len(P_dense))

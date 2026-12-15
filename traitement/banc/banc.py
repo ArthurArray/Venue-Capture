@@ -402,6 +402,10 @@ def comparer(res, ref, tol):
             v, v0 = n.get(k), r.get(k)
             if v is None:
                 cells.append("—")
+                # une note qui disparaît (maillage absent…) est une baisse, pas une case vide
+                if v0 is not None and "echec" not in r and tol.get(k) is not None:
+                    cells[-1] = "**absent** ⚠"
+                    baisses.append(f"{nom} : {k} {v0} → absent ({n.get('maillage', '?')})")
                 continue
             txt = f"{v:+.2f}" if k == "echelle_erreur_pct" else f"{v:g}"
             if v0 is not None and "echec" not in r:
