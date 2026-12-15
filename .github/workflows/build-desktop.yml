@@ -122,6 +122,10 @@ jobs:
           OUT=$("$D/bin/ReconstructMesh" --help 2>&1); CODE=$?
           set -e
           echo "$OUT" | head -5; echo "code $CODE"
+          if [ "$RUNNER_OS" != "macOS" ]; then
+            set +e; "$RUNNER_TEMP/omvs/Library/bin/ReconstructMesh.exe" --help 2>&1 | head -3; echo "code environnement $?"; set -e
+            ls "$RUNNER_TEMP/omvs/Library/bin" | grep -i -E "reconstruct|openmvs" | head
+          fi
           echo "$OUT" | grep -q "OpenMVS" && echo "OpenMVS : OK"
 
       - name: Vérification de l'exécutable

@@ -44,11 +44,16 @@ def deps_win(path, dirs):
     res = []
     for attr in ("DIRECTORY_ENTRY_IMPORT", "DIRECTORY_ENTRY_DELAY_IMPORT"):
         for e in getattr(pe, attr, []):
+            nom = e.dll.decode()
             for d in dirs:   # Library/bin, puis la racine (vcruntime140.dll… de vc14_runtime)
-                p = os.path.join(d, e.dll.decode())
+                p = os.path.join(d, nom)
                 if os.path.isfile(p):
                     res.append(p)
                     break
+            else:
+                sysdir = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+                if not nom.lower().startswith(("api-ms-", "ext-ms-")) and not os.path.isfile(os.path.join(sysdir, nom)):
+                    print(f"  introuvable : {nom} (importé par {os.path.basename(path)})")
     return res
 
 

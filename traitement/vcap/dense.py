@@ -936,42 +936,25 @@ def openmvs_mesh(dense_dir, md, mask_dir):
 
 
 def openmvs_points(dense_dir):
-    """Nuage dense d'OpenMVS (dense.ply : x y z, normales, couleurs) ; None s'il manque."""
+    """Nuage dense d'OpenMVS (dense.ply : x y z, normales, couleurs, vues) ; None s'il manque."""
     p = os.path.join(dense_dir, "openmvs", "dense.ply")
     if not os.path.isfile(p):
         return None
-    with open(p, "rb") as f:
-        n, props, fmt = 0, [], "binary_little_endian"
-        types = {"float": "f4", "float32": "f4", "double": "f8", "float64": "f8", "uchar": "u1",
-                 "uint8": "u1", "char": "i1", "int8": "i1", "ushort": "u2", "uint16": "u2", "short": "i2",
-                 "int16": "i2", "uint": "u4", "uint32": "u4", "int": "i4", "int32": "i4"}
-        elem = None
-        while True:
-            line = f.readline().decode("ascii", "replace").strip()
-            if line.startswith("format"):
-                fmt = line.split()[1]
-            elif line.startswith("element"):
-                elem = line.split()[1]
-                if elem == "vertex":
-                    n = int(line.split()[-1])
-            elif line.startswith("property") and elem == "vertex":
-                parts = line.split()
-                if parts[1] == "list":
-                    return None
-                props.append((parts[2], types[parts[1]]))
-            elif line == "end_header":
-                break
-        if fmt == "ascii":
-            return None
-        bo = "<" if fmt == "binary_little_endian" else ">"
-        dt = np.dtype([(k, bo + t) for k, t in props])
-        data = np.frombuffer(f.read(n * dt.itemsize), dtype=dt, count=n)
+    import trimesh
+    try:
+        m = trimesh.load(p, process=False)
+        data = m.metadata["_ply_raw"]["vertex"]["data"]
+    except Exception as e:  # noqa: BLE001
+        _log(f"OpenMVS : nuage dense illisible ({e})")
+        return None
     names = data.dtype.names
+    n = len(data)
     P = np.column_stack([data["x"], data["y"], data["z"]]).astype(float)
     N = (np.column_stack([data["nx"], data["ny"], data["nz"]]).astype(float)
          if "nx" in names else np.zeros_like(P))
     C = (np.column_stack([data["red"], data["green"], data["blue"]]).astype(np.uint8)
          if "red" in names else np.full((n, 3), 128, np.uint8))
+    _log(f"OpenMVS : {n} points denses ({', '.join(names)})")
     return P, N, C
 
 
