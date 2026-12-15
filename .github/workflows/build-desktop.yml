@@ -118,15 +118,15 @@ jobs:
           curl -sSfL -o "$D/LICENCE-OpenMVS-AGPL-3.0.txt" https://raw.githubusercontent.com/cdcseacave/openMVS/v2.4.0/LICENSE
           printf "OpenMVS 2.4.0 (AGPL-3.0), paquet conda-forge, version CPU.\nSource : https://github.com/cdcseacave/openMVS/tree/v2.4.0\nRecette conda-forge : https://github.com/conda-forge/openmvs-feedstock\n" > "$D/LISEZMOI-OpenMVS.txt"
           du -sh "$D"
+          # même réponse que dans l'environnement conda (Windows : --help ne sort rien, code 1) :
+          # une bibliothèque manquante donnerait un autre code (0xC0000135 = 127 sous bash)
           set +e
           OUT=$("$D/bin/ReconstructMesh" --help 2>&1); CODE=$?
+          if [ "$RUNNER_OS" = "macOS" ]; then REF=$("$RUNNER_TEMP/omvs/bin/ReconstructMesh" --help >/dev/null 2>&1; echo $?)
+          else REF=$("$RUNNER_TEMP/omvs/Library/bin/ReconstructMesh.exe" --help >/dev/null 2>&1; echo $?); fi
           set -e
-          echo "$OUT" | head -5; echo "code $CODE"
-          if [ "$RUNNER_OS" != "macOS" ]; then
-            set +e; "$RUNNER_TEMP/omvs/Library/bin/ReconstructMesh.exe" --help 2>&1 | head -3; echo "code environnement $?"; set -e
-            ls "$RUNNER_TEMP/omvs/Library/bin" | grep -i -E "reconstruct|openmvs" | head
-          fi
-          echo "$OUT" | grep -q "OpenMVS" && echo "OpenMVS : OK"
+          echo "$OUT" | head -3; echo "code embarqué $CODE, code environnement $REF"
+          [ "$CODE" = "$REF" ] && echo "OpenMVS : OK"
 
       - name: Vérification de l'exécutable
         run: |
