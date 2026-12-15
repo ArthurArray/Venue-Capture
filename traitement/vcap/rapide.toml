@@ -22,6 +22,9 @@ mm_par_px = 8.0
 exporter = false
 
 [modele_detaille]
+# contrôle rapide : moteur intégré (OpenMVS à 800 px est moins bon et plus lent : banc ETH3D
+# 2026-12-15, F5 45/31/54 contre 48/39/60)
+moteur = "integre"
 photos_px = 1600
 stereo_px = 800
 paires_par_photo = 3

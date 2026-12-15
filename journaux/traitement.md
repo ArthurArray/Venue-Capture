@@ -40,7 +40,9 @@ ARKit de l'iPhone pour compléter les murs unis.
 - **OpenMVS embarqué dans l'application bureau** (Mac et Windows) : OpenMVS 2.4.0 de conda-forge,
   version CPU, seulement les 4 outils et leurs bibliothèques (`packaging/openmvs_bundle.py`).
   Le moteur le trouve à côté de l'exécutable ; en « auto », il passe avant COLMAP CUDA et le
-  moteur intégré. Licence AGPL-3.0 (programme à part, licence et lien vers la source fournis).
+  moteur intégré pour le modèle complet. Le contrôle rapide garde le moteur intégré.
+  Banc ETH3D complet (F5 cm, intégré → OpenMVS + Poisson) : office 47,9 → 46,0, kicker
+  40,1 → 54,3, terrains 60,8 → 61,1 ; précision du maillage 73-87 % ; 3 à 5 fois plus long. Licence AGPL-3.0 (programme à part, licence et lien vers la source fournis).
 - **Banc** : étape OpenMVS (conda-forge, version CPU) quand l'essai de réglages le demande ;
   scène `salle_unie_ar` (murs unis, poses et plans ARKit simulés).
 
