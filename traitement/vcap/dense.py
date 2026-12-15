@@ -935,26 +935,95 @@ def openmvs_mesh(dense_dir, md, mask_dir):
     return np.asarray(m.vertices, float), np.asarray(m.faces, np.int64)
 
 
+_PLY_T = {"float": "f4", "float32": "f4", "double": "f8", "float64": "f8", "uchar": "u1", "uint8": "u1",
+          "char": "i1", "int8": "i1", "ushort": "u2", "uint16": "u2", "short": "i2", "int16": "i2",
+          "uint": "u4", "uint32": "u4", "int": "i4", "int32": "i4"}
+
+
+def read_ply_vertices(path):
+    """Sommets d'un PLY binaire, propriétés scalaires seulement ; les listes (vues et poids des
+    points d'OpenMVS) sont sautées. Renvoie {nom: tableau}."""
+    with open(path, "rb") as f:
+        head = []
+        while True:
+            line = f.readline().decode("ascii", "replace").strip()
+            head.append(line)
+            if line == "end_header" or not line:
+                break
+        buf = f.read()
+    fmt, n, props, elem = "binary_little_endian", 0, [], None
+    for line in head:
+        t = line.split()
+        if not t:
+            continue
+        if t[0] == "format":
+            fmt = t[1]
+        elif t[0] == "element":
+            elem = t[1]
+            if elem == "vertex":
+                n = int(t[2])
+        elif t[0] == "property" and elem == "vertex":
+            props.append(("list", _PLY_T[t[2]], _PLY_T[t[3]], t[4]) if t[1] == "list" else ("s", _PLY_T[t[1]], t[2]))
+    if fmt == "ascii":
+        raise ValueError("PLY texte non pris en charge")
+    bo = "<" if fmt == "binary_little_endian" else ">"
+    if not any(p[0] == "list" for p in props):
+        dt = np.dtype([(p[2], bo + p[1]) for p in props])
+        data = np.frombuffer(buf, dtype=dt, count=n)
+        return {k: data[k] for k in dt.names}
+    # avec des listes : décalage de chaque sommet, propriété par propriété (vectorisé par
+    # blocs de propriétés scalaires consécutives)
+    off = np.zeros(n, np.int64)
+    out = {}
+    raw = np.frombuffer(buf, np.uint8)
+    # longueur de chaque enregistrement calculée en parcourant les sommets (listes variables)
+    import struct
+    pos = 0
+    starts = np.empty(n, np.int64)
+    pieces = []
+    for p in props:
+        if p[0] == "s":
+            pieces.append(("s", np.dtype(p[1]).itemsize))
+        else:
+            pieces.append(("l", np.dtype(p[1]).itemsize, struct.Struct(bo + {"u1": "B", "i1": "b", "u2": "H", "i2": "h", "u4": "I", "i4": "i"}[p[1]]), np.dtype(p[2]).itemsize))
+    for i in range(n):
+        starts[i] = pos
+        for pc in pieces:
+            if pc[0] == "s":
+                pos += pc[1]
+            else:
+                k = pc[2].unpack_from(buf, pos)[0]
+                pos += pc[1] + k * pc[3]
+    off = starts.copy()
+    for p, pc in zip(props, pieces):
+        if p[0] == "s":
+            sz = pc[1]
+            idx = off[:, None] + np.arange(sz)
+            out[p[2]] = raw[idx].copy().view(bo + p[1]).reshape(n)
+            off = off + sz
+        else:
+            cnt = raw[off[:, None] + np.arange(pc[1])].copy().view(bo + p[1]).reshape(n).astype(np.int64)
+            off = off + pc[1] + cnt * pc[3]
+    return out
+
+
 def openmvs_points(dense_dir):
     """Nuage dense d'OpenMVS (dense.ply : x y z, normales, couleurs, vues) ; None s'il manque."""
     p = os.path.join(dense_dir, "openmvs", "dense.ply")
     if not os.path.isfile(p):
         return None
-    import trimesh
     try:
-        m = trimesh.load(p, process=False)
-        data = m.metadata["_ply_raw"]["vertex"]["data"]
+        data = read_ply_vertices(p)
     except Exception as e:  # noqa: BLE001
         _log(f"OpenMVS : nuage dense illisible ({e})")
         return None
-    names = data.dtype.names
-    n = len(data)
     P = np.column_stack([data["x"], data["y"], data["z"]]).astype(float)
+    n = len(P)
     N = (np.column_stack([data["nx"], data["ny"], data["nz"]]).astype(float)
-         if "nx" in names else np.zeros_like(P))
+         if "nx" in data else np.zeros_like(P))
     C = (np.column_stack([data["red"], data["green"], data["blue"]]).astype(np.uint8)
-         if "red" in names else np.full((n, 3), 128, np.uint8))
-    _log(f"OpenMVS : {n} points denses ({', '.join(names)})")
+         if "red" in data else np.full((n, 3), 128, np.uint8))
+    _log(f"OpenMVS : {n} points denses ({', '.join(data)})")
     return P, N, C
 
 
