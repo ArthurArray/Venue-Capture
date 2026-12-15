@@ -365,6 +365,15 @@ def lancer(sc, donnees, sortie, rapide=False):
                 n["duree_s"] = duree
                 res["scenes"][s["nom"]] = n
                 journal(f"scène {s['nom']} : " + json.dumps(n, ensure_ascii=False))
+                if os.environ.get("BANC_APERCU") == "1":   # vues 3D pour les comptes rendus
+                    try:
+                        from apercu import apercu
+                        from noter import lire_paquet
+                        _, mp = lire_paquet(out, os.path.join(d, "note", "paquet"))
+                        if mp:
+                            apercu(mp, os.path.join(d, "apercu.png"), f"{s['nom']} : F5 cm {n.get('f_5cm')}")
+                    except Exception as e:  # noqa: BLE001
+                        journal(f"aperçu impossible : {e}")
             except Exception as e:  # noqa: BLE001
                 import traceback
                 traceback.print_exc()
