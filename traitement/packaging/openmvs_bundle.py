@@ -36,7 +36,7 @@ def deps_linux(path, lib_dir):
             if os.path.isfile(os.path.join(lib_dir, n))]
 
 
-def deps_win(path, bin_dir):
+def deps_win(path, dirs):
     import pefile
     pe = pefile.PE(path, fast_load=True)
     pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"],
@@ -44,9 +44,11 @@ def deps_win(path, bin_dir):
     res = []
     for attr in ("DIRECTORY_ENTRY_IMPORT", "DIRECTORY_ENTRY_DELAY_IMPORT"):
         for e in getattr(pe, attr, []):
-            p = os.path.join(bin_dir, e.dll.decode())
-            if os.path.isfile(p):
-                res.append(p)
+            for d in dirs:   # Library/bin, puis la racine (vcruntime140.dll… de vc14_runtime)
+                p = os.path.join(d, e.dll.decode())
+                if os.path.isfile(p):
+                    res.append(p)
+                    break
     return res
 
 
@@ -64,7 +66,7 @@ def main(prefix, dest):
             continue
         vus.add(p)
         if win:
-            todo += deps_win(p, bin_dir)
+            todo += deps_win(p, [bin_dir, prefix])
         elif sys.platform == "darwin":
             todo += deps_mac(p, lib_dir)
         else:
