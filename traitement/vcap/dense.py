@@ -945,8 +945,10 @@ def openmvs_mesh(dense_dir, md, mask_dir):
     if mask_dir:
         cmd += ["--ignore-mask-label", "0"]
     cmd += ["--estimate-normals", "1"]  # normales dans dense.ply : Poisson qui bouche les trous
+    cmd += [str(a) for a in md.get("openmvs_densifier_options", [])]
     _run(cmd, w)
-    _run([tool("ReconstructMesh"), "dense.mvs", "-o", "mesh.mvs", "--export-type", "ply"], w)
+    _run([tool("ReconstructMesh"), "dense.mvs", "-o", "mesh.mvs", "--export-type", "ply"]
+         + [str(a) for a in md.get("openmvs_maillage_options", [])], w)
     _log("OpenMVS : " + ", ".join(sorted(f for f in os.listdir(w) if f.endswith((".ply", ".mvs")))))
     if md["openmvs_affiner"]:
         _run([tool("RefineMesh"), "dense.mvs", "-m", "mesh.ply", "-o", "refined.mvs",

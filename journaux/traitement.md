@@ -39,6 +39,8 @@ trancher au banc.
   installe Python, OpenMVS et COLMAP CUDA dans `%USERPROFILE%\vcap-banc`, puis passe intégré,
   OpenMVS, OpenMVS pleine résolution, COLMAP CUDA et RealityScan sur les mêmes salles ETH3D ;
   tableau dans `moteurs\comparaison.md`, avec le moteur réellement utilisé (secours visible).
+- Options OpenMVS réglables pour les essais au banc (`openmvs_densifier_options`,
+  `openmvs_maillage_options`), vides par défaut.
 - Banc : lisible sous Windows (encodage UTF-8, copie si les liens symboliques sont refusés,
   py7zr sans 7-Zip) ; la note donne le moteur et le maillage réellement utilisés.
 

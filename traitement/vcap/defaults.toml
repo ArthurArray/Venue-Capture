@@ -234,6 +234,9 @@ openmvs_affiner = true
 # Seuls les morceaux de Poisson qui bordent le maillage mesuré et font au plus combler_trous_max_m2
 # sont ajoutés ; à plus de combler_trous_ecart_m du maillage, une face est dans un trou.
 openmvs_combler = "non"
+# Options ajoutées aux outils OpenMVS (essais au banc), par ex. ["--estimate-roi", "0"].
+openmvs_densifier_options = []
+openmvs_maillage_options = []
 # RealityScan : chemin de RealityScan.exe (vide = variable REALITYSCAN_EXE ou
 # C:\Program Files\Epic Games\RealityScan*) ; qualité "haute" ou "normale" ; triangles gardés
 # (0 = tous). RealityScan reçoit nos poses (import COLMAP) : nos mires et notre échelle restent.
