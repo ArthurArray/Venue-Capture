@@ -216,7 +216,9 @@ nuage_de_points = true
 exporter = true
 # Moteur : "auto" (openmvs si ses binaires sont trouvés ; sinon colmap s'il y a une carte NVIDIA
 # et COLMAP CUDA, c'est-à-dire colmap.exe de l'application bureau Windows ou pycolmap CUDA ;
-# sinon integre), "openmvs", "colmap" ou "integre" (stéréo OpenCV, CPU, sans outil externe).
+# sinon integre), "openmvs", "colmap", "integre" (stéréo OpenCV, CPU, sans outil externe) ou
+# "realityscan" (RealityScan d'Epic Games, Windows + carte graphique, gratuit sous 1 M$ de chiffre
+# d'affaires ; jamais choisi par "auto" tant que le banc ne l'a pas départagé).
 # Sur photos seules, integre reconstruit bien murs, sol et plafond mais mal les volumes :
 # préférer colmap (GPU) ou openmvs.
 moteur = "auto"
@@ -232,6 +234,15 @@ openmvs_affiner = true
 # Seuls les morceaux de Poisson qui bordent le maillage mesuré et font au plus combler_trous_max_m2
 # sont ajoutés ; à plus de combler_trous_ecart_m du maillage, une face est dans un trou.
 openmvs_combler = "non"
+# RealityScan : chemin de RealityScan.exe (vide = variable REALITYSCAN_EXE ou
+# C:\Program Files\Epic Games\RealityScan*) ; qualité "haute" ou "normale" ; triangles gardés
+# (0 = tous). RealityScan reçoit nos poses (import COLMAP) : nos mires et notre échelle restent.
+# Le maillage doit retomber sur les points de notre alignement (au moins realityscan_repere_min_pct
+# à moins de 15 cm), sinon secours par OpenMVS, COLMAP ou le moteur intégré.
+realityscan_exe = ""
+realityscan_qualite = "haute"
+realityscan_triangles = 8000000
+realityscan_repere_min_pct = 25.0
 combler_trous_ecart_m = 0.03
 combler_trous_max_m2 = 6.0
 # Taille maximale des photos redressées (px, grand côté) et des photos de la stéréo.

@@ -59,6 +59,20 @@ def find_openmvs(md):
     return None
 
 
+def find_realityscan(md):
+    """RealityScan.exe (Epic Games, Windows, carte graphique) : réglage realityscan_exe, variable
+    REALITYSCAN_EXE, ou installation par défaut (C:\\Program Files\\Epic Games\\RealityScan*)."""
+    cands = [md.get("realityscan_exe") or "", os.environ.get("REALITYSCAN_EXE", "")]
+    if os.name == "nt":
+        for base in {os.environ.get("ProgramFiles", r"C:\Program Files"), r"C:\Program Files"}:
+            cands += sorted(glob.glob(os.path.join(base, "Epic Games", "RealityScan*", "RealityScan.exe")),
+                            reverse=True)
+    for c in cands:
+        if c and os.path.isfile(c):
+            return c
+    return shutil.which("RealityScan")
+
+
 def _exe(path):
     return any(os.path.isfile(path + ext) for ext in ("", ".exe"))
 
@@ -88,7 +102,17 @@ def choose_engine(cfg):
                            "(réglage modele_detaille.openmvs_dossier ou variable OPENMVS_BIN)")
     if m == "colmap" and not colmap_cuda(cfg):
         raise RuntimeError("moteur colmap demandé, mais ni COLMAP CUDA ni carte NVIDIA")
+    if m == "realityscan" and not find_realityscan(md):
+        raise RuntimeError("moteur realityscan demandé, RealityScan.exe introuvable "
+                           "(réglage modele_detaille.realityscan_exe ou variable REALITYSCAN_EXE)")
     return m
+
+
+def moteur_de_secours(cfg):
+    """Moteur pris quand un moteur externe (RealityScan, OpenMVS) échoue."""
+    if find_openmvs(cfg["modele_detaille"]):
+        return "openmvs"
+    return "colmap" if colmap_cuda(cfg) else "integre"
 
 
 # ---------------------------------------------------------------------------
@@ -935,6 +959,56 @@ def openmvs_mesh(dense_dir, md, mask_dir):
     return np.asarray(m.vertices, float), np.asarray(m.faces, np.int64)
 
 
+def realityscan_mesh(dense_dir, urec, md, s):
+    """Maillage par RealityScan, sur les photos redressées et les poses de notre alignement
+    (import COLMAP : le maillage sort dans notre repère, échelle et mires comprises).
+    Renvoie (V, F) dans le repère COLMAP. Lève RuntimeError si RealityScan échoue ou si le
+    maillage n'est pas dans notre repère (il aurait réaligné les photos de lui-même)."""
+    exe = find_realityscan(md)
+    dense_dir = os.path.abspath(dense_dir)
+    w = os.path.join(dense_dir, "realityscan")
+    shutil.rmtree(w, ignore_errors=True)
+    txt = os.path.join(w, "colmap")
+    os.makedirs(txt)
+    urec.write_text(txt)   # cameras.txt, images.txt, points3D.txt (PINHOLE, photos redressées)
+    sortie = os.path.join(w, "maillage.ply")
+    qualite = str(md.get("realityscan_qualite", "haute"))
+    cmd = [exe, "-headless", "-silent", "-set", "appQuitOnError=true", "-newScene",
+           "-addFolder", os.path.join(dense_dir, "images"),
+           "-importColmap", os.path.join(txt, "cameras.txt")]
+    cmd += ["-setReconstructionRegionAuto",
+            "-calculateHighModel" if qualite == "haute" else "-calculateNormalModel"]
+    tri = int(md.get("realityscan_triangles", 0) or 0)
+    if tri > 0:
+        cmd += ["-simplify", str(tri)]
+    cmd += ["-exportSelectedModel", sortie, "-save", os.path.join(w, "projet.rsproj"), "-quit"]
+    _log("RealityScan " + " ".join(cmd[1:]))
+    t0 = time.time()
+    r = subprocess.run(cmd, cwd=w, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                       errors="replace")
+    _log(f"RealityScan : code {r.returncode} en {time.time() - t0:.0f} s")
+    if not os.path.isfile(sortie):
+        fin = "\n".join((r.stdout or "").splitlines()[-15:])
+        raise RuntimeError(f"RealityScan n'a pas exporté de maillage (code {r.returncode})\n{fin}")
+    import trimesh
+    m = trimesh.load(sortie, force="mesh", process=False)
+    V, F = np.asarray(m.vertices, float), np.asarray(m.faces, np.int64)
+    if len(F) < 100:
+        raise RuntimeError(f"RealityScan : maillage vide ({len(F)} faces)")
+    # contrôle du repère : les points de notre alignement doivent toucher le maillage
+    P = np.array([p.xyz for p in urec.points3D.values()], float)
+    if len(P):
+        from scipy.spatial import cKDTree
+        Vs = V[:: max(1, len(V) // 3_000_000)]
+        d, _ = cKDTree(Vs).query(P[:: max(1, len(P) // 50_000)], distance_upper_bound=1.0)
+        ok = float((d < 0.15 / s).mean() * 100)
+        _log(f"RealityScan : {len(F)} faces, {ok:.0f} % des points de l'alignement sur le maillage")
+        if ok < float(md.get("realityscan_repere_min_pct", 25.0)):
+            raise RuntimeError(f"RealityScan : maillage hors de notre repère ({ok:.0f} % des points "
+                               "de l'alignement à moins de 15 cm)")
+    return V, F
+
+
 _PLY_T = {"float": "f4", "float32": "f4", "double": "f8", "float64": "f8", "uchar": "u1", "uint8": "u1",
           "char": "i1", "int8": "i1", "ushort": "u2", "uint16": "u2", "short": "i2", "int16": "i2",
           "uint": "u4", "uint32": "u4", "int": "i4", "int32": "i4"}
@@ -1669,6 +1743,21 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
     stats = dict(moteur=engine)
     lidar_used = 0
     P_dense = cnt_dense = None
+    if engine == "realityscan":
+        try:
+            V, F = realityscan_mesh(dense_dir, urec, md, s)
+            stats["maillage"] = "realityscan"
+            if mask_dir:
+                stats["remarque"] = "masques non transmis à RealityScan"
+            if md["lidar"] and any(e.get("depth") for e in cap.get("images", [])):
+                stats["remarque"] = "profondeur LiDAR non utilisée par le moteur realityscan"
+            # sommets du maillage : contrôle de la boîte et de fidélité (pas de nuage dense)
+            P_dense = V[:: max(1, len(V) // 2_000_000)]
+            stats["points_denses"] = int(len(P_dense))
+        except Exception as e:  # noqa: BLE001 — secours : OpenMVS, COLMAP ou intégré
+            engine = moteur_de_secours(cfg)
+            stats.update(moteur=engine, realityscan_echec=str(e).splitlines()[0][:200])
+            _log(f"RealityScan en échec ({stats['realityscan_echec']}) : secours par le moteur {engine}")
     if engine == "openmvs":
         try:
             V, F = openmvs_mesh(dense_dir, md, mask_dir)
@@ -1695,6 +1784,8 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
             elif mode == "poisson_seul" and np.abs(dp[1]).sum() > 0:
                 V, F = poisson(dp[0], dp[1], dp[2], work, md, s)
                 stats["maillage"] = "poisson (points openmvs)"
+    elif engine == "realityscan":
+        av.etape("maillage")
     else:
         acc = VoxelAccumulator(md["voxel_m"] / s)
         pm = cfg.get("modele_propre", {})
@@ -1785,7 +1876,7 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
     # (trou d'un mur uni bouché à plat)
     rg = float(md.get("rognage_points_m", 0) or 0)
     pres = None
-    if rg > 0 and P_dense is not None and len(F) and engine != "openmvs":
+    if rg > 0 and P_dense is not None and len(F) and engine not in ("openmvs", "realityscan"):
         # (OpenMVS : maillage déjà tiré des points et des lignes de vue ; ses trous bouchés par
         # Poisson sont loin des points par nature, le contrôle de fidélité les marque devinés)
         pres = pres_des_points(V, frame.to_room(P_dense), rg)

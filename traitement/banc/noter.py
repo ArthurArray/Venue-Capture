@@ -87,7 +87,7 @@ def centres_paquet(work, man):
 # ---------------------------------------------------------------------------
 
 def gt_synthese(dossier):
-    meta = json.load(open(os.path.join(dossier, "gt.json")))
+    meta = json.load(open(os.path.join(dossier, "gt.json"), encoding="utf-8"))
     C = {os.path.splitext(s["file"])[0].lower(): np.array(s["matrix_world"])[:3, 3] for s in meta["shots"]}
     return meta, C
 
@@ -262,6 +262,10 @@ def noter(scene, vcap_path, work, dossier_note):
                 photos_alignees_pct=round(100 * q.get("images_aligned", 0) / max(1, q.get("images_total") or 1), 1),
                 echelle_methode=man["scale"]["method"], temps_s=q.get("processing_s"),
                 statut=q.get("status"), avertissements=len(q.get("warnings") or []))
+    dm = q.get("detailed_model") or {}
+    for k in ("moteur", "maillage", "realityscan_echec", "openmvs_echec"):
+        if dm.get(k):
+            note[k] = dm[k]
     C_rec = centres_paquet(work, man)
     if scene["type"] == "synthese":
         meta, C_gt = gt_synthese(scene["gt"])
