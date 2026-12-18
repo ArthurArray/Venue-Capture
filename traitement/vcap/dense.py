@@ -1181,7 +1181,7 @@ def combiner_nuages(sources, cams, md, s):
             devant = np.isfinite(ds) & (z[ii] < ds * (1 - tol_rel) - marge)
             conflits[ii[devant]] += 1
         ok = conflits < nmin
-        r = float(md.get("combiner_rayon_m", 0.05) or 0)
+        r = float(md.get("combiner_rayon_m", 0) or 0)
         if r > 0:   # seulement dans les trous des moteurs sûrs : pas de doublon moins précis
             ok &= ~pres_des_points(PU, PS, r / s / 2)   # numpy seul (exécutables sans scipy)
         stats[f"points_{nom}_gardes"] = int(ok.sum())

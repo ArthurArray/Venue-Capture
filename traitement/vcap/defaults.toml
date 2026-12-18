@@ -253,8 +253,9 @@ openmvs_maillage_options = []
 # combiner_conflits_min photos (écart > combiner_tolerance_rel × distance + combiner_marge_m).
 combiner = ["openmvs", "integre", "acmmp", "colmap", "realityscan"]
 combiner_surs = ["openmvs", "acmmp", "colmap", "realityscan"]
-# Les autres ne comblent que les trous : rien à moins de combiner_rayon_m d'un point sûr (0 = tout).
-combiner_rayon_m = 0.05
+# combiner_rayon_m > 0 : les autres ne comblent que les trous (rien à moins de ce rayon d'un point
+# sûr). Banc du 18/12 : moins bon (office 51,6 → 50,5, terrains 62,2 → 60,8), 0 par défaut.
+combiner_rayon_m = 0.0
 combiner_conflits_min = 2
 combiner_tolerance_rel = 0.02
 combiner_marge_m = 0.03

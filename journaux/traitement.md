@@ -46,8 +46,10 @@ trancher au banc.
   présent sur la machine. Les moteurs précis (OpenMVS, ACMMP, COLMAP, RealityScan) sont gardés
   en entier ; la stéréo intégrée, plus complète mais moins précise, ne comble que là où elle ne
   contredit pas un moteur précis (un point vu DEVANT une surface sûre sur au moins 2 photos est
-  dans le vide et part). Elle ne garde rien à moins de 5 cm d'un point sûr (pas de doublon moins
-  précis). Puis Poisson et rognage loin des points.
+  dans le vide et part). Banc ETH3D F5 (office / kicker / terrains) : 51,6 / 52,6 / 62,2,
+  contre 48,3 / 58,0 / 61,3 pour OpenMVS seul : la stéréo intégrée comble mal les murs unis, c'est
+  le rôle d'ACMMP (à mesurer sur le PC). Variante « trous seulement » (`combiner_rayon_m`) moins
+  bonne, désactivée. Puis Poisson et rognage loin des points.
 - Banc du 17-18/12 (OpenMVS) : pleine résolution moins bonne (kicker F5 56,4 → 42,9) ; région
   d'intérêt d'OpenMVS désactivée : +1 à +2 points ; nuage OpenMVS d'office : précision 94,7 %,
   complétude 33 % alors que 99,8 % de la vérité est vue par 2 photos. La note du banc donne
