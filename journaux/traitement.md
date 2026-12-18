@@ -7,11 +7,11 @@ bureau dans `traitement/venuecapture/packaging_info.py` (`APP_VERSION`)
 
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
-| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.18.0 (moteur RealityScan au choix, banc des moteurs sur PC ; 0.17.0 = maillage OpenMVS (Poisson en secours), murs unis complétés par les plans ARKit ; 0.16.0 = vidéo de drone jointe au scan de l'iPhone, GoPro fisheye redressée ; 0.15.0 = stéréo sur murs peu texturés, ETH3D ; 0.14.0 = photos en vrac, vidéos, échelle sans mire, banc de mesure ; 0.13.0 = bilan des pièces et passages ; 0.12.0 = sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
+| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.18.0 (moteurs RealityScan et ACMMP au choix, banc des moteurs sur PC ; 0.17.0 = maillage OpenMVS (Poisson en secours), murs unis complétés par les plans ARKit ; 0.16.0 = vidéo de drone jointe au scan de l'iPhone, GoPro fisheye redressée ; 0.15.0 = stéréo sur murs peu texturés, ETH3D ; 0.14.0 = photos en vrac, vidéos, échelle sans mire, banc de mesure ; 0.13.0 = bilan des pièces et passages ; 0.12.0 = sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
 | Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, plan_lignes.json, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M2 rév. A (8 mires : n° 1-6 A3 carré 50 mm, n° 7-8 A4 carré 35 mm) | moteur ≥ 0.8.2 ; n° 1-2 = mires A3 de M1 rév. A ; M1 A4 retirée |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.17.0 | embarque le moteur vcap 0.18.0 ; moteur RealityScan si installé (Windows) ; vidéos drone jointes au scan ; retour vidéo du drone en direct (DJI Fly en RTMP, ffmpeg embarqué) ; cote connue pointée sur une photo ; aperçu en direct (app iPhone ≥ 0.12.0, couverture vérifiée avec l'app ≥ 0.15.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.17.0 | embarque le moteur vcap 0.18.0 ; moteur RealityScan si installé et ACMMP embarqué (Windows, carte NVIDIA) ; vidéos drone jointes au scan ; retour vidéo du drone en direct (DJI Fly en RTMP, ffmpeg embarqué) ; cote connue pointée sur une photo ; aperçu en direct (app iPhone ≥ 0.12.0, couverture vérifiée avec l'app ≥ 0.15.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
 
 Règle : toute modification du code du traitement (`traitement/vcap/`, `traitement/venuecapture/`,
 `traitement/packaging/`, `requirements*.txt`) monte la version de l'application bureau, et celle
@@ -35,6 +35,16 @@ trancher au banc.
   prennent le relais (noté dans le manifeste). Jamais choisi par « auto » tant que le banc ne
   l'a pas départagé. Réglages : `realityscan_exe`, `realityscan_qualite`,
   `realityscan_triangles`, `realityscan_repere_min_pct`.
+- **Moteur `acmmp`** (`dense.py`, `moteur = "acmmp"`) : ACMMP (Xu et al., TPAMI 2022, MIT),
+  la famille de méthodes en tête d'ETH3D sur les murs unis grâce à ses a priori de plans (ACMP :
+  office 75,8 à 2 cm, nous ~27). CUDA : Windows + carte NVIDIA. Il reçoit nos photos redressées et
+  nos poses (voisines choisies comme MVSNet) ; son nuage passe par Poisson et le rognage. Compilé
+  par la CI Windows (`packaging/acmmp`, commit fixé) et embarqué dans `acmmp/bin`. En échec :
+  COLMAP CUDA ou moteur intégré.
+- Banc du 17-18/12 (OpenMVS) : pleine résolution moins bonne (kicker F5 56,4 → 42,9) ; région
+  d'intérêt d'OpenMVS désactivée : +1 à +2 points ; nuage OpenMVS d'office : précision 94,7 %,
+  complétude 33 % alors que 99,8 % de la vérité est vue par 2 photos. La note du banc donne
+  désormais les étapes OpenMVS brutes et cette part de vérité visible.
 - **Banc des moteurs sur le PC à la 3090** (`banc/banc_pc.ps1`, `banc/comparer_moteurs.py`) :
   installe Python, OpenMVS et COLMAP CUDA dans `%USERPROFILE%\vcap-banc`, puis passe intégré,
   OpenMVS, OpenMVS pleine résolution, COLMAP CUDA et RealityScan sur les mêmes salles ETH3D ;

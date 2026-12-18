@@ -5,14 +5,17 @@
 #     powershell -ExecutionPolicy Bypass -File banc\banc_pc.ps1
 # Options :
 #     -RealityScan "D:\Epic\RealityScan\RealityScan.exe"   (sinon cherché dans Program Files)
-#     -Moteurs "realityscan,openmvs_pleine"                 (sinon tous)
+#     -Acmmp "C:\...\acmmp\bin\ACMMP.exe"                  (artefact « acmmp-windows » de la PR,
+#                                                           ou acmmp\bin de l'appli bureau ≥ 0.17.0)
+#     -Moteurs "realityscan,acmmp"                          (sinon tous)
 #     -Scenes "eth3d_kicker"                                (sinon les 3 salles ETH3D)
 # Tout est installé dans %USERPROFILE%\vcap-banc (Python, OpenMVS, COLMAP CUDA, données ETH3D) ;
 # rien n'est installé ailleurs sur la machine. Durée : plusieurs heures pour tous les moteurs.
 # Résultat : %USERPROFILE%\vcap-banc\moteurs\comparaison.md (à renvoyer à Claude).
 param(
     [string]$RealityScan = "",
-    [string]$Moteurs = "integre,openmvs,openmvs_pleine,colmap,realityscan",
+    [string]$Acmmp = "",
+    [string]$Moteurs = "integre,openmvs,openmvs_pleine,colmap,acmmp,realityscan",
     [string]$Scenes = "eth3d_office,eth3d_kicker,eth3d_terrains"
 )
 $ErrorActionPreference = "Stop"
@@ -53,6 +56,7 @@ if (-not $ColmapExe) {
 $env:VENUECAPTURE_COLMAP = $ColmapExe.FullName
 
 if ($RealityScan) { $env:REALITYSCAN_EXE = $RealityScan }
+if ($Acmmp) { $env:ACMMP_EXE = $Acmmp }
 $env:BANC_DONNEES = Join-Path $Base "donnees"
 $env:PYTHONUTF8 = "1"
 $env:PYTHONUNBUFFERED = "1"

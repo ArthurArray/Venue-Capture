@@ -73,6 +73,18 @@ def find_realityscan(md):
     return shutil.which("RealityScan")
 
 
+def find_acmmp(md):
+    """ACMMP (stéréo multi-vues à a priori de plans, CUDA) : réglage acmmp_exe, variable
+    ACMMP_EXE, ou acmmp/ à côté de l'application bureau (Windows)."""
+    cands = [md.get("acmmp_exe") or "", os.environ.get("ACMMP_EXE", "")]
+    if getattr(sys, "frozen", False):
+        cands.append(os.path.join(os.path.dirname(sys.executable), "acmmp", "bin", "ACMMP.exe"))
+    for c in cands:
+        if c and os.path.isfile(c):
+            return c
+    return None
+
+
 def _exe(path):
     return any(os.path.isfile(path + ext) for ext in ("", ".exe"))
 
@@ -102,10 +114,18 @@ def choose_engine(cfg):
                            "(réglage modele_detaille.openmvs_dossier ou variable OPENMVS_BIN)")
     if m == "colmap" and not colmap_cuda(cfg):
         raise RuntimeError("moteur colmap demandé, mais ni COLMAP CUDA ni carte NVIDIA")
+    if m == "acmmp" and not (find_acmmp(md) and _carte_nvidia()):
+        raise RuntimeError("moteur acmmp demandé, mais ACMMP.exe ou la carte NVIDIA manque "
+                           "(réglage modele_detaille.acmmp_exe ou variable ACMMP_EXE)")
     if m == "realityscan" and not find_realityscan(md):
         raise RuntimeError("moteur realityscan demandé, RealityScan.exe introuvable "
                            "(réglage modele_detaille.realityscan_exe ou variable REALITYSCAN_EXE)")
     return m
+
+
+def _carte_nvidia():
+    from . import colmap_exe as cmx
+    return bool(cmx.cartes_nvidia()) or os.environ.get("ACMMP_SANS_CONTROLE_GPU") == "1"
 
 
 def moteur_de_secours(cfg):
@@ -1011,6 +1031,103 @@ def realityscan_mesh(dense_dir, urec, md, s):
     return V, F
 
 
+def _paires_acmmp(urec, ids, n_vues, n_points=30_000, theta0=5.0):
+    """Voisines de chaque photo pour ACMMP (pair.txt), score de MVSNet : points communs pondérés
+    par l'angle de triangulation (meilleur vers theta0 degrés)."""
+    C = {}
+    for iid in ids:
+        pose = urec.images[iid].cam_from_world
+        pose = pose() if callable(pose) else pose
+        R, t = np.array(pose.rotation.matrix()), np.array(pose.translation)
+        C[iid] = -R.T @ t
+    pts = list(urec.points3D.items())
+    if len(pts) > n_points:
+        pts = [pts[i] for i in np.random.default_rng(0).choice(len(pts), n_points, replace=False)]
+    score = {}
+    for _, p in pts:
+        vus = sorted({e.image_id for e in p.track.elements if e.image_id in C})
+        X = np.asarray(p.xyz, float)
+        for a in range(len(vus)):
+            for b in range(a + 1, len(vus)):
+                u, v = C[vus[a]] - X, C[vus[b]] - X
+                cos = float(u @ v / (np.linalg.norm(u) * np.linalg.norm(v) + 1e-12))
+                th = np.degrees(np.arccos(np.clip(cos, -1, 1)))
+                sg = 1.0 if th <= theta0 else 10.0
+                w = float(np.exp(-(th - theta0) ** 2 / (2 * sg * sg)))
+                k = (vus[a], vus[b])
+                score[k] = score.get(k, 0.0) + w
+    voisins = {i: [] for i in ids}
+    for (a, b), w in score.items():
+        voisins[a].append((w, b))
+        voisins[b].append((w, a))
+    return {i: sorted(v, reverse=True)[:n_vues] for i, v in voisins.items()}
+
+
+def acmmp_points(dense_dir, urec, md):
+    """Stéréo multi-vues ACMMP (Xu et al., TPAMI 2022 : cohérence géométrique multi-échelle et
+    a priori de plans pour les surfaces unies) sur les photos redressées et nos poses. Renvoie
+    (P, N, C) dans le repère COLMAP."""
+    exe = find_acmmp(md)
+    dense_dir = os.path.abspath(dense_dir)
+    w = os.path.join(dense_dir, "acmmp")
+    shutil.rmtree(w, ignore_errors=True)
+    os.makedirs(os.path.join(w, "images"))
+    os.makedirs(os.path.join(w, "cams"))
+    ids = sorted(urec.images)
+    num = {iid: k for k, iid in enumerate(ids)}
+    for iid in ids:
+        img = urec.images[iid]
+        cam = urec.cameras[img.camera_id]
+        pose = img.cam_from_world
+        pose = pose() if callable(pose) else pose
+        R, t = np.array(pose.rotation.matrix()), np.array(pose.translation)
+        src = os.path.join(dense_dir, "images", img.name)
+        dst = os.path.join(w, "images", f"{num[iid]:08d}.jpg")
+        if img.name.lower().endswith((".jpg", ".jpeg")):
+            shutil.copyfile(src, dst)
+        else:
+            cv2.imwrite(dst, cv2.imread(src, cv2.IMREAD_COLOR), [cv2.IMWRITE_JPEG_QUALITY, 95])
+        prm = np.array(cam.params, float)   # PINHOLE : fx fy cx cy
+        fx, fy = prm[0], prm[1] if len(prm) >= 4 else prm[0]
+        cx, cy = prm[-2], prm[-1]
+        z = [float((np.asarray(urec.points3D[p.point3D_id].xyz) @ R.T + t)[2])
+             for p in img.points2D if p.has_point3D()]
+        z = np.array([v for v in z if v > 0]) if z else np.array([])
+        if len(z) >= 10:
+            dmin, dmax = float(np.percentile(z, 1)) * 0.75, float(np.percentile(z, 99)) * 1.25
+        else:
+            dmin, dmax = 0.1, 100.0
+        with open(os.path.join(w, "cams", f"{num[iid]:08d}_cam.txt"), "w", encoding="ascii") as f:
+            f.write("extrinsic\n")
+            for i in range(3):
+                f.write(" ".join(f"{v:.10g}" for v in (*R[i], t[i])) + "\n")
+            f.write("0 0 0 1\n\nintrinsic\n")
+            f.write(f"{fx:.10g} 0 {cx:.10g}\n0 {fy:.10g} {cy:.10g}\n0 0 1\n\n")
+            f.write(f"{dmin:.10g} {(dmax - dmin) / 192:.10g} 192 {dmax:.10g}\n")
+    vois = _paires_acmmp(urec, ids, int(md.get("acmmp_vues", 10)))
+    with open(os.path.join(w, "pair.txt"), "w", encoding="ascii") as f:
+        f.write(f"{len(ids)}\n")
+        for iid in ids:
+            v = vois[iid]
+            f.write(f"{num[iid]}\n{len(v)}" + "".join(f" {num[b]} {s:.4f}" for s, b in v) + "\n")
+    _log(f"ACMMP : {len(ids)} photos")
+    t0 = time.time()
+    _run([exe, w], w)
+    _log(f"ACMMP : {time.time() - t0:.0f} s")
+    out = os.path.join(w, "ACMMP", "ACMMP_model.ply")
+    if not os.path.isfile(out):
+        raise RuntimeError("ACMMP n'a pas écrit de nuage (ACMMP/ACMMP_model.ply)")
+    d = read_ply_vertices(out)
+    P = np.column_stack([d["x"], d["y"], d["z"]]).astype(float)
+    N = np.column_stack([d["nx"], d["ny"], d["nz"]]).astype(float)
+    Cc = np.column_stack([d["red"], d["green"], d["blue"]]).astype(np.uint8)
+    ok = np.isfinite(P).all(1) & np.isfinite(N).all(1)
+    _log(f"ACMMP : {int(ok.sum())} points")
+    if ok.sum() < 1000:
+        raise RuntimeError(f"ACMMP : trop peu de points ({int(ok.sum())})")
+    return P[ok], N[ok], Cc[ok]
+
+
 _PLY_T = {"float": "f4", "float32": "f4", "double": "f8", "float64": "f8", "uchar": "u1", "uint8": "u1",
           "char": "i1", "int8": "i1", "ushort": "u2", "uint16": "u2", "short": "i2", "int16": "i2",
           "uint": "u4", "uint32": "u4", "int": "i4", "int32": "i4"}
@@ -1767,6 +1884,14 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
             engine = "colmap" if colmap_cuda(cfg) else "integre"
             stats.update(moteur=engine, openmvs_echec=str(e).splitlines()[0][:200])
             _log(f"OpenMVS en échec ({stats['openmvs_echec']}) : secours par le moteur {engine} et Poisson")
+    acm = None
+    if engine == "acmmp":
+        try:
+            acm = acmmp_points(dense_dir, urec, md)
+        except Exception as e:  # noqa: BLE001 — secours : COLMAP CUDA ou moteur intégré
+            engine = "colmap" if colmap_cuda(cfg) else "integre"
+            stats.update(moteur=engine, acmmp_echec=str(e).splitlines()[0][:200])
+            _log(f"ACMMP en échec ({stats['acmmp_echec']}) : secours par le moteur {engine}")
     if engine == "openmvs":
         av.etape("maillage")
         stats["maillage"] = "openmvs"
@@ -1798,6 +1923,12 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
             P0, N0, C0 = colmap_points(dense_dir, cfg)
             acc.add(P0, N0, C0)
             del P0, N0, C0
+            small = pcams
+            maps = {}
+        elif engine == "acmmp":
+            acc.add(*acm)
+            stats["points_acmmp"] = int(len(acm[0]))
+            acm = None
             small = pcams
             maps = {}
         else:
