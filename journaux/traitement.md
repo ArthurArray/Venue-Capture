@@ -7,17 +7,45 @@ bureau dans `traitement/venuecapture/packaging_info.py` (`APP_VERSION`)
 
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
-| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.16.0 (vidéo de drone jointe au scan de l'iPhone, GoPro fisheye redressée ; 0.15.0 = stéréo sur murs peu texturés, ETH3D ; 0.14.0 = photos en vrac, vidéos, échelle sans mire, banc de mesure ; 0.13.0 = bilan des pièces et passages ; 0.12.0 = sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
+| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.17.0 (maillage OpenMVS (Poisson en secours), murs unis complétés par les plans ARKit ; 0.16.0 = vidéo de drone jointe au scan de l'iPhone, GoPro fisheye redressée ; 0.15.0 = stéréo sur murs peu texturés, ETH3D ; 0.14.0 = photos en vrac, vidéos, échelle sans mire, banc de mesure ; 0.13.0 = bilan des pièces et passages ; 0.12.0 = sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
 | Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, plan_lignes.json, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M2 rév. A (8 mires : n° 1-6 A3 carré 50 mm, n° 7-8 A4 carré 35 mm) | moteur ≥ 0.8.2 ; n° 1-2 = mires A3 de M1 rév. A ; M1 A4 retirée |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.15.0 | embarque le moteur vcap 0.16.0 ; vidéos drone jointes au scan ; retour vidéo du drone en direct (DJI Fly en RTMP, ffmpeg embarqué) ; cote connue pointée sur une photo ; aperçu en direct (app iPhone ≥ 0.12.0, couverture vérifiée avec l'app ≥ 0.15.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.16.0 | embarque le moteur vcap 0.17.0 ; vidéos drone jointes au scan ; retour vidéo du drone en direct (DJI Fly en RTMP, ffmpeg embarqué) ; cote connue pointée sur une photo ; aperçu en direct (app iPhone ≥ 0.12.0, couverture vérifiée avec l'app ≥ 0.15.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
 
 Règle : toute modification du code du traitement (`traitement/vcap/`, `traitement/venuecapture/`,
 `traitement/packaging/`, `requirements*.txt`) monte la version de l'application bureau, et celle
 du moteur si `traitement/vcap/` change ; ajouter ici, en haut, un titre qui cite les nouveaux
 numéros, par ex. `## bureau 0.6.5 · vcap 0.8.5 — <date>`. La CI refuse sinon (voir CLAUDE.md).
 Mettre à jour le tableau ci-dessus si une compatibilité change.
+
+## bureau 0.16.0 · vcap 0.17.0 — 2026-12-15
+
+Monter encore le score des vraies pièces (demande d'Arthur, pistes 1, 2 et 4). Méthode actuelle :
+la stéréo intégrée voit mal les murs unis et Poisson invente des surfaces entre les points
+(ETH3D : précision du nuage 75-80 %, du maillage 55-60 %). Nouvelle méthode : maillage OpenMVS
+tiré des points et des lignes de vue, Poisson gardé pour boucher ses trous et en secours, plans
+ARKit de l'iPhone pour compléter les murs unis.
+- **Maillage OpenMVS, Poisson en secours** (`dense.py`, `openmvs_combler`) : le nuage dense
+  d'OpenMVS est gardé (normales estimées ; lecteur PLY qui saute les listes de vues). Trois
+  variantes mesurées au banc ETH3D complet (F5 cm office / kicker / terrains) : OpenMVS seul
+  46,3 / 57,5 / 60,4 (réglage par défaut `"non"`), OpenMVS + Poisson qui bouche ses trous
+  46,0 / 54,3 / 61,1 (`"poisson"` : seuls les morceaux de Poisson qui bordent le maillage mesuré
+  et font au plus `combler_trous_max_m2` sont ajoutés), Poisson seul sur ce nuage
+  (`"poisson_seul"`) ; moteur intégré 47,7 / 40,8 / 61,6. Si OpenMVS échoue, le modèle est refait
+  par COLMAP CUDA ou le moteur intégré avec Poisson. Plus de rognage à 3 cm des points sur ce
+  maillage ; contrôle de la boîte et contrôle de fidélité reprennent le nuage OpenMVS.
+- **Murs unis complétés par les plans ARKit** (`ar.plans_ar`, `dense.combler_plans_ar`,
+  `plans_ar*`) : app iPhone ≥ 0.16.0 (capture.json `plans_ar`). Dans le contour de chaque plan
+  ARKit d'au moins 1 m², les carreaux de 5 cm où le maillage n'a rien sont ajoutés à plat, sur
+  le plan recalé sur la surface mesurée voisine. Marqués devinés par le contrôle de fidélité.
+- **OpenMVS embarqué dans l'application bureau** (Mac et Windows) : OpenMVS 2.4.0 de conda-forge,
+  version CPU, seulement les 4 outils et leurs bibliothèques (`packaging/openmvs_bundle.py`).
+  Le moteur le trouve à côté de l'exécutable ; en « auto », il passe avant COLMAP CUDA et le
+  moteur intégré pour le modèle complet. Le contrôle rapide garde le moteur intégré.
+  Durée du modèle complet sur 4 cœurs : 2,5 à 3,7 fois celle du moteur intégré. Licence AGPL-3.0 (programme à part, licence et lien vers la source fournis).
+- **Banc** : étape OpenMVS (conda-forge, version CPU) quand l'essai de réglages le demande ;
+  scène `salle_unie_ar` (murs unis, poses et plans ARKit simulés).
 
 ## bureau 0.15.0 · vcap 0.16.0 — 2026-12-14
 

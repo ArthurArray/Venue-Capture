@@ -30,12 +30,15 @@ on:
       reglages:
         description: "essai de réglages du moteur, JSON {\"table\": {\"clé\": valeur}} (vide = aucun)"
         default: ""
+      apercu:
+        description: "vues 3D des maillages (PNG) en artefact, pour les comptes rendus : oui/non"
+        default: "non"
 
 permissions:
   contents: read
 
 concurrency:
-  group: banc-${{ github.ref }}-${{ github.event_name }}-${{ github.event.inputs.profil }}-${{ github.event.inputs.scenes }}-${{ github.event.inputs.reglages }}
+  group: banc-${{ github.ref }}-${{ github.event_name }}-${{ github.event.inputs.profil }}-${{ github.event.inputs.scenes }}-${{ github.event.inputs.reglages }}-${{ github.event.inputs.apercu }}
   cancel-in-progress: true
 
 jobs:
@@ -95,6 +98,18 @@ jobs:
           pip install -r requirements.txt scipy rtree
           nproc; free -g | head -2
 
+      # OpenMVS (conda-forge, version CPU) : seulement quand l'essai de réglages le demande, pour que
+      # le banc habituel reste sur le moteur intégré de la référence
+      - name: OpenMVS (essai du moteur openmvs)
+        if: contains(github.event.inputs.reglages, 'openmvs')
+        run: |
+          mkdir -p ~/mm && cd ~/mm
+          curl -sL https://github.com/mamba-org/micromamba-releases/releases/download/2.4.0-0/micromamba-linux-64 -o micromamba
+          chmod +x micromamba
+          MAMBA_ROOT_PREFIX=~/mm/root ./micromamba create -y -q -p ~/mm/omvs -c conda-forge "openmvs=2.4.0=cpu*"
+          echo "OPENMVS_BIN=$HOME/mm/omvs/bin" >> "$GITHUB_ENV"
+          test -x ~/mm/omvs/bin/DensifyPointCloud && test -x ~/mm/omvs/bin/ReconstructMesh
+
       - name: Préparation des scènes (rendu Blender, ETH3D)
         id: prep
         run: |
@@ -123,7 +138,11 @@ jobs:
           key: banc-eth3d-v1-${{ steps.choix.outputs.cle }}
 
       - name: Mesure
-        run: python banc/banc.py lancer --sortie ../banc-resultats ${{ steps.choix.outputs.args }} ${{ steps.choix.outputs.profil }}
+        env:
+          BANC_APERCU: ${{ github.event.inputs.apercu == 'oui' && '1' || '0' }}
+        run: |
+          if [ "$BANC_APERCU" = "1" ]; then pip install -q matplotlib; fi
+          python banc/banc.py lancer --sortie ../banc-resultats ${{ steps.choix.outputs.args }} ${{ steps.choix.outputs.profil }}
 
       - name: Comparaison à la référence
         run: |
@@ -141,3 +160,18 @@ jobs:
         if: always()
         run: |
           for j in ../banc-resultats/*/journal.txt; do echo "===== $j"; tail -120 "$j"; done
+
+      - name: Vues 3D dans le journal (base64, pour les comptes rendus)
+        if: always() && github.event.inputs.apercu == 'oui'
+        run: |
+          for f in ../banc-resultats/*/apercu.png; do [ -f "$f" ] || continue
+            echo "----- apercu $(basename $(dirname $f))"; base64 -w0 "$f"; echo; echo "-----"; done
+
+      - name: Vues 3D (artefact, 5 jours)
+        if: always() && github.event.inputs.apercu == 'oui'
+        uses: actions/upload-artifact@v4
+        with:
+          name: apercus
+          path: banc-resultats/*/apercu.png
+          retention-days: 5
+          if-no-files-found: ignore

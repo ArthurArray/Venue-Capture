@@ -197,6 +197,69 @@ def _ecrire_toml(path, cfg):
         f.write("\n".join(lignes))
 
 
+def _ar_synthetique(src, cap_json, rng):
+    """Ajoute à la capture de synthèse des poses ARKit (bruit de 1 cm / 0,2° par photo) et des
+    plans ARKit partiels (60 à 90 % de chaque paroi, décalés de ±2 cm), dans un repère AR tourné
+    et décalé comme sur l'iPhone (Y vers le haut)."""
+    with open(os.path.join(src, "gt.json")) as f:
+        gt = json.load(f)
+    with open(cap_json) as f:
+        cap = json.load(f)
+    W, H, D = gt["W"], gt["H"], gt["D"]
+
+    def rot(axe, a):
+        c, s_ = np.cos(a), np.sin(a)
+        i, j = [(1, 2), (0, 2), (0, 1)][axe]
+        R = np.eye(3)
+        R[i, i] = R[j, j] = c
+        R[i, j], R[j, i] = -s_, s_
+        return R
+    # Blender (Z haut) -> AR (Y haut), puis lacet et origine quelconques
+    T = rot(1, 0.7) @ np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]], float)
+    t0 = np.array([1.3, -1.45, 0.8])
+    poses = {sh["file"]: np.array(sh["matrix_world"], float) for sh in gt["shots"]}
+    for e in cap["images"]:
+        M = poses.get(e["file"])
+        if M is None:
+            continue
+        R = T @ M[:3, :3]
+        dR = rot(0, rng.normal(0, 0.0035)) @ rot(1, rng.normal(0, 0.0035)) @ rot(2, rng.normal(0, 0.0035))
+        A = np.eye(4)
+        A[:3, :3] = dR @ R
+        A[:3, 3] = T @ M[:3, 3] + t0 + rng.normal(0, 0.01, 3)
+        e["ar_transform"] = A.tolist()
+        e["ar_frame"] = 0
+    w2 = W / 2
+    # (point, normale vers la salle, axe 1, longueur 1, axe 2, longueur 2) en repère Blender
+    parois = [((-w2, 0, 0), (0, 0, 1), (1, 0, 0), W, (0, 1, 0), D),        # sol
+              ((-w2, 0, H), (0, 0, -1), (1, 0, 0), W, (0, 1, 0), D),       # plafond
+              ((-w2, 0, 0), (1, 0, 0), (0, 1, 0), D, (0, 0, 1), H),        # mur gauche
+              ((w2, 0, 0), (-1, 0, 0), (0, 1, 0), D, (0, 0, 1), H),        # mur droit
+              ((-w2, D, 0), (0, -1, 0), (1, 0, 0), W, (0, 0, 1), H),       # mur du fond
+              ((-w2, 0, 0), (0, 1, 0), (1, 0, 0), W, (0, 0, 1), H)]        # mur d'entrée
+    plans = []
+    for k, (o, n, a1, l1, a2, l2) in enumerate(parois):
+        o, n, a1, a2 = (np.array(x, float) for x in (o, n, a1, a2))
+        f1, f2 = rng.uniform(0.6, 0.9, 2)
+        c1, c2 = rng.uniform(0, 1 - f1) * l1, rng.uniform(0, 1 - f2) * l2
+        centre = o + a1 * (c1 + f1 * l1 / 2) + a2 * (c2 + f2 * l2 / 2) + n * rng.normal(0, 0.02)
+        y = T @ n
+        x = T @ a1
+        z = np.cross(x, y)
+        M = np.eye(4)
+        M[:3, 0], M[:3, 1], M[:3, 2], M[:3, 3] = x, y, z, T @ centre + t0
+        # contour dans le plan (x, z locaux) : z local = ±a2 selon l'orientation
+        sz = float(np.dot(z, T @ a2))
+        hx, hz = f1 * l1 / 2, f2 * l2 / 2
+        contour = [[-hx, -hz * sz], [hx, -hz * sz], [hx, hz * sz], [-hx, hz * sz]]
+        plans.append(dict(ar_frame=0, id=f"synth-{k}", transform=M.tolist(),
+                          alignement="horizontal" if abs(n[2]) > 0.5 else "vertical",
+                          contour=contour, etendue=[f1 * l1, f2 * l2]))
+    cap["plans_ar"] = plans
+    with open(cap_json, "w") as f:
+        json.dump(cap, f)
+
+
 def capture_de(s, donnees, dossier):
     """Dossier de capture donné au moteur + description de la vérité terrain."""
     rng = np.random.default_rng(0)
@@ -216,6 +279,8 @@ def capture_de(s, donnees, dossier):
                 c = _cote_synthese(src, rng)
                 if c:
                     reglages["echelle"] = dict(cotes=[c])
+            if s.get("ar"):               # poses et plans ARKit simulés (app ≥ 0.16.0)
+                _ar_synthetique(src, os.path.join(cap, "capture.json"), np.random.default_rng(1))
         else:
             os.makedirs(os.path.join(cap, "photos"))
             for f in sorted(os.listdir(os.path.join(src, "images"))):
@@ -300,6 +365,15 @@ def lancer(sc, donnees, sortie, rapide=False):
                 n["duree_s"] = duree
                 res["scenes"][s["nom"]] = n
                 journal(f"scène {s['nom']} : " + json.dumps(n, ensure_ascii=False))
+                if os.environ.get("BANC_APERCU") == "1":   # vues 3D pour les comptes rendus
+                    try:
+                        from apercu import apercu
+                        from noter import lire_paquet
+                        _, mp = lire_paquet(out, os.path.join(d, "note", "paquet"))
+                        if mp:
+                            apercu(mp, os.path.join(d, "apercu.png"), f"{s['nom']} : F5 cm {n.get('f_5cm')}")
+                    except Exception as e:  # noqa: BLE001
+                        journal(f"aperçu impossible : {e}")
             except Exception as e:  # noqa: BLE001
                 import traceback
                 traceback.print_exc()
@@ -337,6 +411,10 @@ def comparer(res, ref, tol):
             v, v0 = n.get(k), r.get(k)
             if v is None:
                 cells.append("—")
+                # une note qui disparaît (maillage absent…) est une baisse, pas une case vide
+                if v0 is not None and "echec" not in r and tol.get(k) is not None:
+                    cells[-1] = "**absent** ⚠"
+                    baisses.append(f"{nom} : {k} {v0} → absent ({n.get('maillage', '?')})")
                 continue
             txt = f"{v:+.2f}" if k == "echelle_erreur_pct" else f"{v:g}"
             if v0 is not None and "echec" not in r:

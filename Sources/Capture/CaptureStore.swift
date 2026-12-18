@@ -112,6 +112,9 @@ final class CaptureStore: ObservableObject {
     @Published var passages: [Passage] = []
     /// Repère AR courant : il change quand le suivi est redémarré sans relocalisation.
     @Published var arFrame = 0
+    /// Plans détectés par ARKit (« repère:identifiant » -> description), exportés dans capture.json
+    /// (plans_ar) : le traitement s'en sert pour compléter les murs unis (marqués devinés).
+    var arPlanes: [String: [String: Any]] = [:]
     @Published var points: [RigPoint] = []
     var room: RoomModel?
     /// Résumé de la couverture 3D du lieu, écrit dans capture.json (information).
@@ -174,6 +177,9 @@ final class CaptureStore: ObservableObject {
         if let z = decode([CaptureZone].self, dict["zones"]), !z.isEmpty { zones = z }
         points = decode([RigPoint].self, dict["points"]) ?? []
         passages = decode([Passage].self, dict["passages"]) ?? []
+        for pl in dict["plans_ar"] as? [[String: Any]] ?? [] {
+            if let f = pl["ar_frame"] as? Int, let id = pl["id"] as? String { arPlanes["\(f):\(id)"] = pl }
+        }
         zone = dict["current_zone"] as? Int ?? photos.last?.zone ?? 0
         arFrame = dict["current_ar_frame"] as? Int ?? photos.last?.ar_frame ?? 0
         if let r = dict["room_ar"] as? [String: Any], let p = r["led_point_ar"] as? [Double],
@@ -396,6 +402,7 @@ final class CaptureStore: ObservableObject {
             "venue_coverage": venueCoverage ?? [String: Any](),
             "lieu": lieuDict(),
             "mires_ar": miresInfo ?? [String: Any](),
+            "plans_ar": Array(arPlanes.values),
             "ar_frames": "Chaque photo porte ar_frame : les poses d'un même repère sont cohérentes entre elles. "
                 + "Un nouveau repère commence quand le suivi est redémarré (ascenseur, reprise sans relocalisation).",
         ]
