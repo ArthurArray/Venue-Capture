@@ -35,9 +35,6 @@ ARKit de l'iPhone pour compléter les murs unis.
   (`"poisson_seul"`) ; moteur intégré 47,7 / 40,8 / 61,6. Si OpenMVS échoue, le modèle est refait
   par COLMAP CUDA ou le moteur intégré avec Poisson. Plus de rognage à 3 cm des points sur ce
   maillage ; contrôle de la boîte et contrôle de fidélité reprennent le nuage OpenMVS.
-- **OpenMVS + stéréo intégrée** (`openmvs_combler = "integre"` ou `"integre+poisson"`, à l'essai) :
-  les trous d'OpenMVS (précis) sont bouchés par les faces mesurées de la stéréo intégrée (qui
-  couvre plus de murs peu texturés), puis éventuellement les trous restants par Poisson.
 - **Murs unis complétés par les plans ARKit** (`ar.plans_ar`, `dense.combler_plans_ar`,
   `plans_ar*`) : app iPhone ≥ 0.16.0 (capture.json `plans_ar`). Dans le contour de chaque plan
   ARKit d'au moins 1 m², les carreaux de 5 cm où le maillage n'a rien sont ajoutés à plat, sur

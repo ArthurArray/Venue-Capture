@@ -1044,7 +1044,7 @@ def points_sur_faces(V, F, pas):
     return np.concatenate(out)
 
 
-def combler_trous(V, F, Vp, Fp, md, s, amax=None, bord_requis=True):
+def combler_trous(V, F, Vp, Fp, md, s):
     """Trous du maillage mesuré (OpenMVS) bouchés par les faces de Poisson qui les recouvrent :
     seules les faces de Poisson loin du maillage mesuré, groupées en morceaux qui touchent ce
     maillage (trou entre des bords mesurés) et pas trop grands, sont ajoutées. Les morceaux
@@ -1067,8 +1067,8 @@ def combler_trous(V, F, Vp, Fp, md, s, amax=None, bord_requis=True):
     u, inv = np.unique(lab, return_inverse=True)
     a_c = np.bincount(inv, weights=aires, minlength=len(u))
     b_c = np.bincount(inv, weights=bord.astype(float), minlength=len(u)) > 0
-    amax = float(md.get("combler_trous_max_m2", 6.0)) if amax is None else amax
-    garder = ((b_c if bord_requis else True) & (a_c <= amax))[inv]
+    amax = float(md.get("combler_trous_max_m2", 6.0))
+    garder = (b_c & (a_c <= amax))[inv]
     Ft = Ft[garder]
     if not len(Ft):
         return V, F, 0.0, len(F)
@@ -1654,28 +1654,6 @@ def simplify(V, F, ratio, work):
 # Programme
 # ---------------------------------------------------------------------------
 
-def _maillage_integre(dense_dir, urec, pcams, md, mask_dir, work, s):
-    """Maillage de la stéréo intégrée réduit à ses faces mesurées (sommets à moins de
-    rognage_points_m de ses points denses). Retourne V, F (repère COLMAP) et les points."""
-    acc = VoxelAccumulator(md["voxel_m"] / s)
-    maps, small = integrated_depths(dense_dir, urec, pcams, md, mask_dir)
-    if maps:
-        src = os.path.join(dense_dir, "stereo_px")
-        src = src if os.path.isdir(src) else dense_dir
-        conf = getattr(integrated_depths, "accords", None) if md.get("paires_concordantes_confirment") else None
-        fuse(maps, small, src, md, acc, confirmes=conf)
-    del maps
-    P, N, C, _ = acc.result()
-    if len(P) < 1000:
-        _log("stéréo intégrée : trop peu de points pour combler les trous d'OpenMVS")
-        return np.zeros((0, 3)), np.zeros((0, 3), int), np.zeros((0, 3))
-    V, F = poisson(P, N, C, work, md, s)
-    rg = float(md.get("rognage_points_m", 0.03) or 0.03) / s
-    F = F[pres_des_points(V, P, rg)[F].all(axis=1)]
-    _log(f"stéréo intégrée : {len(P)} points, {len(F)} faces mesurées")
-    return V, F, P
-
-
 def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_cams, gains, load_lin,
                    lin_to_srgb, out_dir, sims=None, sieges=None):
     """sieges : positions (repère salle) des sièges modèles visés avec l'app ; leur zone est
@@ -1714,25 +1692,6 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
                 stats["maillage"] = "openmvs+" + getattr(poisson, "dernier", "poisson")
                 stats["trous_combles_m2"] = round(aire, 2)
                 _log(f"maillage OpenMVS : {aire:.1f} m² de trous bouchés par Poisson")
-            elif mode in ("integre", "integre+poisson"):
-                # points forts de chacun : OpenMVS précis, stéréo intégrée qui couvre plus de murs
-                # peu texturés (ETH3D office 41 % contre 34 %, terrains 69 % contre 45 %) ; ses faces
-                # mesurées (à moins de rognage_points_m de ses points) comblent les trous d'OpenMVS
-                Vi, Fi, Pi = _maillage_integre(dense_dir, urec, pcams, md, mask_dir, work, s)
-                if len(Fi):
-                    V, F, aire, _ = combler_trous(V, F, Vi, Fi, md, s,
-                                                  amax=float(md.get("combler_integre_max_m2", 1e9)),
-                                                  bord_requis=False)
-                    P_dense = np.concatenate([P_dense, Pi])
-                    stats["maillage"] = "openmvs+integre"
-                    stats["trous_combles_integre_m2"] = round(aire, 2)
-                    _log(f"maillage OpenMVS : {aire:.1f} m² de trous bouchés par la stéréo intégrée")
-                if mode == "integre+poisson" and np.abs(dp[1]).sum() > 0:
-                    Vp, Fp = poisson(dp[0], dp[1], dp[2], work, md, s)
-                    V, F, aire, _ = combler_trous(V, F, Vp, Fp, md, s)
-                    stats["maillage"] += "+poisson"
-                    stats["trous_combles_m2"] = round(aire, 2)
-                    _log(f"maillage OpenMVS : {aire:.1f} m² de trous restants bouchés par Poisson")
             elif mode == "poisson_seul" and np.abs(dp[1]).sum() > 0:
                 V, F = poisson(dp[0], dp[1], dp[2], work, md, s)
                 stats["maillage"] = "poisson (points openmvs)"
