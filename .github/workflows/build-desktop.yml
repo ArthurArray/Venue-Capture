@@ -164,9 +164,6 @@ jobs:
           $D = "dist/VenueCapture/acmmp"
           python packaging/openmvs_bundle.py $E $D ACMMP
           if ($LASTEXITCODE -ne 0) { throw "copie ACMMP" }
-          # OpenMP de MSVC (vcomp140.dll), absent des Windows sans redistribuable Visual C++
-          $omp = Get-ChildItem "$VS\VC\Redist\MSVC" -Recurse -Filter vcomp140.dll | Where-Object { $_.FullName -match "\\x64\\" -and $_.FullName -notmatch "debug" } | Select-Object -First 1
-          if ($omp) { Copy-Item $omp.FullName "$D/bin/" }
           Copy-Item "$env:RUNNER_TEMP\acmsrc\LICENSE" "$D/LICENCE-ACMMP-MIT.txt"
           "ACMMP (MIT), commit 5b4c5fede90c301d37853d3ea8943fd9e93dcce8 de https://github.com/GhiXu/ACMMP, compilé avec CUDA 13." | Out-File -Encoding utf8 "$D/LISEZMOI-ACMMP.txt"
           # sans argument, ACMMP s'arrête avec un message (pas de carte ici) : vérifie que les DLL sont là

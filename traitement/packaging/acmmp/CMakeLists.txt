@@ -18,15 +18,17 @@ target_include_directories(ACMMP PRIVATE ${ACMMP_SRC} ${OpenCV_INCLUDE_DIRS} ${C
 target_include_directories(ACMMP AFTER PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub)
 target_compile_definitions(ACMMP PRIVATE _USE_MATH_DEFINES)
 target_link_libraries(ACMMP PRIVATE ${OpenCV_LIBS})
-if(OpenMP_CXX_FOUND)
+# OpenMP : pas sous MSVC (OpenMP 2.0 y refuse les indices size_t d'ACMMP ; boucles hors GPU,
+# simplement séquentielles)
+if(OpenMP_CXX_FOUND AND NOT MSVC)
   target_link_libraries(ACMMP PRIVATE OpenMP::OpenMP_CXX)
 endif()
+# compat.h (mkdir sous Windows) pour le C++ seulement ; le .cu n'utilise que M_PI
+# (_USE_MATH_DEFINES), et nvcc ne supporte pas l'inclusion forcée côté MSVC
 set(COMPAT ${CMAKE_CURRENT_SOURCE_DIR}/compat.h)
 if(MSVC)
-  target_compile_options(ACMMP PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/FI${COMPAT}>
-                                       $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=/FI${COMPAT}>)
+  target_compile_options(ACMMP PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/FI${COMPAT}>)
 else()
   target_compile_options(ACMMP PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-include ${COMPAT}>
-                                       $<$<COMPILE_LANGUAGE:CUDA>:-include ${COMPAT}>
                                        $<$<COMPILE_LANGUAGE:CUDA>:--use_fast_math>)
 endif()
