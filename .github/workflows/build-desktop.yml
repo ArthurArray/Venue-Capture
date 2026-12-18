@@ -130,7 +130,8 @@ jobs:
 
       # ACMMP (Xu et al., TPAMI 2022, licence MIT) : stéréo multi-vues à a priori de plans, pour les
       # murs unis ; CUDA, donc Windows + carte NVIDIA seulement (bureau ≥ 0.17.0, moteur « acmmp »).
-      # Compilé ici depuis le commit fixé, avec le CMakeLists de packaging/acmmp (CUDA récent).
+      # Compilé ici depuis le commit fixé, avec le CMakeLists de packaging/acmmp (CUDA 13, seul à
+      # accepter le Visual Studio 2026 du runner ; cartes RTX 20xx à 40xx).
       - name: ACMMP (Windows, CUDA)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -140,7 +141,7 @@ jobs:
           if (-not (Test-Path $MM)) { curl.exe -sSfL -o $MM https://github.com/mamba-org/micromamba-releases/releases/download/2.4.0-0/micromamba-win-64 }
           $env:MAMBA_ROOT_PREFIX = "$env:RUNNER_TEMP\mmroot"
           $E = "$env:RUNNER_TEMP\acm"
-          & $MM create -y -q -p $E -c conda-forge "cuda-nvcc=12.6" "cuda-cudart-dev=12.6" "libcurand-dev" "libopencv=4.10" cmake ninja
+          & $MM create -y -q -p $E -c conda-forge "cuda-version=13.*" cuda-nvcc cuda-cudart-dev libcurand-dev "libopencv=4.10=headless*" cmake ninja
           if ($LASTEXITCODE -ne 0) { throw "micromamba" }
           git clone -q https://github.com/GhiXu/ACMMP "$env:RUNNER_TEMP\acmsrc"
           git -C "$env:RUNNER_TEMP\acmsrc" checkout -q 5b4c5fede90c301d37853d3ea8943fd9e93dcce8
@@ -151,7 +152,8 @@ jobs:
           $SRC = "$env:RUNNER_TEMP\acmsrc".Replace("\", "/")
           cmake -S packaging/acmmp -B "$env:RUNNER_TEMP\acmb" -G Ninja -DCMAKE_BUILD_TYPE=Release `
             "-DACMMP_SRC=$SRC" "-DCMAKE_PREFIX_PATH=$E\Library" `
-            "-DCUDAToolkit_ROOT=$E\Library" "-DCMAKE_CUDA_COMPILER=$E\Library\bin\nvcc.exe"
+            "-DCUDAToolkit_ROOT=$E\Library" "-DCMAKE_CUDA_COMPILER=$E\Library\bin\nvcc.exe" `
+            "-DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler"
           if ($LASTEXITCODE -ne 0) { throw "cmake" }
           cmake --build "$env:RUNNER_TEMP\acmb"
           if ($LASTEXITCODE -ne 0) { throw "compilation ACMMP" }
@@ -163,7 +165,7 @@ jobs:
           $omp = Get-ChildItem "$VS\VC\Redist\MSVC" -Recurse -Filter vcomp140.dll | Where-Object { $_.FullName -match "\\x64\\" -and $_.FullName -notmatch "debug" } | Select-Object -First 1
           if ($omp) { Copy-Item $omp.FullName "$D/bin/" }
           Copy-Item "$env:RUNNER_TEMP\acmsrc\LICENSE" "$D/LICENCE-ACMMP-MIT.txt"
-          "ACMMP (MIT), commit 5b4c5fede90c301d37853d3ea8943fd9e93dcce8 de https://github.com/GhiXu/ACMMP, compilé avec CUDA 12.6." | Out-File -Encoding utf8 "$D/LISEZMOI-ACMMP.txt"
+          "ACMMP (MIT), commit 5b4c5fede90c301d37853d3ea8943fd9e93dcce8 de https://github.com/GhiXu/ACMMP, compilé avec CUDA 13." | Out-File -Encoding utf8 "$D/LISEZMOI-ACMMP.txt"
           # sans argument, ACMMP s'arrête avec un message (pas de carte ici) : vérifie que les DLL sont là
           $p = Start-Process -FilePath "$D/bin/ACMMP.exe" -NoNewWindow -Wait -PassThru
           Write-Host "ACMMP : code $($p.ExitCode)"

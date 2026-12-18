@@ -37,7 +37,7 @@ trancher au banc.
   `realityscan_triangles`, `realityscan_repere_min_pct`.
 - **Moteur `acmmp`** (`dense.py`, `moteur = "acmmp"`) : ACMMP (Xu et al., TPAMI 2022, MIT),
   la famille de méthodes en tête d'ETH3D sur les murs unis grâce à ses a priori de plans (ACMP :
-  office 75,8 à 2 cm, nous ~27). CUDA : Windows + carte NVIDIA. Il reçoit nos photos redressées et
+  office 75,8 à 2 cm, nous ~27). CUDA 13 : Windows + carte NVIDIA RTX 20xx ou plus récente. Il reçoit nos photos redressées et
   nos poses (voisines choisies comme MVSNet) ; son nuage passe par Poisson et le rognage. Compilé
   par la CI Windows (`packaging/acmmp`, commit fixé) et embarqué dans `acmmp/bin`. En échec :
   COLMAP CUDA ou moteur intégré.
