@@ -234,6 +234,10 @@ openmvs_affiner = true
 openmvs_combler = "non"
 combler_trous_ecart_m = 0.03
 combler_trous_max_m2 = 6.0
+# openmvs_combler = "integre" : trous d'OpenMVS comblés par les faces mesurées de la stéréo intégrée
+# (sommets à moins de rognage_points_m de ses points), morceaux de combler_integre_max_m2 au plus ;
+# "integre+poisson" : puis les trous restants par Poisson (mêmes règles que "poisson").
+combler_integre_max_m2 = 1000.0
 # Taille maximale des photos redressées (px, grand côté) et des photos de la stéréo.
 photos_px = 4032
 stereo_px = 1600
