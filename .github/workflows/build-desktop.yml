@@ -150,8 +150,11 @@ jobs:
           Enter-VsDevShell -VsInstallPath $VS -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
           $env:PATH = "$E\Library\bin;$E\Scripts;$E;$env:PATH"
           $SRC = "$env:RUNNER_TEMP\acmsrc".Replace("\", "/")
+          # OpenCVConfig ne reconnaît pas le MSVC de Visual Studio 2026 : dossier vcXX donné à la main
+          $OCV = (Get-ChildItem "$E\Library\x64" -Directory -Filter "vc*" | Sort-Object Name -Descending | Select-Object -First 1).FullName + "\lib"
+          Write-Host "OpenCV : $OCV"
           cmake -S packaging/acmmp -B "$env:RUNNER_TEMP\acmb" -G Ninja -DCMAKE_BUILD_TYPE=Release `
-            "-DACMMP_SRC=$SRC" "-DCMAKE_PREFIX_PATH=$E\Library" `
+            "-DACMMP_SRC=$SRC" "-DCMAKE_PREFIX_PATH=$E\Library" "-DOpenCV_DIR=$OCV" `
             "-DCUDAToolkit_ROOT=$E\Library" "-DCMAKE_CUDA_COMPILER=$E\Library\bin\nvcc.exe" `
             "-DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler"
           if ($LASTEXITCODE -ne 0) { throw "cmake" }
