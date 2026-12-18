@@ -7,7 +7,7 @@ bureau dans `traitement/venuecapture/packaging_info.py` (`APP_VERSION`)
 
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
-| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.18.0 (moteurs RealityScan et ACMMP au choix, banc des moteurs sur PC ; 0.17.0 = maillage OpenMVS (Poisson en secours), murs unis complétés par les plans ARKit ; 0.16.0 = vidéo de drone jointe au scan de l'iPhone, GoPro fisheye redressée ; 0.15.0 = stéréo sur murs peu texturés, ETH3D ; 0.14.0 = photos en vrac, vidéos, échelle sans mire, banc de mesure ; 0.13.0 = bilan des pièces et passages ; 0.12.0 = sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
+| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.18.0 (moteurs RealityScan, ACMMP et combiné au choix, banc des moteurs sur PC ; 0.17.0 = maillage OpenMVS (Poisson en secours), murs unis complétés par les plans ARKit ; 0.16.0 = vidéo de drone jointe au scan de l'iPhone, GoPro fisheye redressée ; 0.15.0 = stéréo sur murs peu texturés, ETH3D ; 0.14.0 = photos en vrac, vidéos, échelle sans mire, banc de mesure ; 0.13.0 = bilan des pièces et passages ; 0.12.0 = sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
 | Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, plan_lignes.json, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M2 rév. A (8 mires : n° 1-6 A3 carré 50 mm, n° 7-8 A4 carré 35 mm) | moteur ≥ 0.8.2 ; n° 1-2 = mires A3 de M1 rév. A ; M1 A4 retirée |
@@ -41,6 +41,12 @@ trancher au banc.
   nos poses (voisines choisies comme MVSNet) ; son nuage passe par Poisson et le rognage. Compilé
   par la CI Windows (`packaging/acmmp`, commit fixé) et embarqué dans `acmmp/bin`. En échec :
   COLMAP CUDA ou moteur intégré.
+- **Moteur `combine`** (`moteur = "combine"`, demande d'Arthur : « utiliser les points forts de
+  chaque algo pour combler les points faibles des autres ») : lance chaque moteur de `combiner`
+  présent sur la machine. Les moteurs précis (OpenMVS, ACMMP, COLMAP, RealityScan) sont gardés
+  en entier ; la stéréo intégrée, plus complète mais moins précise, ne comble que là où elle ne
+  contredit pas un moteur précis (un point vu DEVANT une surface sûre sur au moins 2 photos est
+  dans le vide et part). Puis Poisson et rognage loin des points.
 - Banc du 17-18/12 (OpenMVS) : pleine résolution moins bonne (kicker F5 56,4 → 42,9) ; région
   d'intérêt d'OpenMVS désactivée : +1 à +2 points ; nuage OpenMVS d'office : précision 94,7 %,
   complétude 33 % alors que 99,8 % de la vérité est vue par 2 photos. La note du banc donne

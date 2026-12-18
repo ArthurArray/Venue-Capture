@@ -15,7 +15,7 @@
 param(
     [string]$RealityScan = "",
     [string]$Acmmp = "",
-    [string]$Moteurs = "integre,openmvs,openmvs_pleine,colmap,acmmp,realityscan",
+    [string]$Moteurs = "integre,openmvs,openmvs_pleine,colmap,acmmp,realityscan,combine",
     [string]$Scenes = "eth3d_office,eth3d_kicker,eth3d_terrains"
 )
 $ErrorActionPreference = "Stop"

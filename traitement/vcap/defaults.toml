@@ -219,8 +219,9 @@ exporter = true
 # sinon integre), "openmvs", "colmap", "integre" (stéréo OpenCV, CPU, sans outil externe) ou
 # "realityscan" (RealityScan d'Epic Games, Windows + carte graphique, gratuit sous 1 M$ de chiffre
 # d'affaires) ou "acmmp" (stéréo multi-vues à a priori de plans pour les murs unis, Windows + carte
-# NVIDIA, embarqué dans l'appli bureau Windows). Ces deux derniers ne sont jamais choisis par "auto"
-# tant que le banc ne les a pas départagés.
+# NVIDIA, embarqué dans l'appli bureau Windows), ou "combine" (plusieurs moteurs, chacun là où il
+# est fort : voir combiner). Ces trois derniers ne sont jamais choisis par "auto" tant que le banc
+# ne les a pas départagés.
 # Sur photos seules, integre reconstruit bien murs, sol et plafond mais mal les volumes :
 # préférer colmap (GPU) ou openmvs.
 moteur = "auto"
@@ -246,6 +247,17 @@ openmvs_maillage_options = []
 # à moins de 15 cm), sinon secours par OpenMVS, COLMAP ou le moteur intégré.
 # ACMMP : chemin d'ACMMP.exe (vide = variable ACMMP_EXE ou acmmp/ de l'appli bureau) ; nombre
 # de photos voisines par photo. Son nuage est maillé par Poisson puis rogné loin des points.
+# Moteur combiné : moteurs lancés (ceux absents de la machine sont sautés) ; moteurs « sûrs »
+# (précis, toujours gardés) ; les autres (stéréo intégrée : plus complète, moins précise) ne gardent
+# que les points qui ne sont pas DEVANT une surface vue par les moteurs sûrs sur au moins
+# combiner_conflits_min photos (écart > combiner_tolerance_rel × distance + combiner_marge_m).
+combiner = ["openmvs", "integre", "acmmp", "colmap", "realityscan"]
+combiner_surs = ["openmvs", "acmmp", "colmap", "realityscan"]
+combiner_conflits_min = 2
+combiner_tolerance_rel = 0.02
+combiner_marge_m = 0.03
+combiner_px = 640
+combiner_photos_max = 200
 acmmp_exe = ""
 acmmp_vues = 10
 realityscan_exe = ""

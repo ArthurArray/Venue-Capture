@@ -4,7 +4,7 @@ Chaque moteur passe sur les mêmes photos, le même alignement (graine fixe) et 
 seul le maillage change. Les notes sont celles du banc (noter.py), comparables entre moteurs.
 
     python banc/comparer_moteurs.py --scenes eth3d_office,eth3d_kicker,eth3d_terrains \\
-        --moteurs integre,openmvs,openmvs_pleine,colmap,acmmp,realityscan --sortie moteurs
+        --moteurs integre,openmvs,openmvs_pleine,colmap,acmmp,realityscan,combine --sortie moteurs
 
 Un moteur absent de la machine (RealityScan non installé, pas de COLMAP CUDA…) est signalé et
 sauté. Si un moteur échoue en cours de route, le traitement passe sur un moteur de secours :
@@ -28,6 +28,8 @@ MOTEURS = {
     "colmap": {"moteur": "colmap"},
     "acmmp": {"moteur": "acmmp"},
     "realityscan": {"moteur": "realityscan"},
+    # tous les moteurs présents sur la machine, chacun là où il est fort
+    "combine": {"moteur": "combine"},
 }
 COLONNES = [("f_2cm", "F 2 cm"), ("f_5cm", "F 5 cm"), ("f_10cm", "F 10 cm"),
             ("precision_5cm_pct", "précision 5 cm %"), ("completude_5cm_pct", "complétude 5 cm %"),
@@ -47,6 +49,8 @@ def disponible(nom):
         return "ni COLMAP CUDA (variable VENUECAPTURE_COLMAP) ni carte NVIDIA"
     if m == "acmmp" and not (dense.find_acmmp(md) and dense._carte_nvidia()):
         return "ACMMP.exe (variable ACMMP_EXE) ou carte NVIDIA introuvable"
+    if m == "combine" and not dense.find_openmvs(md):
+        return "OpenMVS introuvable (le moteur combiné s'appuie au moins sur lui)"
     if m == "realityscan" and not dense.find_realityscan(md):
         return "RealityScan.exe introuvable (variable REALITYSCAN_EXE)"
     return None
