@@ -1022,10 +1022,8 @@ def realityscan_mesh(dense_dir, urec, md, s):
     # contrôle du repère : les points de notre alignement doivent toucher le maillage
     P = np.array([p.xyz for p in urec.points3D.values()], float)
     if len(P):
-        from scipy.spatial import cKDTree
         Vs = V[:: max(1, len(V) // 3_000_000)]
-        d, _ = cKDTree(Vs).query(P[:: max(1, len(P) // 50_000)], distance_upper_bound=1.0)
-        ok = float((d < 0.15 / s).mean() * 100)
+        ok = float(pres_des_points(P[:: max(1, len(P) // 50_000)], Vs, 0.075 / s).mean() * 100)
         _log(f"RealityScan : {len(F)} faces, {ok:.0f} % des points de l'alignement sur le maillage")
         if ok < float(md.get("realityscan_repere_min_pct", 25.0)):
             raise RuntimeError(f"RealityScan : maillage hors de notre repère ({ok:.0f} % des points "
@@ -1183,6 +1181,9 @@ def combiner_nuages(sources, cams, md, s):
             devant = np.isfinite(ds) & (z[ii] < ds * (1 - tol_rel) - marge)
             conflits[ii[devant]] += 1
         ok = conflits < nmin
+        r = float(md.get("combiner_rayon_m", 0.05) or 0)
+        if r > 0:   # seulement dans les trous des moteurs sûrs : pas de doublon moins précis
+            ok &= ~pres_des_points(PU, PS, r / s / 2)   # numpy seul (exécutables sans scipy)
         stats[f"points_{nom}_gardes"] = int(ok.sum())
         _log(f"moteur combiné : {nom} {int(ok.sum())} / {len(PU)} points gardés (les autres contredisent "
              "les moteurs sûrs)")
