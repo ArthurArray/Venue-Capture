@@ -148,6 +148,7 @@ jobs:
           $VS = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           Import-Module "$VS\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -VsInstallPath $VS -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
+          $PY = (Get-Command python).Source   # Python du build (pefile), pas celui de l'environnement conda
           $env:PATH = "$E\Library\bin;$E\Scripts;$E;$env:PATH"
           $SRC = "$env:RUNNER_TEMP\acmsrc".Replace("\", "/")
           # OpenCVConfig ne reconnaît pas le MSVC de Visual Studio 2026 : dossier vcXX donné à la main
@@ -162,7 +163,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "compilation ACMMP" }
           Copy-Item "$env:RUNNER_TEMP\acmb\ACMMP.exe" "$E\Library\bin\ACMMP.exe"
           $D = "dist/VenueCapture/acmmp"
-          python packaging/openmvs_bundle.py $E $D ACMMP
+          & $PY packaging/openmvs_bundle.py $E $D ACMMP
           if ($LASTEXITCODE -ne 0) { throw "copie ACMMP" }
           Copy-Item "$env:RUNNER_TEMP\acmsrc\LICENSE" "$D/LICENCE-ACMMP-MIT.txt"
           "ACMMP (MIT), commit 5b4c5fede90c301d37853d3ea8943fd9e93dcce8 de https://github.com/GhiXu/ACMMP, compilé avec CUDA 13." | Out-File -Encoding utf8 "$D/LISEZMOI-ACMMP.txt"
