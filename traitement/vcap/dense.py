@@ -59,6 +59,32 @@ def find_openmvs(md):
     return None
 
 
+def find_realityscan(md):
+    """RealityScan.exe (Epic Games, Windows, carte graphique) : réglage realityscan_exe, variable
+    REALITYSCAN_EXE, ou installation par défaut (C:\\Program Files\\Epic Games\\RealityScan*)."""
+    cands = [md.get("realityscan_exe") or "", os.environ.get("REALITYSCAN_EXE", "")]
+    if os.name == "nt":
+        for base in {os.environ.get("ProgramFiles", r"C:\Program Files"), r"C:\Program Files"}:
+            cands += sorted(glob.glob(os.path.join(base, "Epic Games", "RealityScan*", "RealityScan.exe")),
+                            reverse=True)
+    for c in cands:
+        if c and os.path.isfile(c):
+            return c
+    return shutil.which("RealityScan")
+
+
+def find_acmmp(md):
+    """ACMMP (stéréo multi-vues à a priori de plans, CUDA) : réglage acmmp_exe, variable
+    ACMMP_EXE, ou acmmp/ à côté de l'application bureau (Windows)."""
+    cands = [md.get("acmmp_exe") or "", os.environ.get("ACMMP_EXE", "")]
+    if getattr(sys, "frozen", False):
+        cands.append(os.path.join(os.path.dirname(sys.executable), "acmmp", "bin", "ACMMP.exe"))
+    for c in cands:
+        if c and os.path.isfile(c):
+            return c
+    return None
+
+
 def _exe(path):
     return any(os.path.isfile(path + ext) for ext in ("", ".exe"))
 
@@ -88,7 +114,25 @@ def choose_engine(cfg):
                            "(réglage modele_detaille.openmvs_dossier ou variable OPENMVS_BIN)")
     if m == "colmap" and not colmap_cuda(cfg):
         raise RuntimeError("moteur colmap demandé, mais ni COLMAP CUDA ni carte NVIDIA")
+    if m == "acmmp" and not (find_acmmp(md) and _carte_nvidia()):
+        raise RuntimeError("moteur acmmp demandé, mais ACMMP.exe ou la carte NVIDIA manque "
+                           "(réglage modele_detaille.acmmp_exe ou variable ACMMP_EXE)")
+    if m == "realityscan" and not find_realityscan(md):
+        raise RuntimeError("moteur realityscan demandé, RealityScan.exe introuvable "
+                           "(réglage modele_detaille.realityscan_exe ou variable REALITYSCAN_EXE)")
     return m
+
+
+def _carte_nvidia():
+    from . import colmap_exe as cmx
+    return bool(cmx.cartes_nvidia()) or os.environ.get("ACMMP_SANS_CONTROLE_GPU") == "1"
+
+
+def moteur_de_secours(cfg):
+    """Moteur pris quand un moteur externe (RealityScan, OpenMVS) échoue."""
+    if find_openmvs(cfg["modele_detaille"]):
+        return "openmvs"
+    return "colmap" if colmap_cuda(cfg) else "integre"
 
 
 # ---------------------------------------------------------------------------
@@ -897,7 +941,7 @@ def _run(cmd, cwd):
         raise RuntimeError(f"{os.path.basename(cmd[0])} a échoué :\n{tail}")
 
 
-def openmvs_mesh(dense_dir, md, mask_dir):
+def openmvs_mesh(dense_dir, md, mask_dir, nuage_seulement=False):
     b = os.path.abspath(find_openmvs(md))
     # chemins absolus : les outils tournent dans dense/openmvs (chemins relatifs faux sinon)
     dense_dir = os.path.abspath(dense_dir)
@@ -921,8 +965,12 @@ def openmvs_mesh(dense_dir, md, mask_dir):
     if mask_dir:
         cmd += ["--ignore-mask-label", "0"]
     cmd += ["--estimate-normals", "1"]  # normales dans dense.ply : Poisson qui bouche les trous
+    cmd += [str(a) for a in md.get("openmvs_densifier_options", [])]
     _run(cmd, w)
-    _run([tool("ReconstructMesh"), "dense.mvs", "-o", "mesh.mvs", "--export-type", "ply"], w)
+    if nuage_seulement:   # moteur combiné : seul le nuage dense sert
+        return None
+    _run([tool("ReconstructMesh"), "dense.mvs", "-o", "mesh.mvs", "--export-type", "ply"]
+         + [str(a) for a in md.get("openmvs_maillage_options", [])], w)
     _log("OpenMVS : " + ", ".join(sorted(f for f in os.listdir(w) if f.endswith((".ply", ".mvs")))))
     if md["openmvs_affiner"]:
         _run([tool("RefineMesh"), "dense.mvs", "-m", "mesh.ply", "-o", "refined.mvs",
@@ -933,6 +981,274 @@ def openmvs_mesh(dense_dir, md, mask_dir):
     import trimesh
     m = trimesh.load(mp, process=False)
     return np.asarray(m.vertices, float), np.asarray(m.faces, np.int64)
+
+
+def realityscan_mesh(dense_dir, urec, md, s):
+    """Maillage par RealityScan, sur les photos redressées et les poses de notre alignement
+    (import COLMAP : le maillage sort dans notre repère, échelle et mires comprises).
+    Renvoie (V, F) dans le repère COLMAP. Lève RuntimeError si RealityScan échoue ou si le
+    maillage n'est pas dans notre repère (il aurait réaligné les photos de lui-même)."""
+    exe = find_realityscan(md)
+    dense_dir = os.path.abspath(dense_dir)
+    w = os.path.join(dense_dir, "realityscan")
+    shutil.rmtree(w, ignore_errors=True)
+    txt = os.path.join(w, "colmap")
+    os.makedirs(txt)
+    urec.write_text(txt)   # cameras.txt, images.txt, points3D.txt (PINHOLE, photos redressées)
+    sortie = os.path.join(w, "maillage.ply")
+    qualite = str(md.get("realityscan_qualite", "haute"))
+    cmd = [exe, "-headless", "-silent", "-set", "appQuitOnError=true", "-newScene",
+           "-addFolder", os.path.join(dense_dir, "images"),
+           "-importColmap", os.path.join(txt, "cameras.txt")]
+    cmd += ["-setReconstructionRegionAuto",
+            "-calculateHighModel" if qualite == "haute" else "-calculateNormalModel"]
+    tri = int(md.get("realityscan_triangles", 0) or 0)
+    if tri > 0:
+        cmd += ["-simplify", str(tri)]
+    cmd += ["-exportSelectedModel", sortie, "-save", os.path.join(w, "projet.rsproj"), "-quit"]
+    _log("RealityScan " + " ".join(cmd[1:]))
+    t0 = time.time()
+    r = subprocess.run(cmd, cwd=w, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                       errors="replace")
+    _log(f"RealityScan : code {r.returncode} en {time.time() - t0:.0f} s")
+    if not os.path.isfile(sortie):
+        fin = "\n".join((r.stdout or "").splitlines()[-15:])
+        raise RuntimeError(f"RealityScan n'a pas exporté de maillage (code {r.returncode})\n{fin}")
+    import trimesh
+    m = trimesh.load(sortie, force="mesh", process=False)
+    V, F = np.asarray(m.vertices, float), np.asarray(m.faces, np.int64)
+    if len(F) < 100:
+        raise RuntimeError(f"RealityScan : maillage vide ({len(F)} faces)")
+    # contrôle du repère : les points de notre alignement doivent toucher le maillage
+    P = np.array([p.xyz for p in urec.points3D.values()], float)
+    if len(P):
+        Vs = V[:: max(1, len(V) // 3_000_000)]
+        ok = float(pres_des_points(P[:: max(1, len(P) // 50_000)], Vs, 0.075 / s).mean() * 100)
+        _log(f"RealityScan : {len(F)} faces, {ok:.0f} % des points de l'alignement sur le maillage")
+        if ok < float(md.get("realityscan_repere_min_pct", 25.0)):
+            raise RuntimeError(f"RealityScan : maillage hors de notre repère ({ok:.0f} % des points "
+                               "de l'alignement à moins de 15 cm)")
+    return V, F
+
+
+def _paires_acmmp(urec, ids, n_vues, n_points=30_000, theta0=5.0):
+    """Voisines de chaque photo pour ACMMP (pair.txt), score de MVSNet : points communs pondérés
+    par l'angle de triangulation (meilleur vers theta0 degrés)."""
+    C = {}
+    for iid in ids:
+        pose = urec.images[iid].cam_from_world
+        pose = pose() if callable(pose) else pose
+        R, t = np.array(pose.rotation.matrix()), np.array(pose.translation)
+        C[iid] = -R.T @ t
+    pts = list(urec.points3D.items())
+    if len(pts) > n_points:
+        pts = [pts[i] for i in np.random.default_rng(0).choice(len(pts), n_points, replace=False)]
+    score = {}
+    for _, p in pts:
+        vus = sorted({e.image_id for e in p.track.elements if e.image_id in C})
+        X = np.asarray(p.xyz, float)
+        for a in range(len(vus)):
+            for b in range(a + 1, len(vus)):
+                u, v = C[vus[a]] - X, C[vus[b]] - X
+                cos = float(u @ v / (np.linalg.norm(u) * np.linalg.norm(v) + 1e-12))
+                th = np.degrees(np.arccos(np.clip(cos, -1, 1)))
+                sg = 1.0 if th <= theta0 else 10.0
+                w = float(np.exp(-(th - theta0) ** 2 / (2 * sg * sg)))
+                k = (vus[a], vus[b])
+                score[k] = score.get(k, 0.0) + w
+    voisins = {i: [] for i in ids}
+    for (a, b), w in score.items():
+        voisins[a].append((w, b))
+        voisins[b].append((w, a))
+    return {i: sorted(v, reverse=True)[:n_vues] for i, v in voisins.items()}
+
+
+def acmmp_points(dense_dir, urec, md):
+    """Stéréo multi-vues ACMMP (Xu et al., TPAMI 2022 : cohérence géométrique multi-échelle et
+    a priori de plans pour les surfaces unies) sur les photos redressées et nos poses. Renvoie
+    (P, N, C) dans le repère COLMAP."""
+    exe = find_acmmp(md)
+    dense_dir = os.path.abspath(dense_dir)
+    w = os.path.join(dense_dir, "acmmp")
+    shutil.rmtree(w, ignore_errors=True)
+    os.makedirs(os.path.join(w, "images"))
+    os.makedirs(os.path.join(w, "cams"))
+    ids = sorted(urec.images)
+    num = {iid: k for k, iid in enumerate(ids)}
+    for iid in ids:
+        img = urec.images[iid]
+        cam = urec.cameras[img.camera_id]
+        pose = img.cam_from_world
+        pose = pose() if callable(pose) else pose
+        R, t = np.array(pose.rotation.matrix()), np.array(pose.translation)
+        src = os.path.join(dense_dir, "images", img.name)
+        dst = os.path.join(w, "images", f"{num[iid]:08d}.jpg")
+        if img.name.lower().endswith((".jpg", ".jpeg")):
+            shutil.copyfile(src, dst)
+        else:
+            cv2.imwrite(dst, cv2.imread(src, cv2.IMREAD_COLOR), [cv2.IMWRITE_JPEG_QUALITY, 95])
+        prm = np.array(cam.params, float)   # PINHOLE : fx fy cx cy
+        fx, fy = prm[0], prm[1] if len(prm) >= 4 else prm[0]
+        cx, cy = prm[-2], prm[-1]
+        z = [float((np.asarray(urec.points3D[p.point3D_id].xyz) @ R.T + t)[2])
+             for p in img.points2D if p.has_point3D()]
+        z = np.array([v for v in z if v > 0]) if z else np.array([])
+        if len(z) >= 10:
+            dmin, dmax = float(np.percentile(z, 1)) * 0.75, float(np.percentile(z, 99)) * 1.25
+        else:
+            dmin, dmax = 0.1, 100.0
+        with open(os.path.join(w, "cams", f"{num[iid]:08d}_cam.txt"), "w", encoding="ascii") as f:
+            f.write("extrinsic\n")
+            for i in range(3):
+                f.write(" ".join(f"{v:.10g}" for v in (*R[i], t[i])) + "\n")
+            f.write("0 0 0 1\n\nintrinsic\n")
+            f.write(f"{fx:.10g} 0 {cx:.10g}\n0 {fy:.10g} {cy:.10g}\n0 0 1\n\n")
+            f.write(f"{dmin:.10g} {(dmax - dmin) / 192:.10g} 192 {dmax:.10g}\n")
+    vois = _paires_acmmp(urec, ids, int(md.get("acmmp_vues", 10)))
+    with open(os.path.join(w, "pair.txt"), "w", encoding="ascii") as f:
+        f.write(f"{len(ids)}\n")
+        for iid in ids:
+            v = vois[iid]
+            f.write(f"{num[iid]}\n{len(v)}" + "".join(f" {num[b]} {s:.4f}" for s, b in v) + "\n")
+    _log(f"ACMMP : {len(ids)} photos")
+    t0 = time.time()
+    _run([exe, w], w)
+    _log(f"ACMMP : {time.time() - t0:.0f} s")
+    out = os.path.join(w, "ACMMP", "ACMMP_model.ply")
+    if not os.path.isfile(out):
+        raise RuntimeError("ACMMP n'a pas écrit de nuage (ACMMP/ACMMP_model.ply)")
+    d = read_ply_vertices(out)
+    P = np.column_stack([d["x"], d["y"], d["z"]]).astype(float)
+    N = np.column_stack([d["nx"], d["ny"], d["nz"]]).astype(float)
+    Cc = np.column_stack([d["red"], d["green"], d["blue"]]).astype(np.uint8)
+    ok = np.isfinite(P).all(1) & np.isfinite(N).all(1)
+    _log(f"ACMMP : {int(ok.sum())} points")
+    if ok.sum() < 1000:
+        raise RuntimeError(f"ACMMP : trop peu de points ({int(ok.sum())})")
+    return P[ok], N[ok], Cc[ok]
+
+
+# ---------------------------------------------------------------------------
+# Moteur combiné : chaque moteur là où il est fort
+# ---------------------------------------------------------------------------
+
+MOTEURS_SURS = ("openmvs", "acmmp", "colmap", "realityscan")
+
+
+def _points_maillage(V, F, n):
+    import trimesh
+    m = trimesh.Trimesh(V, F, process=False)
+    P, fi = trimesh.sample.sample_surface(m, n, seed=0)
+    return np.asarray(P, float), np.asarray(m.face_normals[fi], float), np.full((len(P), 3), 128, np.uint8)
+
+
+def combiner_nuages(sources, cams, md, s):
+    """Fusion de nuages de plusieurs moteurs. sources : [(nom, P, N, C)] en repère COLMAP.
+    Les moteurs « sûrs » (précis : OpenMVS, ACMMP, COLMAP, RealityScan) sont tous gardés. Les
+    points des autres (stéréo intégrée : plus complète, moins précise) ne sont gardés que s'ils ne
+    contredisent pas les moteurs sûrs : un point vu par une photo DEVANT une surface que les
+    moteurs sûrs y voient est dans le vide (cohérence d'espace libre) et part. Là où aucun moteur
+    sûr n'a rien vu (murs unis, recoins), ils comblent. Renvoie (P, N, C, stats)."""
+    surs = set(md.get("combiner_surs") or MOTEURS_SURS)
+    S = [x for x in sources if x[0] in surs]
+    U = [x for x in sources if x[0] not in surs]
+    stats = {f"points_{nom}": int(len(P)) for nom, P, _, _ in sources}
+    if not S or not U:
+        P = np.concatenate([x[1] for x in sources])
+        return P, np.concatenate([x[2] for x in sources]), np.concatenate([x[3] for x in sources]), stats
+    PS = np.concatenate([x[1] for x in S])
+    tol_rel = float(md.get("combiner_tolerance_rel", 0.02))
+    marge = float(md.get("combiner_marge_m", 0.03)) / s
+    nmin = int(md.get("combiner_conflits_min", 2))
+    px = int(md.get("combiner_px", 640))
+    cs = list(cams.values()) if isinstance(cams, dict) else list(cams)
+    if len(cs) > int(md.get("combiner_photos_max", 200)):
+        cs = [cs[i] for i in np.linspace(0, len(cs) - 1, int(md.get("combiner_photos_max", 200))).astype(int)]
+    gardes = []
+    for nom, PU, NU, CU in U:
+        conflits = np.zeros(len(PU), np.int16)
+        for c in cs:
+            k = px / max(c.w, c.h)
+            cc = c.scaled(k) if k < 1 else c
+            D = _splat_depth(cc, PS @ cc.R.T + cc.t)
+            D[D <= 0] = np.inf
+            D = cv2.erode(D, np.ones((5, 5), np.uint8))   # bouche les trous entre points projetés
+            u, v, z = cc.project(PU)
+            ui, vi = np.round(u).astype(np.int64), np.round(v).astype(np.int64)
+            ins = (z > 1e-6) & (ui >= 0) & (vi >= 0) & (ui < cc.w) & (vi < cc.h)
+            ii = np.flatnonzero(ins)
+            ds = D[vi[ii], ui[ii]]
+            devant = np.isfinite(ds) & (z[ii] < ds * (1 - tol_rel) - marge)
+            conflits[ii[devant]] += 1
+        ok = conflits < nmin
+        r = float(md.get("combiner_rayon_m", 0) or 0)
+        if r > 0:   # seulement dans les trous des moteurs sûrs : pas de doublon moins précis
+            ok &= ~pres_des_points(PU, PS, r / s / 2)   # numpy seul (exécutables sans scipy)
+        stats[f"points_{nom}_gardes"] = int(ok.sum())
+        _log(f"moteur combiné : {nom} {int(ok.sum())} / {len(PU)} points gardés (les autres contredisent "
+             "les moteurs sûrs)")
+        gardes.append((PU[ok], NU[ok], CU[ok]))
+    P = np.concatenate([PS] + [g[0] for g in gardes])
+    N = np.concatenate([x[2] for x in S] + [g[1] for g in gardes])
+    C = np.concatenate([x[3] for x in S] + [g[2] for g in gardes])
+    return P, N, C, stats
+
+
+def nuages_combines(cfg, md, dense_dir, urec, pcams, mask_dir, s):
+    """Nuages de chaque moteur de modele_detaille.combiner disponible sur cette machine, puis
+    combinaison (combiner_nuages). Un moteur absent ou en échec est sauté (noté)."""
+    sources, stats = [], {}
+    for nom in md.get("combiner") or ["openmvs", "integre"]:
+        t0 = time.time()
+        try:
+            if nom == "openmvs":
+                if not find_openmvs(md):
+                    stats["openmvs"] = "absent"
+                    continue
+                openmvs_mesh(dense_dir, md, mask_dir, nuage_seulement=True)
+                dp = openmvs_points(os.path.abspath(dense_dir))
+                if dp is None:
+                    raise RuntimeError("pas de nuage dense")
+                sources.append(("openmvs",) + tuple(dp))
+            elif nom == "integre":
+                acc = VoxelAccumulator(md["voxel_m"] / s)
+                maps, small = integrated_depths(dense_dir, urec, pcams, md, mask_dir)
+                src = os.path.join(dense_dir, "stereo_px")
+                src = src if os.path.isdir(src) else dense_dir
+                conf = getattr(integrated_depths, "accords", None) if md.get("paires_concordantes_confirment") else None
+                fuse(maps, small, src, md, acc, confirmes=conf)
+                del maps
+                P, N, C, _ = acc.result()
+                sources.append(("integre", P, N, C))
+            elif nom == "colmap":
+                if not colmap_cuda(cfg):
+                    stats["colmap"] = "absent"
+                    continue
+                sources.append(("colmap",) + tuple(colmap_points(dense_dir, cfg)))
+            elif nom == "acmmp":
+                if not (find_acmmp(md) and _carte_nvidia()):
+                    stats["acmmp"] = "absent"
+                    continue
+                sources.append(("acmmp",) + tuple(acmmp_points(dense_dir, urec, md)))
+            elif nom == "realityscan":
+                if not find_realityscan(md):
+                    stats["realityscan"] = "absent"
+                    continue
+                V, F = realityscan_mesh(dense_dir, urec, md, s)
+                sources.append(("realityscan",) + _points_maillage(V, F, int(md.get("combiner_points_maillage", 3_000_000))))
+            else:
+                stats[nom] = "inconnu"
+                continue
+            _log(f"moteur combiné : {nom} {len(sources[-1][1])} points en {time.time() - t0:.0f} s")
+        except Exception as e:  # noqa: BLE001 — un moteur en échec n'arrête pas les autres
+            stats[nom] = "échec : " + str(e).splitlines()[0][:150]
+            _log(f"moteur combiné : {nom} en échec ({stats[nom]})")
+    if not sources:
+        raise RuntimeError("moteur combiné : aucun moteur n'a donné de points")
+    P, N, C, st = combiner_nuages(sources, pcams, md, s)
+    stats.update(st)
+    stats["moteurs_combines"] = "+".join(x[0] for x in sources)
+    return (P, N, C), stats
 
 
 _PLY_T = {"float": "f4", "float32": "f4", "double": "f8", "float64": "f8", "uchar": "u1", "uint8": "u1",
@@ -1669,6 +1985,21 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
     stats = dict(moteur=engine)
     lidar_used = 0
     P_dense = cnt_dense = None
+    if engine == "realityscan":
+        try:
+            V, F = realityscan_mesh(dense_dir, urec, md, s)
+            stats["maillage"] = "realityscan"
+            if mask_dir:
+                stats["remarque"] = "masques non transmis à RealityScan"
+            if md["lidar"] and any(e.get("depth") for e in cap.get("images", [])):
+                stats["remarque"] = "profondeur LiDAR non utilisée par le moteur realityscan"
+            # sommets du maillage : contrôle de la boîte et de fidélité (pas de nuage dense)
+            P_dense = V[:: max(1, len(V) // 2_000_000)]
+            stats["points_denses"] = int(len(P_dense))
+        except Exception as e:  # noqa: BLE001 — secours : OpenMVS, COLMAP ou intégré
+            engine = moteur_de_secours(cfg)
+            stats.update(moteur=engine, realityscan_echec=str(e).splitlines()[0][:200])
+            _log(f"RealityScan en échec ({stats['realityscan_echec']}) : secours par le moteur {engine}")
     if engine == "openmvs":
         try:
             V, F = openmvs_mesh(dense_dir, md, mask_dir)
@@ -1676,6 +2007,18 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
             engine = "colmap" if colmap_cuda(cfg) else "integre"
             stats.update(moteur=engine, openmvs_echec=str(e).splitlines()[0][:200])
             _log(f"OpenMVS en échec ({stats['openmvs_echec']}) : secours par le moteur {engine} et Poisson")
+    comb = None
+    if engine == "combine":
+        comb, st = nuages_combines(cfg, md, dense_dir, urec, pcams, mask_dir, s)
+        stats.update(st)
+    acm = None
+    if engine == "acmmp":
+        try:
+            acm = acmmp_points(dense_dir, urec, md)
+        except Exception as e:  # noqa: BLE001 — secours : COLMAP CUDA ou moteur intégré
+            engine = "colmap" if colmap_cuda(cfg) else "integre"
+            stats.update(moteur=engine, acmmp_echec=str(e).splitlines()[0][:200])
+            _log(f"ACMMP en échec ({stats['acmmp_echec']}) : secours par le moteur {engine}")
     if engine == "openmvs":
         av.etape("maillage")
         stats["maillage"] = "openmvs"
@@ -1695,6 +2038,8 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
             elif mode == "poisson_seul" and np.abs(dp[1]).sum() > 0:
                 V, F = poisson(dp[0], dp[1], dp[2], work, md, s)
                 stats["maillage"] = "poisson (points openmvs)"
+    elif engine == "realityscan":
+        av.etape("maillage")
     else:
         acc = VoxelAccumulator(md["voxel_m"] / s)
         pm = cfg.get("modele_propre", {})
@@ -1705,6 +2050,17 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
             P0, N0, C0 = colmap_points(dense_dir, cfg)
             acc.add(P0, N0, C0)
             del P0, N0, C0
+            small = pcams
+            maps = {}
+        elif engine == "combine":
+            acc.add(*comb)
+            comb = None
+            small = pcams
+            maps = {}
+        elif engine == "acmmp":
+            acc.add(*acm)
+            stats["points_acmmp"] = int(len(acm[0]))
+            acm = None
             small = pcams
             maps = {}
         else:
@@ -1785,7 +2141,7 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
     # (trou d'un mur uni bouché à plat)
     rg = float(md.get("rognage_points_m", 0) or 0)
     pres = None
-    if rg > 0 and P_dense is not None and len(F) and engine != "openmvs":
+    if rg > 0 and P_dense is not None and len(F) and engine not in ("openmvs", "realityscan"):
         # (OpenMVS : maillage déjà tiré des points et des lignes de vue ; ses trous bouchés par
         # Poisson sont loin des points par nature, le contrôle de fidélité les marque devinés)
         pres = pres_des_points(V, frame.to_room(P_dense), rg)

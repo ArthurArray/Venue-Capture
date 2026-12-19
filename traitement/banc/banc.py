@@ -46,6 +46,14 @@ def scenes(choix=None, court=False):
     return sc
 
 
+def _lien(src, dst):
+    """Lien symbolique, ou copie là où Windows les refuse (sans mode développeur)."""
+    try:
+        os.symlink(src, dst)
+    except OSError:
+        (shutil.copytree if os.path.isdir(src) else shutil.copy2)(src, dst)
+
+
 def journal(*a):
     print("[banc]", *a, flush=True)
 
@@ -85,7 +93,12 @@ def preparer_eth3d(scene, donnees):
     os.makedirs(base, exist_ok=True)
     for partie in ("undistorted", "scan_eval"):
         a = telecharger(ETH3D_URL.format(scene=scene, partie=partie), os.path.join(base, f"{scene}_{partie}.7z"))
-        subprocess.run(["7z", "x", "-y", f"-o{base}", a], check=True, stdout=subprocess.DEVNULL)
+        if shutil.which("7z"):
+            subprocess.run(["7z", "x", "-y", f"-o{base}", a], check=True, stdout=subprocess.DEVNULL)
+        else:   # Windows sans 7-Zip : py7zr (pip install py7zr)
+            import py7zr
+            with py7zr.SevenZipFile(a) as z:
+                z.extractall(base)
         os.remove(a)
     return d
 
@@ -116,7 +129,7 @@ def _cote_synthese(gt_dir, rng):
     import trimesh
     from degrader import camera, projeter
 
-    meta = json.load(open(os.path.join(gt_dir, "gt.json")))
+    meta = json.load(open(os.path.join(gt_dir, "gt.json"), encoding="utf-8"))
     mesh = trimesh.load(os.path.join(gt_dir, "gt_mesh.obj"), force="mesh", process=False)
     W, D = meta["W"], meta["D"]
     cands = [np.array([x, y, 0.0]) for x in (-W / 2 + 0.6, W / 2 - 0.6, 0.0) for y in (0.6, D / 2, D - 0.6)]
@@ -201,9 +214,9 @@ def _ar_synthetique(src, cap_json, rng):
     """Ajoute à la capture de synthèse des poses ARKit (bruit de 1 cm / 0,2° par photo) et des
     plans ARKit partiels (60 à 90 % de chaque paroi, décalés de ±2 cm), dans un repère AR tourné
     et décalé comme sur l'iPhone (Y vers le haut)."""
-    with open(os.path.join(src, "gt.json")) as f:
+    with open(os.path.join(src, "gt.json"), encoding="utf-8") as f:
         gt = json.load(f)
-    with open(cap_json) as f:
+    with open(cap_json, encoding="utf-8") as f:
         cap = json.load(f)
     W, H, D = gt["W"], gt["H"], gt["D"]
 
@@ -256,7 +269,7 @@ def _ar_synthetique(src, cap_json, rng):
                           alignement="horizontal" if abs(n[2]) > 0.5 else "vertical",
                           contour=contour, etendue=[f1 * l1, f2 * l2]))
     cap["plans_ar"] = plans
-    with open(cap_json, "w") as f:
+    with open(cap_json, "w", encoding="utf-8") as f:
         json.dump(cap, f)
 
 
@@ -273,7 +286,7 @@ def capture_de(s, donnees, dossier):
             src = os.path.join(donnees, "synthese", f"{s['source']}__{'_'.join(s['effets'])}")
         gt = dict(type="synthese", gt=src)
         if s["mode"] == "app":
-            os.symlink(os.path.join(src, "images"), os.path.join(cap, "images"))
+            _lien(os.path.join(src, "images"), os.path.join(cap, "images"))
             shutil.copy(os.path.join(src, "capture.json"), cap)
             if s.get("cote") == "auto":   # secours si les mires ne sont pas retrouvées
                 c = _cote_synthese(src, rng)
@@ -285,7 +298,7 @@ def capture_de(s, donnees, dossier):
             os.makedirs(os.path.join(cap, "photos"))
             for f in sorted(os.listdir(os.path.join(src, "images"))):
                 if f.endswith(".jpg"):
-                    os.symlink(os.path.join(src, "images", f), os.path.join(cap, "photos", f))
+                    _lien(os.path.join(src, "images", f), os.path.join(cap, "photos", f))
             reglages["echelle"] = dict(source="cotes")   # mires ignorées (photos d'appareil sans mire)
             if s.get("cote") == "auto":
                 c = _cote_synthese(src, rng)
@@ -332,7 +345,7 @@ def version_moteur():
 def lancer(sc, donnees, sortie, rapide=False):
     os.makedirs(sortie, exist_ok=True)
     res_path = os.path.join(sortie, "resultats.json")
-    res = json.load(open(res_path)) if os.path.exists(res_path) else {}
+    res = json.load(open(res_path, encoding="utf-8")) if os.path.exists(res_path) else {}
     res.update(version=version_moteur(), date=time.strftime("%Y-%m-%d"), profil="rapide" if rapide else "complet")
     res.setdefault("scenes", {})
     from noter import noter

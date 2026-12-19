@@ -216,7 +216,12 @@ nuage_de_points = true
 exporter = true
 # Moteur : "auto" (openmvs si ses binaires sont trouvés ; sinon colmap s'il y a une carte NVIDIA
 # et COLMAP CUDA, c'est-à-dire colmap.exe de l'application bureau Windows ou pycolmap CUDA ;
-# sinon integre), "openmvs", "colmap" ou "integre" (stéréo OpenCV, CPU, sans outil externe).
+# sinon integre), "openmvs", "colmap", "integre" (stéréo OpenCV, CPU, sans outil externe) ou
+# "realityscan" (RealityScan d'Epic Games, Windows + carte graphique, gratuit sous 1 M$ de chiffre
+# d'affaires) ou "acmmp" (stéréo multi-vues à a priori de plans pour les murs unis, Windows + carte
+# NVIDIA, embarqué dans l'appli bureau Windows), ou "combine" (plusieurs moteurs, chacun là où il
+# est fort : voir combiner). Ces trois derniers ne sont jamais choisis par "auto" tant que le banc
+# ne les a pas départagés.
 # Sur photos seules, integre reconstruit bien murs, sol et plafond mais mal les volumes :
 # préférer colmap (GPU) ou openmvs.
 moteur = "auto"
@@ -232,6 +237,36 @@ openmvs_affiner = true
 # Seuls les morceaux de Poisson qui bordent le maillage mesuré et font au plus combler_trous_max_m2
 # sont ajoutés ; à plus de combler_trous_ecart_m du maillage, une face est dans un trou.
 openmvs_combler = "non"
+# Options ajoutées aux outils OpenMVS (essais au banc), par ex. ["--estimate-roi", "0"].
+openmvs_densifier_options = []
+openmvs_maillage_options = []
+# RealityScan : chemin de RealityScan.exe (vide = variable REALITYSCAN_EXE ou
+# C:\Program Files\Epic Games\RealityScan*) ; qualité "haute" ou "normale" ; triangles gardés
+# (0 = tous). RealityScan reçoit nos poses (import COLMAP) : nos mires et notre échelle restent.
+# Le maillage doit retomber sur les points de notre alignement (au moins realityscan_repere_min_pct
+# à moins de 15 cm), sinon secours par OpenMVS, COLMAP ou le moteur intégré.
+# ACMMP : chemin d'ACMMP.exe (vide = variable ACMMP_EXE ou acmmp/ de l'appli bureau) ; nombre
+# de photos voisines par photo. Son nuage est maillé par Poisson puis rogné loin des points.
+# Moteur combiné : moteurs lancés (ceux absents de la machine sont sautés) ; moteurs « sûrs »
+# (précis, toujours gardés) ; les autres (stéréo intégrée : plus complète, moins précise) ne gardent
+# que les points qui ne sont pas DEVANT une surface vue par les moteurs sûrs sur au moins
+# combiner_conflits_min photos (écart > combiner_tolerance_rel × distance + combiner_marge_m).
+combiner = ["openmvs", "integre", "acmmp", "colmap", "realityscan"]
+combiner_surs = ["openmvs", "acmmp", "colmap", "realityscan"]
+# combiner_rayon_m > 0 : les autres ne comblent que les trous (rien à moins de ce rayon d'un point
+# sûr). Banc du 18/12 : moins bon (office 51,6 → 50,5, terrains 62,2 → 60,8), 0 par défaut.
+combiner_rayon_m = 0.0
+combiner_conflits_min = 2
+combiner_tolerance_rel = 0.02
+combiner_marge_m = 0.03
+combiner_px = 640
+combiner_photos_max = 200
+acmmp_exe = ""
+acmmp_vues = 10
+realityscan_exe = ""
+realityscan_qualite = "haute"
+realityscan_triangles = 8000000
+realityscan_repere_min_pct = 25.0
 combler_trous_ecart_m = 0.03
 combler_trous_max_m2 = 6.0
 # Taille maximale des photos redressées (px, grand côté) et des photos de la stéréo.

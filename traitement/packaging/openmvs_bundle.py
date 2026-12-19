@@ -57,7 +57,10 @@ def deps_win(path, dirs):
     return res
 
 
-def main(prefix, dest):
+def main(prefix, dest, outils=None):
+    global OUTILS
+    if outils:   # autre programme du même environnement conda (ACMMP)
+        OUTILS = tuple(outils)
     prefix = os.path.realpath(prefix)
     win = os.name == "nt"
     bin_dir = os.path.join(prefix, "Library", "bin") if win else os.path.join(prefix, "bin")
@@ -86,11 +89,12 @@ def main(prefix, dest):
         cible = os.path.join(dest, sous, os.path.basename(p))
         shutil.copy2(os.path.realpath(p), cible)
         taille += os.path.getsize(cible)
-    print(f"OpenMVS : {len(vus)} fichiers, {taille / 1e6:.0f} Mo -> {dest}")
+    print(f"{OUTILS[0]} : {len(vus)} fichiers, {taille / 1e6:.0f} Mo -> {dest}")
     for t in OUTILS:
         if not os.path.isfile(os.path.join(dest, "bin", t + ext)):
             sys.exit(f"outil manquant : {t}")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    # openmvs_bundle.py <environnement> <destination> [outil,outil…] (défaut : outils OpenMVS)
+    main(sys.argv[1], sys.argv[2], sys.argv[3].split(",") if len(sys.argv) > 3 else None)

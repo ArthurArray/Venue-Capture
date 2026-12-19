@@ -87,7 +87,7 @@ def centres_paquet(work, man):
 # ---------------------------------------------------------------------------
 
 def gt_synthese(dossier):
-    meta = json.load(open(os.path.join(dossier, "gt.json")))
+    meta = json.load(open(os.path.join(dossier, "gt.json"), encoding="utf-8"))
     C = {os.path.splitext(s["file"])[0].lower(): np.array(s["matrix_world"])[:3, 3] for s in meta["shots"]}
     return meta, C
 
@@ -249,7 +249,55 @@ def _etapes(work, man, c, R, t, gt_pts):
                         sc = scores(vers_gt(_echantillons(trimesh.Trimesh(V, Fk, process=False), 400_000, 4)), gt_pts)
                         out[f"poisson_rogne_{int(dm * 100)}cm"] = {k: sc[k] for k in ("f_2cm", "f_5cm", "precision_5cm_pct",
                                                                                      "completude_5cm_pct")}
+    # OpenMVS : nuage dense et maillages bruts, avant nos découpes, calage sur les plans et
+    # simplification (pour savoir si la complétude se perd dans OpenMVS ou après)
+    om = os.path.join(work, "dense", "openmvs")
+    if os.path.isdir(om):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+        from vcap.dense import read_ply_vertices
+        if os.path.exists(os.path.join(om, "dense.ply")):
+            d = read_ply_vertices(os.path.join(om, "dense.ply"))
+            P = np.column_stack([d["x"], d["y"], d["z"]]).astype(float)
+            n = len(P)
+            if n > 600_000:
+                P = P[np.random.default_rng(2).choice(n, 600_000, replace=False)]
+            out["openmvs_nuage"] = dict(points=int(n), **{k: v for k, v in scores(vers_gt(P), gt_pts).items()
+                                                          if k.startswith(("f_", "precision_5", "completude_5"))})
+        for nom in ("mesh", "refined"):
+            f = os.path.join(om, nom + ".ply")
+            if os.path.exists(f):
+                m = trimesh.load(f, force="mesh", process=False)
+                if len(m.faces):
+                    out[f"openmvs_{nom}"] = dict(faces=int(len(m.faces)), **{
+                        k: v for k, v in scores(vers_gt(_echantillons(m, 600_000, 5)), gt_pts).items()
+                        if k.startswith(("f_", "precision_5", "completude_5"))})
     return out
+
+
+def gt_dans_les_photos(scene_dir, gt_pts):
+    """Part des points de la vérité dans le champ d'au moins 2 photos (sans tenir compte des
+    occlusions) : plafond de la complétude qu'un moteur peut atteindre."""
+    d = os.path.join(scene_dir, "dslr_calibration_undistorted")
+    cams = {}
+    for ln in open(os.path.join(d, "cameras.txt"), encoding="utf-8"):
+        p = ln.split()
+        if ln.startswith("#") or len(p) < 8:
+            continue
+        cams[int(p[0])] = (int(p[2]), int(p[3]), [float(v) for v in p[4:]])
+    vus = np.zeros(len(gt_pts), np.int32)
+    lignes = [ln for ln in open(os.path.join(d, "images.txt"), encoding="utf-8") if not ln.startswith("#")]
+    for i in range(0, len(lignes) - 1, 2):
+        p = lignes[i].split()
+        if len(p) < 10:
+            continue
+        Rm, t = _qvec_R([float(v) for v in p[1:5]]), np.array([float(v) for v in p[5:8]])
+        w, h, k = cams[int(p[8])]
+        fx, fy, cx, cy = (k[0], k[0], k[1], k[2]) if len(k) == 3 else k[:4]
+        X = gt_pts @ Rm.T + t
+        z = np.maximum(X[:, 2], 1e-9)
+        u, v = fx * X[:, 0] / z + cx, fy * X[:, 1] / z + cy
+        vus += ((X[:, 2] > 0.1) & (u >= 0) & (v >= 0) & (u < w) & (v < h)).astype(np.int32)
+    return round(float((vus >= 2).mean() * 100), 1)
 
 
 def noter(scene, vcap_path, work, dossier_note):
@@ -262,6 +310,10 @@ def noter(scene, vcap_path, work, dossier_note):
                 photos_alignees_pct=round(100 * q.get("images_aligned", 0) / max(1, q.get("images_total") or 1), 1),
                 echelle_methode=man["scale"]["method"], temps_s=q.get("processing_s"),
                 statut=q.get("status"), avertissements=len(q.get("warnings") or []))
+    dm = q.get("detailed_model") or {}
+    for k in ("moteur", "maillage", "realityscan_echec", "openmvs_echec"):
+        if dm.get(k):
+            note[k] = dm[k]
     C_rec = centres_paquet(work, man)
     if scene["type"] == "synthese":
         meta, C_gt = gt_synthese(scene["gt"])
@@ -291,6 +343,10 @@ def noter(scene, vcap_path, work, dossier_note):
     else:
         g = P_gt
         note.update(scores(R_pts, g))
+        try:
+            note["verite_dans_2_photos_pct"] = gt_dans_les_photos(scene["gt"], g)
+        except Exception as e:  # noqa: BLE001 — diagnostic seulement
+            note["verite_dans_2_photos_pct"] = f"erreur : {str(e)[:100]}"
     try:
         note["etapes"] = _etapes(work, man, c, R, t, g[:800_000] if len(g) > 800_000 else g)
     except Exception as e:  # diagnostic seulement
