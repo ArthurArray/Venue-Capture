@@ -752,8 +752,16 @@ def surface_vue(modele, photos, pas=0.04):
     T, ob, _ = modele.triangles()
     V, F, O = [], [], []
     base = 0
-    for t, o in zip(T, ob):
-        L = max(np.linalg.norm(t[1] - t[0]), np.linalg.norm(t[2] - t[1]), np.linalg.norm(t[0] - t[2]))
+    pile = list(zip(T, ob))
+    while pile:
+        t, o = pile.pop()
+        cotes = np.linalg.norm(t[[1, 2, 0]] - t, axis=1)
+        L, i = cotes.max(), int(cotes.argmax())
+        # triangle très allongé (mur d'un long couloir) : coupé en deux, sinon des carreaux minuscules
+        if L > 4 * pas and L * L > 4 * np.linalg.norm(np.cross(t[1] - t[0], t[2] - t[0])):
+            m = (t[i] + t[(i + 1) % 3]) / 2
+            pile += [(np.array([t[i], m, t[(i + 2) % 3]]), o), (np.array([m, t[(i + 1) % 3], t[(i + 2) % 3]]), o)]
+            continue
         n = max(1, int(math.ceil(L / pas)))
         ij = [(i, j) for i in range(n + 1) for j in range(n + 1 - i)]
         num = {c: q for q, c in enumerate(ij)}

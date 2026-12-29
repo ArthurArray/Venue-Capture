@@ -37,7 +37,7 @@ pose en volumes simples ; notre code les cale sur les photos et le scan. Désact
   même pris de presque un seul endroit, et corrigent la direction d'un volume de biais. Les zones
   sombres des photos sont relevées avant la recherche des arêtes. Une face que les photos ne
   confirment pas reste où elle a été posée. Une arête très loin de l'axe d'une photo n'est plus
-  repliée en son milieu par la distorsion. C'est le code, pas l'IA, qui classe chaque objet :
+  repliée en son milieu par la distorsion. Les murs de longs couloirs se traitent plus vite. C'est le code, pas l'IA, qui classe chaque objet :
   mesuré, estimé ou deviné.
 - **Sorties** dans `venue/modele_ia/` : `modele_ia.obj` (objets nommés), `lieu_complete.glb` (scan
   complété par ces surfaces), `modele_ia.json`. Le modèle détaillé d'origine n'est pas modifié.
@@ -53,6 +53,9 @@ pose en volumes simples ; notre code les cale sur les photos et le scan. Désact
 - Limites : prismes droits seulement (ni courbes ni rampes, ni gaines rondes) ; la salle est
   toujours fermée, donc un long couloir reçoit un mur au bout du modèle ; mesuré sur une salle de
   synthèse et des pièces ETH3D, jamais encore sur un vrai lieu de spectacle.
+- Banc ETH3D, F 5 cm scan seul puis complété (IA jouée par Claude, à l'aveugle) : office 46,3 → 81,5,
+  kicker 55,8 → 71,5, terrains 59,5 → 58,3. L'IA complète beaucoup, mais ses surfaces lointaines
+  sont moins justes que le scan : pour une cote, garder le modèle détaillé d'origine.
 
 ## bureau 0.17.0 · vcap 0.18.0 — 2026-12-17
 
