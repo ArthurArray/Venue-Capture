@@ -59,6 +59,14 @@ def main():
         (0, 3.5, (-2, 2, 1.5)), (2, 2, (-2, 2.2, 1.2)), (-0.5, 1, (-2.5, 3, 2)), (0, 3, (0, 0, 1.5)), (2.4, 6.4, (0, 4, 0.6)),
         (1.8, 6.6, (-1.5, 5, 0.6)), (0, 2.5, (2.8, 4, 2.6)), (-2.7, 6.6, (0, 4.6, 0.6))])]
     ph = geo.Photos(cams, Frame(1.0, np.eye(3), np.zeros(3)), "")
+    # la distorsion ne replie pas dans la photo un point très loin de l'axe (ETH3D kicker)
+    d = camera("d.jpg", (0, 0.5, 1.6), (0, 5, 1.6))
+    d.k, d.k2 = 0.0126, -0.006
+    pd = geo.Photos([d], Frame(1.0, np.eye(3), np.zeros(3)), "")
+    x = np.array([[x, 1.5, 1.6] for x in np.linspace(0, 8, 400)])
+    uv, z = pd.projeter(0, x)
+    dans = (uv[:, 0] >= 0) & (uv[:, 0] < L)
+    assert (dans & (z < 0)).any() and (np.nonzero(dans & (z > 0))[0] == np.arange((dans & (z > 0)).sum())).all()
     # un coin pointé sur trois photos place les trois faces de son volume, et elles seules
     n, (c, b, h, *cat) = "Scene", VRAI["Scene"]
     faux = geo.Prisme(n, np.array(c) + [0.05, -0.04], b, h + 0.04, *cat)

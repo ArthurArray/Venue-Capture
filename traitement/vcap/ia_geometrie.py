@@ -254,8 +254,14 @@ class Photos:
         return self._gris[q]
 
     def projeter(self, q, P):
-        u, v, z = self.cams[q].project(self.frame.to_colmap(P))
-        return np.stack([u, v], -1), z * self.frame.s
+        """Pixels et profondeur. Un point très loin de l'axe passe derrière (profondeur -1) : la
+        distorsion n'y vaut plus rien et peut le replier au milieu de la photo."""
+        c = self.cams[q]
+        X = self.frame.to_colmap(P)
+        u, v, z = c.project(X)
+        Y = X @ c.R.T + c.t
+        hors = np.hypot(Y[..., 0], Y[..., 1]) * c.f > 1.3 * np.hypot(c.w, c.h) / 2 * np.maximum(z, 1e-9)
+        return np.stack([u, v], -1), np.where(hors, -1.0, z * self.frame.s)
 
     def rayon(self, q, uv):
         """Direction unitaire (repère salle) du pixel uv."""

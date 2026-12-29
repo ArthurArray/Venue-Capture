@@ -36,7 +36,8 @@ pose en volumes simples ; notre code les cale sur les photos et le scan. Désact
   toutes les photos et sur le scan. Les coins pointés placent ensemble les faces de leur volume,
   même pris de presque un seul endroit, et corrigent la direction d'un volume de biais. Les zones
   sombres des photos sont relevées avant la recherche des arêtes. Une face que les photos ne
-  confirment pas reste où elle a été posée. C'est le code, pas l'IA, qui classe chaque objet :
+  confirment pas reste où elle a été posée. Une arête très loin de l'axe d'une photo n'est plus
+  repliée en son milieu par la distorsion. C'est le code, pas l'IA, qui classe chaque objet :
   mesuré, estimé ou deviné.
 - **Sorties** dans `venue/modele_ia/` : `modele_ia.obj` (objets nommés), `lieu_complete.glb` (scan
   complété par ces surfaces), `modele_ia.json`. Le modèle détaillé d'origine n'est pas modifié.
@@ -49,8 +50,9 @@ pose en volumes simples ; notre code les cale sur les photos et le scan. Désact
 - Photos dont la pose contredit l'iPhone de plus de 12 cm : écartées pour l'étape IA
   (`photos_douteuses.json`).
 - Test : `tests/ia_test.py`. `SYNTH_HASARD=<graine>` : salle d'essai aux dimensions tirées au sort.
-- Limites : prismes droits seulement (ni courbes ni rampes) ; mesuré sur une seule salle de
-  synthèse, jamais encore sur un vrai lieu.
+- Limites : prismes droits seulement (ni courbes ni rampes, ni gaines rondes) ; la salle est
+  toujours fermée, donc un long couloir reçoit un mur au bout du modèle ; mesuré sur une salle de
+  synthèse et des pièces ETH3D, jamais encore sur un vrai lieu de spectacle.
 
 ## bureau 0.17.0 · vcap 0.18.0 — 2026-12-17
 
