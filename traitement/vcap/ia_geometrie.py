@@ -53,7 +53,9 @@ class Prisme:
             raise ValueError(f"{nom} : côté de moins de 1 cm")
         a = np.degrees(np.arctan2(T[:, 1], T[:, 0]))
         droit = np.round(a / 90) * 90
-        a = np.radians(np.where(np.abs(a - droit) < 2.0, droit, a))
+        # presque droit : remis droit, sauf si le côté est assez long pour que le biais soit réel
+        ecart = np.linalg.norm(T, axis=1) * np.sin(np.radians(np.abs(a - droit)))
+        a = np.radians(np.where((np.abs(a - droit) < 2.0) & (ecart < 0.05), droit, a))
         self.n = np.c_[np.sin(a), -np.cos(a)]              # normales sortantes des côtés
         self.c = np.sum(self.n * (P + T / 2), axis=1)      # n.x = c
         cr = self.n[:, 0] * np.roll(self.n[:, 1], 1) - self.n[:, 1] * np.roll(self.n[:, 0], 1)

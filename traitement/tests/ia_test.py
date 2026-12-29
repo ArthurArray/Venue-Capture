@@ -5,12 +5,13 @@ import json
 import math
 import os
 import sys
+import tempfile
 
 import cv2
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from vcap import ia, ia_geometrie as geo  # noqa: E402
+from vcap import echelle_sans_mire as esm, ia, ia_geometrie as geo  # noqa: E402
 from vcap.pipeline import Cam, Frame  # noqa: E402
 
 L, H, F = 640, 480, 420.0
@@ -84,6 +85,14 @@ def main():
     assert np.abs(m.prismes[1].sommets()[4:] - S[4:]).max() < 0.01, m.prismes[1].sommets() - S
     img = {c.name: dessiner(c, vrai) for c in cams}
     ph.image = lambda q: img[ph.cams[q].name].copy()
+
+    # verticale retrouvée sur les lignes des photos, à partir d'une salle penchée de 4°
+    with tempfile.TemporaryDirectory() as d:
+        for c in cams:
+            cv2.imwrite(os.path.join(d, c.name), img[c.name])
+        a = math.radians(4)
+        r = esm.verticale_lignes({c.name: c for c in cams}, d, np.array([math.sin(a), 0, math.cos(a)]))
+        assert r and np.degrees(np.arccos(min(1.0, r[0][2]))) < 0.2, r
 
     # coin pointé sur deux photos
     P = np.array([-1.5, 4.5, 0.8])

@@ -561,7 +561,7 @@ def type_de_lieu(cap, cfg):
     return "complexe" if t == "complexe" else "salle"
 
 
-def room_frame(rec, cams, cap, s, cfg):
+def room_frame(rec, cams, cap, s, cfg, image_dir=None):
     g = cfg["geometrie"]
     tol = math.radians(g["tolerance_angle_deg"])
     ctol, stol = math.cos(tol), math.sin(tol)
@@ -591,7 +591,7 @@ def room_frame(rec, cams, cap, s, cfg):
         vertical_method = "gravité mesurée (IMU)"
     elif verticale_photos:
         # ni app ni photo maîtresse (photos en vrac, vidéo) : haut moyen des photos, puis le sol
-        Z, vertical_method, _ = esm.verticale_photos(rec, cams, s, cfg, ransac_plane)
+        Z, vertical_method, _ = esm.verticale_photos(rec, cams, s, cfg, ransac_plane, image_dir)
     else:
         # sans app : la photo maîtresse est prise de niveau (fiche P1), puis le sol affine
         up = -(hero.R.T @ np.array([0.0, 1.0, 0.0]))
@@ -1044,7 +1044,7 @@ def build(cap_dir, out_path, cfg, work=None):
                                                          else "pas de poses AR"))
         # sans mire ni app (photos d'appareil, vidéo de drone) : cotes connues, sinon plan coté
         s0 = esm.normaliser(rec, cams)
-        A0, tr0, dims0, _ = room_frame(rec, cams, cap, s0, cfg)
+        A0, tr0, dims0, _ = room_frame(rec, cams, cap, s0, cfg, image_dir)
         f0 = Frame(s0, A0, tr0)
         facteurs, cotes_echelle = esm.mesurer_cotes(ec.get("cotes") or [], cap, cams, f0, dims0, log)
         scale_resid = 0.0
@@ -1074,7 +1074,7 @@ def build(cap_dir, out_path, cfg, work=None):
         if abs(scale_ar_diff) > ec["ecart_ar_max_pct"]:
             warnings.append(f"Échelle des mires et des poses AR en désaccord ({scale_ar_diff:+.1f} %) : "
                             "vérifier la taille imprimée des mires (carre_m).")
-    A, t, dims, geo_q = room_frame(rec, cams, cap, s, cfg)
+    A, t, dims, geo_q = room_frame(rec, cams, cap, s, cfg, image_dir)
     # plan coté (facultatif, vcap ≥ 0.9.0) : lu en traits, calé automatiquement sur le scan
     # (surfaces verticales du nuage SfM vues de dessus) ; s'il fait foi, l'échelle de la capture
     # est recalée sur lui AVANT tout export (paquet Blender, modèle propre Depence)
@@ -1115,7 +1115,7 @@ def build(cap_dir, out_path, cfg, work=None):
                     scale_method = ("plan coté" if not echelle_sure else scale_method + " recalée sur le plan coté")
                     echelle_sure = True
                     plan_info["echelle_recalee"] = True
-                    A, t, dims, geo_q = room_frame(rec, cams, cap, s, cfg)
+                    A, t, dims, geo_q = room_frame(rec, cams, cap, s, cfg, image_dir)
                     plan_p, st = planm.caler(plan_lu, nuage(s, A, t), pc, init=None, echelle_libre=False, log=log)
                     plan_info["calage"] = st
                     log(f"échelle recalée sur le plan (× {1 / (1 + gap / 100):.4f})")
