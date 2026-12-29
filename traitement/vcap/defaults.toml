@@ -677,3 +677,21 @@ cotes_echelle_concordance_pct = 0.10 # écart d'échelle annoncé si au moins 2 
 # Poids de chaque étape dans le pourcentage global (durées relatives d'un traitement complet
 # type) : à ajuster si l'estimation du temps restant se trompe régulièrement sur une machine.
 poids = { preparation = 2, points = 6, appariement = 10, alignement = 12, repere = 2, surfaces = 5, profondeurs = 25, maillage = 14, texture = 8, controle = 6, propre = 1, paquet = 3 }
+
+# AI enhance (vcap ≥ 0.19.0) : une IA redessine murs, gradins, scène et poutres en volumes propres,
+# calés sur les photos. Désactivé par défaut : demande une connexion et envoie des photos du lieu
+# à Claude. Le modèle scanné et le modèle propre ne sont pas modifiés (résultat à part, venue/modele_ia/).
+[ai_enhance]
+actif = false
+# qui fait tourner l'IA : "claude_code" = Claude Code installé et connecté sur ce poste
+moteur = "claude_code"
+modele = "claude-opus-5-6"
+effort = "medium"
+# arrêt au-delà : équivalent en dollars au prix de l'API (avec un abonnement Claude, rien n'est
+# facturé, mais le quota de l'abonnement est consommé) et durée
+plafond_usd = 5.0
+duree_max_min = 45
+# images montrées à l'IA
+photos_debut = 24
+image_px = 1200
+volumes_max = 60

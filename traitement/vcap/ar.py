@@ -108,6 +108,21 @@ def align_frames(cams, poses, min_images=5, thresh_m=0.15, iters=300, rng=None):
     return out
 
 
+def photos_douteuses(cams, poses, sims, mini_m=0.12):
+    """Photos que l'alignement place loin de la position donnée par l'iPhone (murs unis, motifs
+    répétés : quelques photos peuvent finir à plusieurs mètres). {nom: écart en mètres}."""
+    out = {}
+    for cam in cams.values():
+        p = poses.get(cam.name)
+        m = sims.get(p[0]) if p is not None else None
+        if m is None:
+            continue
+        e = float(np.linalg.norm(cam.C - m.to_colmap(p[1])) * m.metres_per_unit)
+        if e > max(mini_m, 4 * m.rms_m):
+            out[cam.name] = round(e, 3)
+    return out
+
+
 def ar_scale(sims):
     """Mètres par unité COLMAP, moyenne pondérée des repères AR (None sans repère)."""
     if not sims:

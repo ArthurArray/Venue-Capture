@@ -18,6 +18,9 @@ Variables d'environnement (facultatives) :
                     matériaux émissifs, le débruitage n'y apporte rien) ; environ 3 fois plus vite.
   SYNTH_UNI=1     : murs, mur du fond et plafond peints d'une couleur unie (grain très faible,
                     comme une peinture mate) : surfaces sans texture, cas difficile du banc.
+  SYNTH_HASARD=n  : (avec SYNTH_VOLUMES) dimensions de la salle, gradin, pilier et régie tirés au
+                    sort (graine n), plus une scène et une poutre : salle que personne n'a vue avant
+                    l'essai, pour juger honnêtement un modèle dessiné par une IA.
 """
 import json
 import math
@@ -35,6 +38,22 @@ VOLUMES = os.environ.get("SYNTH_VOLUMES") == "1"
 DENSE = os.environ.get("SYNTH_DENSE") == "1"
 LIDAR = os.environ.get("SYNTH_LIDAR") == "1"
 UNI = os.environ.get("SYNTH_UNI") == "1"
+# volumes : (x0, y0, z0, x1, y1, z1) ; gradin : rangs, giron, contremarche, y0, y1
+PILIER, REGIE = (-2.1, 3.0, 0, -1.7, 3.4, H), (-1.0, 1.0, 0, 0.2, 1.8, 1.1)
+GRADIN = (4, 0.5, 0.35, 1.8, 5.0)
+SCENE = POUTRE = None
+if os.environ.get("SYNTH_HASARD"):
+    _r = np.random.default_rng(int(os.environ["SYNTH_HASARD"]))
+    _u = lambda a, b: round(float(_r.uniform(a, b)), 3)  # noqa: E731
+    W, H, D = _u(5.7, 6.5), _u(2.85, 3.5), _u(7.8, 8.6)
+    _c, _e = (_u(-2.0, -1.8), _u(3.0, 3.4)), (_u(0.12, 0.25), _u(0.12, 0.25))
+    PILIER = (_c[0] - _e[0], _c[1] - _e[1], 0, _c[0] + _e[0], _c[1] + _e[1], H)
+    REGIE = (_u(-1.15, -0.85), _u(0.85, 1.1), 0, _u(0.05, 0.3), _u(1.65, 1.95), _u(0.8, 1.2))
+    _n = int(_r.integers(3, 6))
+    GRADIN = (_n, _u(1.6, 2.0) / _n, _u(0.22, 0.4), _u(1.6, 2.1), _u(4.6, 5.1))
+    SCENE = (-W / 2, _u(5.5, 5.8), 0, _u(-1.5, -1.1), _u(6.5, 6.9), _u(0.3, 0.7))
+    _y, _l = _u(3.6, 5.2), _u(0.15, 0.3)
+    POUTRE = (-W / 2, _y, H - _u(0.2, 0.4), W / 2, _y + _l, H)
 DEPTH_RES = (256, 192)
 LENS, SENSOR = 24.0, 36.0
 SQUARE, MARKER = 0.06, 0.045
@@ -204,10 +223,12 @@ def build_volumes():
     """Gradins (4 marches le long du mur droit), pilier, régie."""
     mat = _emit_mat("volumes", volume_color)
     w2 = W / 2
-    for k in range(4):
-        _box(f"gradin_{k}", (w2 - 2.0 + 0.5 * k, 1.8, 0), (w2, 5.0, 0.35 * (k + 1)), mat)
-    _box("pilier", (-2.1, 3.0, 0), (-1.7, 3.4, H), mat)
-    _box("regie", (-1.0, 1.0, 0), (0.2, 1.8, 1.1), mat)
+    n, giron, haut, y0, y1 = GRADIN
+    for k in range(n):
+        _box(f"gradin_{k}", (w2 - giron * (n - k), y0, 0), (w2, y1, haut * (k + 1)), mat)
+    for nom, b in (("pilier", PILIER), ("regie", REGIE), ("scene", SCENE), ("poutre", POUTRE)):
+        if b:
+            _box(nom, b[:3], b[3:], mat)
     if not DENSE:
         return
     # salle « complète » (SYNTH_DENSE) : sièges sur les gradins, scène, accroches au plafond

@@ -1,0 +1,681 @@
+"""AI enhance, partie géométrie (sans IA) : volumes simples calés sur les photos.
+
+L'IA propose des prismes (salle, marches, scène, régie, piliers, poutres) à quelques centimètres
+près. Ce module les ajuste : chaque arête est projetée dans toutes les photos qui la voient, le
+contraste réel est cherché en travers de l'arête, et les faces sont rapprochées de la surface
+scannée. Tous les paramètres (position de chaque face) sont résolus ensemble. C'est donc le code,
+pas l'IA, qui décide des cotes et de ce qui est mesuré ou deviné.
+
+Un prisme : contour horizontal (polygone, sens direct), bas, haut. La salle est un prisme vu de
+l'intérieur. Les directions des côtés sont celles proposées (redressées sur les axes à 2° près) ;
+seules les positions sont ajustées.
+"""
+import math
+import os
+
+import cv2
+import numpy as np
+
+DOUTE_M = 0.07      # erreur attendue de la position proposée par l'IA
+ANCRE_M = 0.012      # confiance dans un coin pointé avec précision sur plusieurs photos
+COLLE_M = 0.04      # côté à moins de 4 cm d'un mur, du sol ou du plafond : même plan
+N_ECH = 9           # échantillons de visibilité par arête
+NETTETE_PCT = 55    # et netteté moyenne de ces contrastes (100 = franc partout)
+CONFIRME_PCT = 78   # part des arêtes d'une face qui tombent sur un contraste, pour la dire mesurée
+M_LONG = 24         # échantillons le long d'un tronçon
+
+
+def _aire(P):
+    x, y = P[:, 0], P[:, 1]
+    return 0.5 * float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))
+
+
+class Prisme:
+    def __init__(self, nom, contour, bas, haut, categorie="volumes", salle=False, suppose=False):
+        P = np.asarray(contour, float)
+        if P.ndim != 2 or P.shape[1] != 2 or len(P) < 3 or not np.isfinite(P).all():
+            raise ValueError(f"{nom} : contour = au moins 3 points [x, y]")
+        if not haut > bas:
+            raise ValueError(f"{nom} : haut ({haut}) doit dépasser bas ({bas})")
+        if abs(_aire(P)) < 1e-3:
+            raise ValueError(f"{nom} : contour d'aire nulle")
+        if _aire(P) < 0:
+            P = P[::-1]
+        self.nom, self.categorie, self.salle, self.suppose = nom, categorie, salle, bool(suppose)
+        self.bas, self.haut = float(bas), float(haut)
+        T = np.roll(P, -1, axis=0) - P
+        if np.linalg.norm(T, axis=1).min() < 0.01:
+            raise ValueError(f"{nom} : côté de moins de 1 cm")
+        a = np.degrees(np.arctan2(T[:, 1], T[:, 0]))
+        droit = np.round(a / 90) * 90
+        a = np.radians(np.where(np.abs(a - droit) < 2.0, droit, a))
+        self.n = np.c_[np.sin(a), -np.cos(a)]              # normales sortantes des côtés
+        self.c = np.sum(self.n * (P + T / 2), axis=1)      # n.x = c
+        cr = self.n[:, 0] * np.roll(self.n[:, 1], 1) - self.n[:, 1] * np.roll(self.n[:, 0], 1)
+        if np.abs(cr).min() < 0.03:
+            raise ValueError(f"{nom} : deux côtés consécutifs alignés, les réunir en un seul")
+
+    def coins(self, c=None):
+        c = self.c if c is None else c
+        n0, c0 = np.roll(self.n, 1, axis=0), np.roll(c, 1)
+        det = n0[:, 0] * self.n[:, 1] - n0[:, 1] * self.n[:, 0]
+        return np.c_[(c0 * self.n[:, 1] - c * n0[:, 1]) / det, (n0[:, 0] * c - self.n[:, 0] * c0) / det]
+
+    def sommets(self):
+        P = self.coins()
+        return np.r_[np.c_[P, np.full(len(P), self.bas)], np.c_[P, np.full(len(P), self.haut)]]
+
+    def faces(self):
+        """Triangles, tournés vers l'extérieur (vers l'intérieur pour la salle), et face de chacun :
+        0..n-1 côtés, n dessus, n+1 dessous."""
+        from .propre import trianguler
+        n = len(self.n)
+        F, q = [], []
+        for i in range(n):
+            j = (i + 1) % n
+            F += [(i, j, n + j), (i, n + j, n + i)]
+            q += [i, i]
+        P = self.coins()
+        for t in trianguler(P):
+            t = [int(x) for x in t]
+            if _aire(P[t]) < 0:
+                t = t[::-1]
+            F += [tuple(n + x for x in t), tuple(t[::-1])]
+            q += [n, n + 1]
+        F = np.array(F, np.int64)
+        return (F[:, ::-1] if self.salle else F), np.array(q)
+
+    def aretes(self):
+        """(sommet a, sommet b, faces voisines)"""
+        n = len(self.n)
+        out = []
+        for i in range(n):
+            j = (i + 1) % n
+            out += [(i, j, (i, n + 1)), (n + i, n + j, (i, n)), (i, n + i, (i, (i - 1) % n))]
+        return out
+
+    def normale(self, f):
+        n = len(self.n)
+        v = np.array([*self.n[f], 0.0]) if f < n else np.array([0, 0, 1.0 if f == n else -1.0])
+        return -v if self.salle else v
+
+    def valide(self):
+        P, T0 = self.coins(), None
+        T = np.roll(P, -1, axis=0) - P
+        T0 = np.c_[-self.n[:, 1], self.n[:, 0]]
+        return self.haut - self.bas > 0.01 and bool((np.sum(T * T0, axis=1) > 0.005).all())
+
+    def json(self):
+        return dict(nom=self.nom, categorie=self.categorie, contour=self.coins().round(4).tolist(),
+                    bas=round(self.bas, 4), haut=round(self.haut, 4), suppose=self.suppose)
+
+
+class Modele:
+    """Salle + objets, et leurs paramètres partagés : une face collée à une paroi de la salle
+    n'a pas de paramètre à elle."""
+
+    def __init__(self, salle, objets):
+        self.prismes = [salle] + list(objets)
+        self.lier()
+
+    def lier(self):
+        s = self.prismes[0]
+        ns = len(s.n)
+        self.par = []            # (prisme, "c", i) | (prisme, "bas"|"haut", None)
+        self.lien = {}           # (k, face) -> indice du paramètre
+        for k, p in enumerate(self.prismes):
+            for i in range(len(p.n) + 2):
+                cle = None
+                if k:
+                    if i < len(p.n):
+                        for j in range(ns):
+                            if p.n[i] @ s.n[j] > 0.9998 and abs(p.c[i] - s.c[j]) < COLLE_M:
+                                cle = (0, j)
+                    elif i == len(p.n) and abs(p.haut - s.haut) < COLLE_M:
+                        cle = (0, ns)
+                    elif i == len(p.n) + 1 and abs(p.bas - s.bas) < COLLE_M:
+                        cle = (0, ns + 1)
+                if cle is not None:
+                    self.lien[(k, i)] = self.lien[cle]
+                else:
+                    self.lien[(k, i)] = len(self.par)
+                    self.par.append((k, i))
+        self.ecrire(self.lire())
+
+    def lire(self):
+        x = np.zeros(len(self.par))
+        for q, (k, i) in enumerate(self.par):
+            p = self.prismes[k]
+            x[q] = p.c[i] if i < len(p.n) else p.haut if i == len(p.n) else p.bas
+        return x
+
+    def ecrire(self, x):
+        for (k, i), q in self.lien.items():
+            p = self.prismes[k]
+            if i < len(p.n):
+                p.c[i] = x[q]
+            elif i == len(p.n):
+                p.haut = float(x[q])
+            else:
+                p.bas = float(x[q])
+
+    def triangles(self):
+        T, ob, fa = [], [], []
+        for k, p in enumerate(self.prismes):
+            F, q = p.faces()
+            T.append(p.sommets()[F])
+            ob += [k] * len(F)
+            fa += list(q)
+        return np.concatenate(T), np.array(ob), np.array(fa)
+
+
+def caches(C, P, T, marge=0.02):
+    """P (n, 3) caché de C (n, 3) par un des triangles T (m, 3, 3) ?"""
+    out = np.zeros(len(P), bool)
+    e1, e2 = T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]
+    for a in range(0, len(P), 4096):
+        c, d = C[a:a + 4096], P[a:a + 4096] - C[a:a + 4096]
+        L = np.linalg.norm(d, axis=1)
+        h = np.cross(d[:, None], e2[None])
+        det = np.einsum("mj,nmj->nm", e1, h)
+        ok = np.abs(det) > 1e-12
+        inv = 1 / np.where(ok, det, 1)
+        s = c[:, None] - T[None, :, 0]
+        u = inv * np.einsum("nmj,nmj->nm", s, h)
+        q = np.cross(s, e1[None])
+        v = inv * np.einsum("nj,nmj->nm", d, q)
+        t = inv * np.einsum("mj,nmj->nm", e2, q)
+        out[a:a + 4096] = (ok & (u > -1e-9) & (v > -1e-9) & (u + v < 1 + 1e-9) & (t > 1e-6)
+                           & (t < (1 - marge / np.maximum(L, 1e-6))[:, None])).any(1)
+    return out
+
+
+class Photos:
+    """Photos alignées, en repère salle."""
+
+    def __init__(self, cams, frame, image_dir):
+        self.cams = sorted(cams, key=lambda c: c.name)
+        self.nom = {os.path.splitext(c.name)[0]: q for q, c in enumerate(self.cams)}
+        self.frame, self.dir = frame, image_dir
+        self.C = np.array([frame.to_room(c.C[None])[0] for c in self.cams])
+        self.axe = np.array([frame.A @ c.R[2] for c in self.cams])
+        self._gris = {}
+
+    def indice(self, nom):
+        q = self.nom.get(os.path.splitext(os.path.basename(str(nom)))[0])
+        if q is None:
+            raise ValueError(f"photo inconnue : {nom}")
+        return q
+
+    def image(self, q):
+        im = cv2.imread(os.path.join(self.dir, self.cams[q].name), cv2.IMREAD_COLOR)
+        if im is None:
+            raise ValueError(f"photo illisible : {self.cams[q].name}")
+        return im
+
+    def gris(self, q):
+        if q not in self._gris:
+            self._gris[q] = cv2.GaussianBlur(cv2.cvtColor(self.image(q), cv2.COLOR_BGR2GRAY), (0, 0), 0.8)
+        return self._gris[q]
+
+    def projeter(self, q, P):
+        u, v, z = self.cams[q].project(self.frame.to_colmap(P))
+        return np.stack([u, v], -1), z * self.frame.s
+
+    def rayon(self, q, uv):
+        """Direction unitaire (repère salle) du pixel uv."""
+        c = self.cams[q]
+        x = cv2.undistortPoints(np.array([[uv]], float), c.K_cv(), np.array([c.k, c.k2, 0, 0]))[0, 0]
+        d = self.frame.A @ (c.R.T @ np.array([*x, 1.0]))
+        return d / np.linalg.norm(d)
+
+
+def trianguler_reperes(photos, vues):
+    """vues = [(photo, x, y)] -> position, écart type (m), écart en pixels par vue."""
+    D = [(photos.indice(n), np.array([x, y], float)) for n, x, y in vues]
+    C = np.array([photos.C[q] for q, _ in D])
+    d = np.array([photos.rayon(q, uv) for q, uv in D])
+    M = np.eye(3)[None] - d[:, :, None] * d[:, None, :]
+    X = np.linalg.lstsq(M.sum(0), np.einsum("nij,nj->i", M, C), rcond=None)[0]
+    for _ in range(8):
+        r, J = [], []
+        for q, uv in D:
+            p0 = photos.projeter(q, X[None])[0][0]
+            J.append(np.array([(photos.projeter(q, (X + e)[None])[0][0] - p0) / 1e-4 for e in np.eye(3) * 1e-4]).T)
+            r.append(uv - p0)
+        r, J = np.concatenate(r), np.concatenate(J)
+        dx = np.linalg.lstsq(J.T @ J + 1e-6 * np.eye(3), J.T @ r, rcond=None)[0]
+        X = X + dx
+        if np.linalg.norm(dx) < 1e-6:
+            break
+    s = max(2.0, float(np.sqrt((r ** 2).sum() / max(1, len(r) - 3))))   # pointage à 2 px près au mieux
+    cov = np.linalg.pinv(J.T @ J) * s * s
+    return X, float(np.sqrt(np.trace(cov))), np.linalg.norm(r.reshape(-1, 2), axis=1)
+
+
+def troncons(modele, photos, seule=None):
+    """Tronçons d'arêtes visibles : photo, sommets 3D (a, b), prisme, arête, fractions."""
+    T, _, _ = modele.triangles()
+    lignes = []
+    f = np.linspace(0.02, 0.98, N_ECH)
+    for k, p in enumerate(modele.prismes):
+        S = p.sommets()
+        for e, (a, b, fv) in enumerate(p.aretes()):
+            if seule is not None and seule != (k, e):
+                continue
+            lignes.append((k, e, S[a], S[b], np.array([p.normale(x) for x in fv])))
+    A = np.array([x[2] for x in lignes])
+    B = np.array([x[3] for x in lignes])
+    N = np.array([x[4] for x in lignes])
+    X = A[:, None] + f[None, :, None] * (B - A)[:, None]
+    out = []
+    for q, cam in enumerate(photos.cams):
+        uv, z = photos.projeter(q, X.reshape(-1, 3))
+        uv, z = uv.reshape(len(A), N_ECH, 2), z.reshape(len(A), N_ECH)
+        dans = (z > 0.2) & (uv[..., 0] > 4) & (uv[..., 1] > 4) & (uv[..., 0] < cam.w - 5) & (uv[..., 1] < cam.h - 5)
+        vers = photos.C[q] - X
+        face = (np.einsum("eij,efj->eif", vers, N) > 0.01).any(-1)
+        ok = dans & face
+        ie, ii = np.nonzero(ok)
+        if not len(ie):
+            continue
+        cc = caches(np.repeat(photos.C[q][None], len(ie), 0), X[ie, ii], T)
+        ok[ie[cc], ii[cc]] = False
+        for e in np.unique(ie):
+            for i in range(0, N_ECH - 1, 2):
+                if ok[e, i:i + 3].all() and np.linalg.norm(uv[e, i + 2] - uv[e, i]) > 25:
+                    out.append((q, lignes[e][0], lignes[e][1], f[i], f[i + 2]))
+    return out
+
+
+def profils(modele, photos, tr, rayon):
+    """Contraste en travers de chaque tronçon : décalages o (px), |dérivée| (tronçon, o), normales."""
+    S = [p.sommets() for p in modele.prismes]
+    AR = [p.aretes() for p in modele.prismes]
+    pas = 0.5
+    o = np.arange(-rayon - 3, rayon + 3 + pas, pas)
+    D = np.zeros((len(tr), len(o)), np.float32)
+    nor = np.zeros((len(tr), 2))
+    par_photo = {}
+    for i, t in enumerate(tr):
+        par_photo.setdefault(t[0], []).append(i)
+    s = np.linspace(0, 1, M_LONG)
+    for q, idx in par_photo.items():
+        X = []
+        for i in idx:
+            _, k, e, f0, f1 = tr[i]
+            a, b, _ = AR[k][e]
+            X.append(S[k][a] + (f0 + s * (f1 - f0))[:, None] * (S[k][b] - S[k][a]))
+        uv, _ = photos.projeter(q, np.array(X))
+        t = uv[:, -1] - uv[:, 0]
+        n = np.c_[-t[:, 1], t[:, 0]] / np.linalg.norm(t, axis=1)[:, None]
+        g = uv[:, :, None] + o[None, None, :, None] * n[:, None, None]
+        m = g.reshape(-1, len(o), 2).astype(np.float32)
+        val = cv2.remap(photos.gris(q), m[..., 0], m[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        prof = val.reshape(len(idx), M_LONG, len(o)).astype(np.float32).mean(1)
+        prof = cv2.GaussianBlur(prof, (0, 0), 1.6 / pas * 0.6, borderType=cv2.BORDER_REPLICATE)
+        D[idx] = np.abs(np.gradient(prof, pas, axis=1))
+        nor[idx] = n
+    return o, D, nor
+
+
+def mesurer(modele, photos, tr, rayon, francs=False):
+    """Écart (px, en travers de l'arête) entre le contraste réel et chaque tronçon ; nan si rien."""
+    o, d, nor = profils(modele, photos, tr, rayon)
+    if not len(tr):
+        return np.zeros(0), nor
+    zone = np.abs(o) <= rayon
+    j = np.clip((d * np.exp(-0.5 * (o / (0.6 * rayon)) ** 2) * zone).argmax(1), 1, len(o) - 2)
+    r = np.arange(len(tr))
+    bon = (d[r, j] > 0.5) & (d[r, j] > 3 * np.median(d[:, zone], axis=1))
+    y0, y1, y2 = d[r, j - 1], d[r, j], d[r, j + 1]
+    den = y0 - 2 * y1 + y2
+    den = np.where(np.abs(den) > 1e-9, den, 1e9)
+    if francs:      # contraste franc, bien au-dessus du grain de la surface
+        c = np.clip(d[r, j] - 2 * np.median(d, axis=1), 0, None)
+        bon &= c / (c + 2.0) > 0.25
+    return np.where(bon, o[j] + np.clip(0.5 * (y0 - y2) / den, -1, 1) * (o[1] - o[0]), np.nan), nor
+
+
+def voter(modele, photos, portee, tours, x0, seuls=None, doute=None):
+    """Recherche large, une face à la fois : la position où le plus d'arêtes, sur le plus de
+    photos, tombent ensemble sur un contraste. Une texture ne peut pas l'emporter : ses contrastes
+    ne tombent pas au même endroit d'une photo à l'autre."""
+    delta = np.arange(-portee, portee + 1e-9, 0.0025)
+    doute = np.full(len(x0), DOUTE_M) if doute is None else doute
+    for _ in range(tours):
+        tr = troncons(modele, photos)
+        o, d, nor = profils(modele, photos, tr, 80)
+        fond = np.median(d, axis=1)[:, None]
+        sc = np.clip(d - 2 * fond, 0, None)
+        sc = sc / (sc + 2.0)
+        J, _, _ = _systeme(modele, photos, tr, np.zeros(len(tr)), nor)
+        x = modele.lire()
+        ph = np.array([t[0] for t in tr])
+        for q in range(len(x)) if seuls is None else seuls:
+            i = np.nonzero(np.abs(J[:, q]) > 50)[0]
+            if len(set(ph[i])) < 3:
+                continue
+            k = np.round((J[i, q][:, None] * delta[None] - o[0]) / (o[1] - o[0])).astype(int)
+            hors = (k < 0) | (k >= len(o))
+            v = sc[i[:, None], np.clip(k, 0, len(o) - 1)]
+            v = np.where(hors, sc[i].mean(1)[:, None], v)
+            # une voix par photo
+            n = np.bincount(ph[i], minlength=len(photos.cams))[ph[i]]
+            y = cv2.GaussianBlur((v / n[:, None]).sum(0)[None], (0, 0), 1.2, borderType=cv2.BORDER_REPLICATE)[0]
+            y /= len(set(ph[i]))
+            b = int((y * np.exp(-0.5 * ((x[q] + delta - x0[q]) / doute[q]) ** 2)).argmax())
+            if y[b] < 0.2 or y[b] < 1.1 * y[len(delta) // 2]:
+                continue
+            y_q = x.copy()
+            y_q[q] += delta[b]
+            modele.ecrire(y_q)
+            if all(p.valide() for p in modele.prismes):
+                x = y_q
+            modele.ecrire(x)
+
+
+def voter_paires(modele, photos, x0, portee=0.12, pas=0.01, seuls=None, doute=None):
+    """Comme voter(), pour deux faces voisines à la fois : une arête est à la rencontre de deux
+    faces, et la chercher avec l'une des deux mal placée peut tromper."""
+    delta = np.arange(-portee, portee + 1e-9, pas)
+    doute = np.full(len(x0), DOUTE_M) if doute is None else doute
+    a, b = (g.ravel() for g in np.meshgrid(delta, delta, indexing="ij"))
+    for k, p in enumerate(modele.prismes):
+        n = len(p.n)
+        for f1, f2 in [(i, n) for i in range(n)] + [(i, (i + 1) % n) for i in range(n)]:
+            q1, q2 = modele.lien[(k, f1)], modele.lien[(k, f2)]
+            if modele.par[q1][0] != k or modele.par[q2][0] != k or (seuls is not None and not {q1, q2} & set(seuls)):
+                continue
+            # la seule arête commune aux deux faces, sur toutes les photos
+            e = next(j for j, x in enumerate(p.aretes()) if set(x[2]) == {f1, f2})
+            tr = troncons(modele, photos, (k, e))
+            if len({t[0] for t in tr}) < 3:
+                continue
+            o, d, nor = profils(modele, photos, tr, 80)
+            sc = np.clip(d - 2 * np.median(d, axis=1)[:, None], 0, None)
+            sc = cv2.GaussianBlur(sc / (sc + 2.0), (0, 0), 3.0, borderType=cv2.BORDER_REPLICATE)
+            J, _, _ = _systeme(modele, photos, tr, np.zeros(len(tr)), nor, (q1, q2))
+            v = np.round((J[:, q1][:, None] * a + J[:, q2][:, None] * b - o[0]) / (o[1] - o[0])).astype(int)
+            hors = (v < 0) | (v >= len(o))
+            y = np.where(hors, sc.mean(1)[:, None], np.take_along_axis(sc, np.clip(v, 0, len(o) - 1), 1))
+            ph = np.array([t[0] for t in tr])
+            y = (y / np.bincount(ph)[ph][:, None]).sum(0) / len(set(ph.tolist()))
+            x = modele.lire()
+            poids = np.exp(-0.5 * (((x[q1] + a - x0[q1]) / doute[q1]) ** 2 + ((x[q2] + b - x0[q2]) / doute[q2]) ** 2))
+            j = int((y * poids).argmax())
+            if y[j] < 0.25 or y[j] < 1.3 * y[len(a) // 2]:      # pas nettement mieux qu'ici : on ne bouge pas
+                continue
+            z = x.copy()
+            z[q1] += a[j]
+            z[q2] += b[j]
+            modele.ecrire(z)
+            if not all(w.valide() for w in modele.prismes):
+                modele.ecrire(x)
+
+
+def appui_scan(modele, scan):
+    """Écart signé médian de la surface scannée à chaque face, quand le scan l'appuie."""
+    if scan is None:
+        return []
+    P, N = scan
+    out = []
+    for k, p in enumerate(modele.prismes):
+        C = p.coins()
+        for i in range(len(p.n) + 2):
+            if modele.par[modele.lien[(k, i)]] != (k, i):
+                continue
+            nf = p.normale(i)
+            horiz = i >= len(p.n)
+            val = p.c[i] if not horiz else (p.haut if i == len(p.n) else p.bas)
+            ax = np.array([*p.n[i], 0.0]) if not horiz else np.array([0, 0, 1.0])
+            d = P @ ax - val
+            m = (np.abs(d) < 0.06) & (N @ nf > 0.9)
+            if horiz:
+                m[m] = cv2_dans(P[m][:, :2], C, -0.03)
+            else:
+                a, b = C[i], C[(i + 1) % len(C)]
+                L = np.linalg.norm(b - a)
+                s = (P[m][:, :2] - a) @ ((b - a) / L)
+                m[m] = (s > 0.03) & (s < L - 0.03) & (P[m][:, 2] > p.bas + 0.03) & (P[m][:, 2] < p.haut - 0.03)
+            if m.sum() >= 60:
+                out.append((modele.lien[(k, i)], float(np.median(d[m])), int(m.sum())))
+    return out
+
+
+def cv2_dans(P, C, marge):
+    c = C.astype(np.float32).reshape(-1, 1, 2)
+    return np.array([cv2.pointPolygonTest(c, (float(x), float(y)), True) > marge for x, y in P], bool)
+
+
+def ancrer(modele, reperes, proche=0.04):
+    """Coins pointés avec précision -> {paramètre: position} des faces qui s'y rencontrent."""
+    vals = {}
+    for R in np.asarray(reperes, float).reshape(-1, 3):
+        for k, p in enumerate(modele.prismes):
+            S = p.sommets()
+            v = int(np.linalg.norm(S - R, axis=1).argmin())
+            if np.linalg.norm(S[v] - R) > proche:
+                continue
+            for i in {f for a, b, fv in p.aretes() if v in (a, b) for f in fv
+                      if abs(p.normale(f) @ (S[v] - S[a])) < 1e-6 and abs(p.normale(f) @ (S[v] - S[b])) < 1e-6}:
+                axe = np.array([*p.n[i], 0.0]) if i < len(p.n) else np.array([0, 0, 1.0])
+                vals.setdefault(modele.lien[(k, i)], []).append(float(axe @ R))
+    return {q: float(np.median(v)) for q, v in vals.items()}
+
+
+def caler(modele, photos, scan=None, rayons=(12, 8, 5), reperes=()):
+    """Ajuste tous les paramètres. Renvoie le bilan par paramètre et par objet. `reperes` : coins
+    pointés avec précision ; les faces qui s'y rencontrent ne s'en éloignent que de 1 à 2 cm."""
+    propose = modele.lire()
+    ancres = ancrer(modele, reperes)
+    x0, doute = propose.copy(), np.full(len(propose), DOUTE_M)
+    for q, v in ancres.items():
+        x0[q], doute[q] = v, ANCRE_M
+    modele.ecrire(x0)
+    if not all(p.valide() for p in modele.prismes):
+        x0, doute, ancres = propose.copy(), np.full(len(propose), DOUTE_M), {}
+        modele.ecrire(x0)
+    voter(modele, photos, 0.12, 2, x0, doute=doute)
+    voter_paires(modele, photos, x0, doute=doute)
+    voter(modele, photos, 0.12, 1, x0, doute=doute)
+    voter(modele, photos, 0.04, 2, x0, doute=doute)
+    _affiner(modele, photos, scan, rayons, ancres)
+    for _ in range(3):      # faces encore mal confirmées : nouvelle recherche, voisines bien placées
+        b = bilan(modele, photos, scan, reperes=reperes)
+        faibles = [q for q, f in enumerate(b["_par"]) if not f["mesure"]]
+        if not faibles:
+            break
+        voter_paires(modele, photos, x0, seuls=faibles, doute=doute)
+        voter(modele, photos, 0.04, 1, x0, doute=doute)
+        _affiner(modele, photos, scan, rayons, ancres)
+    return bilan(modele, photos, scan, propose, reperes)
+
+
+def _affiner(modele, photos, scan, rayons, ancres=None):
+    for R in rayons:
+        for _ in range(2):
+            tr = troncons(modele, photos)
+            ec, nor = mesurer(modele, photos, tr, R)
+            x = modele.lire()
+            J, r, w = _systeme(modele, photos, tr, ec, nor)
+            H = J.T @ (w[:, None] * J)
+            g = J.T @ (w * r)
+            for q, d, _ in appui_scan(modele, scan):       # surface scannée : 1 cm
+                H[q, q] += 1 / 0.01 ** 2
+                g[q] += d / 0.01 ** 2
+            for q, v in (ancres or {}).items():
+                H[q, q] += 1 / ANCRE_M ** 2
+                g[q] += (v - x[q]) / ANCRE_M ** 2
+            H += np.eye(len(x)) / 0.05 ** 2                # pas de saut de plus de quelques cm par tour
+            dx = np.clip(np.linalg.solve(H, g), -0.08, 0.08)
+            for _ in range(5):
+                modele.ecrire(x + dx)
+                if all(p.valide() for p in modele.prismes):
+                    break
+                dx = dx / 2
+            else:
+                modele.ecrire(x)
+
+
+def _systeme(modele, photos, tr, ec, nor, seuls=None):
+    x = modele.lire()
+    S0 = [p.sommets() for p in modele.prismes]
+    h = 1e-4
+    dS = []
+    for q in range(len(x)):
+        if seuls is not None and q not in seuls:
+            dS.append(None)
+            continue
+        y = x.copy()
+        y[q] += h
+        modele.ecrire(y)
+        dS.append([(p.sommets() - s) / h for p, s in zip(modele.prismes, S0)])
+    modele.ecrire(x)
+    AR = [p.aretes() for p in modele.prismes]
+    idx = np.nonzero(np.isfinite(ec))[0]
+    J = np.zeros((len(idx), len(x)))
+    for l, i in enumerate(idx):
+        q, k, e, f0, f1 = tr[i]
+        a, b, _ = AR[k][e]
+        f = (f0 + f1) / 2
+        X = (1 - f) * S0[k][a] + f * S0[k][b]
+        uv, _ = photos.projeter(q, np.r_[X[None], X + np.eye(3) * h])
+        g = nor[i] @ ((uv[1:] - uv[0]).T / h)
+        for j in range(len(x)):
+            if dS[j] is None:
+                continue
+            v = (1 - f) * dS[j][k][a] + f * dS[j][k][b]
+            if v.any():
+                J[l, j] = g @ v
+    r = ec[idx]
+    s = max(1.0, 1.4826 * float(np.median(np.abs(r))) if len(r) else 1.0)
+    w = 1 / (1 + (r / (2 * s)) ** 2) ** 2 / s ** 2
+    # tronçons d'une même photo : pas indépendants, poids partagé
+    if len(idx):
+        n = np.bincount([tr[i][0] for i in idx], minlength=len(photos.cams))
+        w = w / np.sqrt(np.maximum(1, n[[tr[i][0] for i in idx]]))
+    return J, r, w
+
+
+def bilan(modele, photos, scan=None, x0=None, reperes=()):
+    """État de chaque face et de chaque objet, décidé par les mesures seulement."""
+    tr = troncons(modele, photos)
+    ec, nor = mesurer(modele, photos, tr, 12, francs=True)
+    J, r, w = _systeme(modele, photos, tr, ec, nor)
+    o, d, _ = profils(modele, photos, tr, 40)
+    net = np.clip(d - 2 * np.median(d, axis=1)[:, None], 0, None)[:, np.abs(o) <= 1.5].max(1) if len(tr) else np.zeros(0)
+    net = net / (net + 2.0)
+    Jt, _, _ = _systeme(modele, photos, tr, np.zeros(len(tr)), nor)
+    app = {q: (d, n) for q, d, n in appui_scan(modele, scan)}
+    x = modele.lire()
+    H = J.T @ (w[:, None] * J) + np.eye(len(x)) / 1.0 ** 2
+    for q in app:
+        H[q, q] += 1 / 0.01 ** 2
+    sig = np.sqrt(np.diag(np.linalg.inv(H)))
+    idx = np.nonzero(np.isfinite(ec))[0]
+    pres = np.abs(r) < 2.5
+    par = []
+    for q in range(len(x)):
+        # vues qui fixent vraiment ce paramètre : au moins 20 px par 10 cm, contraste sur l'arête
+        m = pres & (np.abs(J[:, q]) > 50)
+        nb = len({tr[idx[i]][0] for i in np.nonzero(m)[0]})
+        pct = round(100 * float(m.sum()) / max(1, int((np.abs(Jt[:, q]) > 50).sum())))
+        t = np.nonzero(np.abs(Jt[:, q]) > 50)[0]
+        nettete = round(100 * float(net[t].mean())) if len(t) else 0
+        ok = sig[q] < 0.015 and ((nb >= 3 and pct >= CONFIRME_PCT and nettete >= NETTETE_PCT) or q in app)
+        par.append(dict(photos=nb, confirme_pct=pct, nettete_pct=nettete, ecart_type_cm=round(100 * float(sig[q]), 2), scan=q in app, mesure=bool(ok)))
+    for q, v in ancrer(modele, reperes, 0.06).items():      # arêtes et coin pointé se contredisent
+        if abs(x[q] - v) > 0.02:
+            par[q]["mesure"] = False
+    objets = []
+    for k, p in enumerate(modele.prismes):
+        ii = [i for i, t in enumerate(tr) if t[1] == k]
+        conf = [i for i in ii if np.isfinite(ec[i]) and abs(ec[i]) < 2.5]
+        qs = sorted({modele.lien[(k, i)] for i in range(len(p.n) + 2)})
+        propres = [q for q in qs if modele.par[q][0] == k]
+        nb = sum(par[q]["mesure"] for q in propres)
+        pct = round(100 * len(conf) / max(1, len(ii)))
+        etat = "deviné"
+        if ii and (not propres or nb == len(propres)) and pct >= 50:
+            etat = "mesuré"
+        elif ii and (pct >= 50 or (pct >= 35 and nb * 2 >= len(propres))):
+            etat = "estimé"
+        if p.suppose and etat == "mesuré":
+            etat = "estimé"
+        faces = {}
+        for i in range(len(p.n) + 2):
+            q = modele.lien[(k, i)]
+            nom = f"côté {i + 1}" if i < len(p.n) else ("haut" if i == len(p.n) else "bas")
+            faces[nom] = dict(par[q], collee_a_la_salle=modele.par[q][0] != k)
+            if x0 is not None and len(x0) == len(x):
+                faces[nom]["deplacement_cm"] = round(100 * float(x[q] - x0[q]), 1)
+        objets.append(dict(p.json(), etat=etat, aretes_confirmees_pct=pct, troncons=len(ii), faces=faces))
+    return dict(objets=objets, ecart_median_px=round(float(np.median(np.abs(r))), 2) if len(r) else None,
+                _par=par, _troncons=[(t[0], t[1], t[2], t[3], t[4], bool(np.isfinite(e) and abs(e) < 2.5))
+                           for t, e in zip(tr, ec)])
+
+
+def surface_vue(modele, photos, pas=0.04):
+    """Surface du modèle vue par au moins une photo, en carreaux : (V, F, objet de chaque face).
+    Les faces cachées (dessous d'une marche, mur derrière un gradin) n'y sont pas."""
+    T, ob, _ = modele.triangles()
+    V, F, O = [], [], []
+    base = 0
+    for t, o in zip(T, ob):
+        L = max(np.linalg.norm(t[1] - t[0]), np.linalg.norm(t[2] - t[1]), np.linalg.norm(t[0] - t[2]))
+        n = max(1, int(math.ceil(L / pas)))
+        ij = [(i, j) for i in range(n + 1) for j in range(n + 1 - i)]
+        num = {c: q for q, c in enumerate(ij)}
+        g = np.array(ij, float) / n
+        V.append(t[0] + g[:, :1] * (t[1] - t[0]) + g[:, 1:] * (t[2] - t[0]))
+        f = [(num[i, j], num[i + 1, j], num[i, j + 1]) for i, j in ij if i + j < n]
+        f += [(num[i + 1, j], num[i + 1, j + 1], num[i, j + 1]) for i, j in ij if i + j < n - 1]
+        F.append(np.array(f) + base)
+        O.append(np.full(len(f), o))
+        base += len(ij)
+    V, F, O = np.concatenate(V), np.concatenate(F), np.concatenate(O)
+    c = V[F].mean(1)
+    n = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+    n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
+    vu = np.zeros(len(F), bool)
+    for q, cam in enumerate(photos.cams):
+        i = np.nonzero(~vu)[0]
+        i = i[np.sum((photos.C[q] - c[i]) * n[i], axis=1) > 0.01]
+        if not len(i):
+            continue
+        uv, z = photos.projeter(q, c[i])
+        i = i[(z > 0.1) & (uv[:, 0] >= 0) & (uv[:, 1] >= 0) & (uv[:, 0] < cam.w) & (uv[:, 1] < cam.h)]
+        vu[i[~caches(np.repeat(photos.C[q][None], len(i), 0), c[i], T, 0.01)]] = True
+    return V, F[vu], O[vu]
+
+
+def fusionner(V, F, Vm, Fm, modele, tol=0.06):
+    """Modèle détaillé complété : la surface propre remplace le scan là où ils décrivent la même
+    chose, bouche ses trous, et les morceaux scannés hors de la salle disparaissent. Le reste du
+    scan (objets que l'IA n'a pas dessinés) est gardé tel quel."""
+    from .confiance import Voisins
+    s = modele.prismes[0]
+    tri = V[F]
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    c = tri.mean(1)
+    dehors = (c[:, 2] < s.bas - tol) | (c[:, 2] > s.haut + tol)
+    dehors |= ~cv2_dans(c[:, :2], s.coins(), -tol)
+    cm = Vm[Fm].mean(1)
+    vo = Voisins(cm)
+    # distance au plan du carreau propre le plus proche (carreaux de 4 cm)
+    d, i = (x[:, 0] for x in vo.query(c))
+    nm = np.cross(Vm[Fm[:, 1]] - Vm[Fm[:, 0]], Vm[Fm[:, 2]] - Vm[Fm[:, 0]])
+    nm /= np.maximum(np.linalg.norm(nm, axis=1), 1e-12)[:, None]
+    ok = (d < tol + 0.04) & (i >= 0)
+    double = np.zeros(len(F), bool)
+    double[ok] = np.abs(np.sum((c[ok] - cm[i[ok]]) * nm[i[ok]], axis=1)) < tol
+    garde = ~(dehors | double)
+    Vf = np.r_[V, Vm]
+    Ff = np.r_[F[garde], Fm + len(V)]
+    ia = np.r_[np.zeros(int(garde.sum()), bool), np.ones(len(Fm), bool)]
+    u, inv = np.unique(Ff, return_inverse=True)
+    a = np.linalg.norm(n, axis=1) / 2
+    return Vf[u], inv.reshape(-1, 3), ia, dict(scan_garde_m2=round(float(a[garde].sum()), 2),
+                                               scan_remplace_m2=round(float(a[double & ~dehors].sum()), 2),
+                                               scan_hors_salle_m2=round(float(a[dehors].sum()), 2))

@@ -751,19 +751,28 @@ def _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method, complexe=
     # lieu complexe, ou pas de photo maîtresse (photos en vrac, vidéo) : rien ne dit où est le public,
     # le plan vertical le plus proche du centre des photos est souvent un volume (gradin, régie) ;
     # la paroi la plus éloignée fait le mur (salle de synthèse en vrac : profondeur 3,2 m au lieu de 8)
-    if complexe or hero is None:
-        pe = g.get("percentile_enveloppe", 99.8)
+    pe = g.get("percentile_enveloppe", 99.8)
 
-        def side(vals, c, sign, coord):  # noqa: F811  la paroi la plus éloignée, sinon l'étendue
-            ext = float(np.percentile(qa[:, coord], pe if sign > 0 else 100 - pe))
-            cand = [v for v in vals if (v - c) * sign > 0.3 and (v - ext) * sign > -0.5]
-            if cand:
-                return (max if sign > 0 else min)(cand), "paroi la plus éloignée"
-            return ext, "étendue du nuage" + (" (lieu complexe)" if complexe else "")
-    xl, ml = side(xs, centre[0], -1, 0)
-    xr, mr = side(xs, centre[0], 1, 0)
-    yb, mb = side(ys, centre[1], 1, 1)
-    ye, me = side(ys, centre[1], -1, 1)
+    def side_loin(vals, c, sign, coord):  # la paroi la plus éloignée, sinon l'étendue
+        ext = float(np.percentile(qa[:, coord], pe if sign > 0 else 100 - pe))
+        cand = [v for v in vals if (v - c) * sign > 0.3 and (v - ext) * sign > -0.5]
+        if cand:
+            return (max if sign > 0 else min)(cand), "paroi la plus éloignée"
+        return ext, "étendue du nuage" + (" (lieu complexe)" if complexe else "")
+
+    def boite(f):
+        return (*f(xs, centre[0], -1, 0), *f(xs, centre[0], 1, 0), *f(ys, centre[1], 1, 1), *f(ys, centre[1], -1, 1))
+
+    b = boite(side_loin if complexe or hero is None else side)
+    # une photo est prise DANS la salle : si la boîte en laisse dehors, ses « murs » sont des
+    # volumes (salle aux murs unis : gradin et régie pris pour les murs, 1,4 m de profondeur au lieu de 8)
+    Ca = cams_C @ A.T
+    dehors = (Ca[:, 0] < b[0] - 0.1) | (Ca[:, 0] > b[2] + 0.1) | (Ca[:, 1] > b[4] + 0.1) | (Ca[:, 1] < b[6] - 0.1)
+    if dehors.mean() > 0.05 and not (complexe or hero is None):
+        b = boite(side_loin)
+        replis.append(f"murs pris au plus loin ({100 * dehors.mean():.0f} % des photos étaient hors de la boîte)")
+        log("repère : " + replis[-1])
+    xl, ml, xr, mr, yb, mb, ye, me = b
     z0 = float(np.median(floor[2] @ Z))
     if complexe:   # toit : le plus haut plan horizontal, ou l'étendue (plein air : haut des tribunes)
         top = float(np.percentile(qa[:, 2], g.get("percentile_enveloppe", 99.8)))
@@ -1011,6 +1020,11 @@ def build(cap_dir, out_path, cfg, work=None):
     sims = arm.align_frames(cams, poses, cfg["ar"]["photos_min"], cfg["ar"]["ecart_max_m"]) if poses else {}
     for f, m in sims.items():
         log(f"repère AR {f} : {m.inliers}/{m.n} poses retenues, écart {m.rms_m * 100:.1f} cm")
+    douteuses = arm.photos_douteuses(cams, poses, sims)
+    if douteuses:
+        log(f"{len(douteuses)} photo(s) placée(s) loin de la position de l'iPhone : " + ", ".join(sorted(douteuses)))
+    with open(os.path.join(work, "photos_douteuses.json"), "w", encoding="utf-8") as f:   # lu par ia.py
+        json.dump(douteuses, f)
     s_ar = arm.ar_scale(sims)
     warnings = []
     s, scale_resid, n_corners, corners = (None, None, 0, {})

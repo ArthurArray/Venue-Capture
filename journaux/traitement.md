@@ -7,17 +7,44 @@ bureau dans `traitement/venuecapture/packaging_info.py` (`APP_VERSION`)
 
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
-| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.18.0 (moteurs RealityScan, ACMMP et combiné au choix, banc des moteurs sur PC ; 0.17.0 = maillage OpenMVS (Poisson en secours), murs unis complétés par les plans ARKit ; 0.16.0 = vidéo de drone jointe au scan de l'iPhone, GoPro fisheye redressée ; 0.15.0 = stéréo sur murs peu texturés, ETH3D ; 0.14.0 = photos en vrac, vidéos, échelle sans mire, banc de mesure ; 0.13.0 = bilan des pièces et passages ; 0.12.0 = sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
+| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.19.0 (« AI enhance » facultatif : volumes propres posés par une IA ; 0.18.0 = moteurs RealityScan, ACMMP et combiné au choix, banc des moteurs sur PC ; 0.17.0 = maillage OpenMVS (Poisson en secours), murs unis complétés par les plans ARKit ; 0.16.0 = vidéo de drone jointe au scan de l'iPhone, GoPro fisheye redressée ; 0.15.0 = stéréo sur murs peu texturés, ETH3D ; 0.14.0 = photos en vrac, vidéos, échelle sans mire, banc de mesure ; 0.13.0 = bilan des pièces et passages ; 0.12.0 = sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
 | Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, plan_lignes.json, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M2 rév. A (8 mires : n° 1-6 A3 carré 50 mm, n° 7-8 A4 carré 35 mm) | moteur ≥ 0.8.2 ; n° 1-2 = mires A3 de M1 rév. A ; M1 A4 retirée |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.17.0 | embarque le moteur vcap 0.18.0 ; moteur RealityScan si installé et ACMMP embarqué (Windows, carte NVIDIA) ; vidéos drone jointes au scan ; retour vidéo du drone en direct (DJI Fly en RTMP, ffmpeg embarqué) ; cote connue pointée sur une photo ; aperçu en direct (app iPhone ≥ 0.12.0, couverture vérifiée avec l'app ≥ 0.15.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.18.0 | embarque le moteur vcap 0.19.0 ; case « AI enhance » (Claude Code installé et connecté sur le poste) ; moteur RealityScan si installé et ACMMP embarqué (Windows, carte NVIDIA) ; vidéos drone jointes au scan ; retour vidéo du drone en direct (DJI Fly en RTMP, ffmpeg embarqué) ; cote connue pointée sur une photo ; aperçu en direct (app iPhone ≥ 0.12.0, couverture vérifiée avec l'app ≥ 0.15.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
 
 Règle : toute modification du code du traitement (`traitement/vcap/`, `traitement/venuecapture/`,
 `traitement/packaging/`, `requirements*.txt`) monte la version de l'application bureau, et celle
 du moteur si `traitement/vcap/` change ; ajouter ici, en haut, un titre qui cite les nouveaux
 numéros, par ex. `## bureau 0.6.5 · vcap 0.8.5 — <date>`. La CI refuse sinon (voir CLAUDE.md).
 Mettre à jour le tableau ci-dessus si une compatibilité change.
+
+## bureau 0.18.0 · vcap 0.19.0 — 2026-12-29
+
+« AI enhance » (demande d'Arthur, idée venue de blender-anything ; aucun code repris) : une IA
+reconnaît murs, marches, scène, régie, piliers et poutres sur les photos déjà alignées et les
+pose en volumes simples ; notre code les cale sur les photos et le scan. Désactivé par défaut.
+- **Étape facultative** (`vcap/ia.py`, `[ai_enhance]`) : case dans l'application bureau (décochée
+  à chaque lancement, car des photos du lieu partent chez Claude), `--ai-enhance` /
+  `--no-ai-enhance`, ou `--ai-enhance-paquet p.vcap --work travail` sur un scan déjà traité.
+  Plafonds : dépense (`plafond_usd`), durée (`duree_max_min`). En cas d'échec, le paquet scanné
+  reste tel quel.
+- **Appel à l'IA isolé** (`MOTEURS`) : aujourd'hui Claude Code et le compte connecté sur le poste ;
+  un compte API ou un serveur à nous s'ajoute sans toucher au reste. Tokens et coût de chaque
+  salle sont écrits dans `modele_ia.json`.
+- **Calage sans IA** (`vcap/ia_geometrie.py`) : chaque face est ajustée sur les arêtes visibles de
+  toutes les photos et sur le scan. Les coins pointés à 2 cm près retiennent leurs faces. C'est le
+  code, pas l'IA, qui classe chaque objet : mesuré, estimé ou deviné.
+- **Sorties** dans `venue/modele_ia/` : `modele_ia.obj` (objets nommés), `lieu_complete.glb` (scan
+  complété par ces surfaces), `modele_ia.json`. Le modèle détaillé d'origine n'est pas modifié.
+- **Correctif du repère de salle** : sans plan ni lignes utilisables, une marche ou une régie très
+  texturée pouvait être prise pour un mur (salle annoncée de plusieurs mètres trop petite). Si
+  plus de 5 % des photos tombent hors de la boîte, les murs sont repris au plus loin.
+- Photos dont la pose contredit l'iPhone de plus de 12 cm : écartées pour l'étape IA
+  (`photos_douteuses.json`).
+- Test : `tests/ia_test.py`. `SYNTH_HASARD=<graine>` : salle d'essai aux dimensions tirées au sort.
+- Limites : prismes droits seulement (ni courbes ni rampes) ; mesuré sur une seule salle de
+  synthèse, jamais encore sur un vrai lieu.
 
 ## bureau 0.17.0 · vcap 0.18.0 — 2026-12-17
 
