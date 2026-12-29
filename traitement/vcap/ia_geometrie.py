@@ -17,7 +17,12 @@ import cv2
 import numpy as np
 
 DOUTE_M = 0.07      # erreur attendue de la position proposée par l'IA
-ANCRE_M = 0.012      # confiance dans un coin pointé avec précision sur plusieurs photos
+DERIVE_PCT = 50      # en dessous, le déplacement d'une face non mesurée n'est pas cru
+PHOTO_PX = 1600      # grand côté des photos utilisées ici
+ANCRE_M = 0.012     # une face tenue par des coins pointés ne s'en éloigne pas plus que cela
+POINTAGE_PX = 2.0   # précision d'un pointage à la main
+RATTACHE_PX = 60    # un coin pointé appartient au sommet du modèle qui tombe à moins de cela
+DOUTE_POSE_M = 0.10 # confiance dans la position donnée par l'IA avant de lire ses coins pointés
 COLLE_M = 0.04      # côté à moins de 4 cm d'un mur, du sol ou du plafond : même plan
 N_ECH = 9           # échantillons de visibilité par arête
 NETTETE_PCT = 55    # et netteté moyenne de ces contrastes (100 = franc partout)
@@ -159,6 +164,22 @@ class Modele:
             else:
                 p.bas = float(x[q])
 
+    def groupes(self):
+        """Volumes qui tournent ensemble : la salle avec ce qui est collé à ses murs, puis chacun."""
+        colle = [k for k, p in enumerate(self.prismes) if k == 0 or
+                 any(self.par[self.lien[(k, i)]][0] == 0 for i in range(len(p.n)))]
+        return [colle] + [[k] for k in range(len(self.prismes)) if k not in colle]
+
+    def tourner(self, groupe, a):
+        """Ces volumes, de l'angle a (rad) autour de la verticale du centre du premier."""
+        R = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+        g = self.prismes[groupe[0]].coins().mean(0)
+        for k in groupe:
+            p = self.prismes[k]
+            n = p.n @ R.T
+            p.c = p.c + (n - p.n) @ g
+            p.n = n
+
     def triangles(self):
         T, ob, fa = [], [], []
         for k, p in enumerate(self.prismes):
@@ -190,11 +211,22 @@ def caches(C, P, T, marge=0.02):
     return out
 
 
+def eclaircir(im):
+    """Relève les zones sombres (salle peu éclairée) : sans cela, les angles de murs s'y perdent."""
+    fond = cv2.GaussianBlur(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY).astype(np.float32), (0, 0), max(im.shape) / 25)
+    gain = np.clip(115.0 / (fond + 1.0), 1.0, 4.0)
+    return np.clip(im * gain[..., None], 0, 255).astype(np.uint8)
+
+
 class Photos:
     """Photos alignées, en repère salle."""
 
     def __init__(self, cams, frame, image_dir):
         self.cams = sorted(cams, key=lambda c: c.name)
+        for c in self.cams:      # même échelle pour toutes les photos : les seuils en pixels en dépendent
+            r = PHOTO_PX / max(c.w, c.h)
+            if r < 1:
+                c.f, c.cx, c.cy, c.w, c.h = c.f * r, c.cx * r, c.cy * r, round(c.w * r), round(c.h * r)
         self.nom = {os.path.splitext(c.name)[0]: q for q, c in enumerate(self.cams)}
         self.frame, self.dir = frame, image_dir
         self.C = np.array([frame.to_room(c.C[None])[0] for c in self.cams])
@@ -211,7 +243,8 @@ class Photos:
         im = cv2.imread(os.path.join(self.dir, self.cams[q].name), cv2.IMREAD_COLOR)
         if im is None:
             raise ValueError(f"photo illisible : {self.cams[q].name}")
-        return im
+        c = self.cams[q]
+        return eclaircir(im if im.shape[1] <= c.w else cv2.resize(im, (c.w, c.h), interpolation=cv2.INTER_AREA))
 
     def gris(self, q):
         if q not in self._gris:
@@ -448,51 +481,136 @@ def cv2_dans(P, C, marge):
     return np.array([cv2.pointPolygonTest(c, (float(x), float(y)), True) > marge for x, y in P], bool)
 
 
-def ancrer(modele, reperes, proche=0.04):
-    """Coins pointés avec précision -> {paramètre: position} des faces qui s'y rencontrent."""
-    vals = {}
-    for R in np.asarray(reperes, float).reshape(-1, 3):
-        for k, p in enumerate(modele.prismes):
-            S = p.sommets()
-            v = int(np.linalg.norm(S - R, axis=1).argmin())
-            if np.linalg.norm(S[v] - R) > proche:
-                continue
-            for i in {f for a, b, fv in p.aretes() if v in (a, b) for f in fv
-                      if abs(p.normale(f) @ (S[v] - S[a])) < 1e-6 and abs(p.normale(f) @ (S[v] - S[b])) < 1e-6}:
-                axe = np.array([*p.n[i], 0.0]) if i < len(p.n) else np.array([0, 0, 1.0])
-                vals.setdefault(modele.lien[(k, i)], []).append(float(axe @ R))
-    return {q: float(np.median(v)) for q, v in vals.items()}
+def rattacher(modele, photos, reperes):
+    """Coins pointés [(nom du volume, vues)] -> [(objet, sommet, [(photo, uv)])] : le sommet de ce
+    volume qui se projette au plus près des pointages, sauf si aucun n'est assez proche ou si deux
+    s'y disputent. Les volumes qui partagent ce sommet en profitent aussi."""
+    S = [p.sommets() for p in modele.prismes]
+    P, ob = np.concatenate(S), [(k, v) for k, x in enumerate(S) for v in range(len(x))]
+    out = []
+    for nom, vues in reperes:
+        vues = [(photos.indice(n), np.array([x, y], float)) for n, x, y in vues]
+        e = np.zeros(len(P))
+        for q, uv in vues:
+            pr, z = photos.projeter(q, P)
+            e = np.maximum(e, np.where(z > 0.05, np.linalg.norm(pr - uv, axis=1), np.inf))
+        a = min((i for i, (k, _) in enumerate(ob) if modele.prismes[k].nom == nom), key=lambda i: e[i], default=None)
+        if a is None:
+            continue
+        autres = np.linalg.norm(P - P[a], axis=1) > 0.02
+        meme = np.array([k == ob[a][0] for k, _ in ob])
+        if e[a] < RATTACHE_PX and e[a] < 0.6 * np.min(e[autres & meme], initial=np.inf):
+            out += [(*ob[b], vues) for b in np.nonzero(~autres)[0]]
+    return out
+
+
+def _pointages(modele, photos, coins):
+    """Écarts (px) des sommets rattachés à leurs pointages, et leur dérivée par paramètre."""
+    x, h = modele.lire(), 1e-4
+    S0 = [p.sommets() for p in modele.prismes]
+    J = np.zeros((sum(2 * len(v) for _, _, v in coins), len(x)))
+    r = np.zeros(len(J))
+    l, lignes = 0, []
+    for k, v, vues in coins:
+        for q, uv in vues:
+            X = S0[k][v]
+            pr, _ = photos.projeter(q, np.r_[X[None], X + np.eye(3) * h])
+            r[l:l + 2] = uv - pr[0]
+            lignes.append((l, k, v, ((pr[1:] - pr[0]) / h).T))
+            l += 2
+    for j in range(len(x)):
+        y = x.copy()
+        y[j] += h
+        modele.ecrire(y)
+        dS = [(p.sommets() - s) / h for p, s in zip(modele.prismes, S0)]
+        for l, k, v, g in lignes:
+            J[l:l + 2, j] = g @ dS[k][v]
+    modele.ecrire(x)
+    return J, r
+
+
+def _poids(r):
+    e = np.repeat(np.linalg.norm(r.reshape(-1, 2), axis=1), 2)
+    return 1 / (1 + (e / (4 * POINTAGE_PX)) ** 2) ** 2 / POINTAGE_PX ** 2
+
+
+def poser(modele, photos, coins):
+    """Place les faces d'après les seuls coins pointés, tous ensemble : une face partagée par
+    plusieurs coins en profite, même si chacun, pris seul, est mal fixé en profondeur.
+    Renvoie l'écart type de chaque paramètre."""
+    x0 = modele.lire()
+    if not coins:
+        return np.full(len(x0), DOUTE_M)
+    # volume de biais par rapport au repère : sa direction vient de l'IA, à affiner aussi. Un volume
+    # droit garde celle que le moteur a mesurée.
+    libres = [g for g in modele.groupes() if np.abs(modele.prismes[g[0]].n).min(1).max() > 1e-6
+              and len({(k, v % len(modele.prismes[k].n)) for k, v, _ in coins if k in g}) >= 2]
+    n, m = len(x0), len(libres)
+    tourne = np.zeros(m)
+    P = np.diag(np.r_[np.full(n, 1 / DOUTE_POSE_M ** 2), np.full(m, 1 / math.radians(1.5) ** 2)])
+    for _ in range(12):
+        x = modele.lire()
+        J, r = _pointages(modele, photos, coins)
+        for g in libres:
+            modele.tourner(g, 1e-4)
+            J = np.c_[J, (r - _pointages(modele, photos, coins)[1]) / 1e-4]
+            modele.tourner(g, -1e-4)
+        w = _poids(r)
+        H = J.T @ (w[:, None] * J) + P
+        dx = np.linalg.solve(H, J.T @ (w * r) + P @ np.r_[x0 - x, -tourne])
+        avant = [(p.n, p.c, p.bas, p.haut) for p in modele.prismes]
+        for _ in range(5):
+            modele.ecrire(x + dx[:n])
+            for g, a in zip(libres, dx[n:]):
+                modele.tourner(g, a)
+            if all(p.valide() for p in modele.prismes):
+                x0 = x0 + (modele.lire() - x - dx[:n])      # la rotation change les cotes, pas la confiance
+                tourne += dx[n:]
+                break
+            for p, (a, b, c, d) in zip(modele.prismes, avant):
+                p.n, p.c, p.bas, p.haut = a, b.copy(), c, d
+            dx = dx / 2
+        if np.abs(dx).max() < 1e-4:
+            break
+    H = np.linalg.inv(np.linalg.inv(H)[:n, :n])
+    return np.clip(np.sqrt(np.diag(np.linalg.inv(H))), ANCRE_M, DOUTE_M)
 
 
 def caler(modele, photos, scan=None, rayons=(12, 8, 5), reperes=()):
     """Ajuste tous les paramètres. Renvoie le bilan par paramètre et par objet. `reperes` : coins
-    pointés avec précision ; les faces qui s'y rencontrent ne s'en éloignent que de 1 à 2 cm."""
+    pointés, chacun (volume, [(photo, x, y), ...]) ; ils placent les faces, puis les retiennent."""
     propose = modele.lire()
-    ancres = ancrer(modele, reperes)
-    x0, doute = propose.copy(), np.full(len(propose), DOUTE_M)
-    for q, v in ancres.items():
-        x0[q], doute[q] = v, ANCRE_M
-    modele.ecrire(x0)
-    if not all(p.valide() for p in modele.prismes):
-        x0, doute, ancres = propose.copy(), np.full(len(propose), DOUTE_M), {}
-        modele.ecrire(x0)
+    coins = rattacher(modele, photos, reperes)
+    doute = poser(modele, photos, coins)
+    x0 = modele.lire()
     voter(modele, photos, 0.12, 2, x0, doute=doute)
     voter_paires(modele, photos, x0, doute=doute)
     voter(modele, photos, 0.12, 1, x0, doute=doute)
     voter(modele, photos, 0.04, 2, x0, doute=doute)
-    _affiner(modele, photos, scan, rayons, ancres)
+    _affiner(modele, photos, scan, rayons, coins)
     for _ in range(3):      # faces encore mal confirmées : nouvelle recherche, voisines bien placées
-        b = bilan(modele, photos, scan, reperes=reperes)
+        b = bilan(modele, photos, scan, coins=coins)
         faibles = [q for q, f in enumerate(b["_par"]) if not f["mesure"]]
         if not faibles:
             break
         voter_paires(modele, photos, x0, seuls=faibles, doute=doute)
         voter(modele, photos, 0.04, 1, x0, doute=doute)
-        _affiner(modele, photos, scan, rayons, ancres)
-    return bilan(modele, photos, scan, propose, reperes)
+        _affiner(modele, photos, scan, rayons, coins)
+    # une face que les photos ne confirment pas reste où l'IA l'a mise : un calage sans appui dérive
+    b, x = bilan(modele, photos, scan, propose, coins), modele.lire()
+    retour = [q for q, f in enumerate(b["_par"]) if not f["mesure"] and f["confirme_pct"] < DERIVE_PCT
+              and abs(x[q] - x0[q]) > 0.02]
+    if retour:
+        z = x.copy()
+        z[retour] = x0[retour]
+        modele.ecrire(z)
+        if all(p.valide() for p in modele.prismes):
+            return bilan(modele, photos, scan, propose, coins)
+        modele.ecrire(x)
+    return b
 
 
-def _affiner(modele, photos, scan, rayons, ancres=None):
+def _affiner(modele, photos, scan, rayons, coins=()):
     for R in rayons:
         for _ in range(2):
             tr = troncons(modele, photos)
@@ -504,9 +622,11 @@ def _affiner(modele, photos, scan, rayons, ancres=None):
             for q, d, _ in appui_scan(modele, scan):       # surface scannée : 1 cm
                 H[q, q] += 1 / 0.01 ** 2
                 g[q] += d / 0.01 ** 2
-            for q, v in (ancres or {}).items():
-                H[q, q] += 1 / ANCRE_M ** 2
-                g[q] += (v - x[q]) / ANCRE_M ** 2
+            if coins:
+                Jc, rc = _pointages(modele, photos, coins)
+                wc = _poids(rc)
+                H += Jc.T @ (wc[:, None] * Jc)
+                g += Jc.T @ (wc * rc)
             H += np.eye(len(x)) / 0.05 ** 2                # pas de saut de plus de quelques cm par tour
             dx = np.clip(np.linalg.solve(H, g), -0.08, 0.08)
             for _ in range(5):
@@ -558,7 +678,7 @@ def _systeme(modele, photos, tr, ec, nor, seuls=None):
     return J, r, w
 
 
-def bilan(modele, photos, scan=None, x0=None, reperes=()):
+def bilan(modele, photos, scan=None, x0=None, coins=()):
     """État de chaque face et de chaque objet, décidé par les mesures seulement."""
     tr = troncons(modele, photos)
     ec, nor = mesurer(modele, photos, tr, 12, francs=True)
@@ -585,9 +705,11 @@ def bilan(modele, photos, scan=None, x0=None, reperes=()):
         nettete = round(100 * float(net[t].mean())) if len(t) else 0
         ok = sig[q] < 0.015 and ((nb >= 3 and pct >= CONFIRME_PCT and nettete >= NETTETE_PCT) or q in app)
         par.append(dict(photos=nb, confirme_pct=pct, nettete_pct=nettete, ecart_type_cm=round(100 * float(sig[q]), 2), scan=q in app, mesure=bool(ok)))
-    for q, v in ancrer(modele, reperes, 0.06).items():      # arêtes et coin pointé se contredisent
-        if abs(x[q] - v) > 0.02:
-            par[q]["mesure"] = False
+    if coins:       # arêtes et coin pointé se contredisent : au moins un des deux se trompe
+        Jc, rc = _pointages(modele, photos, coins)
+        for l in np.nonzero(np.linalg.norm(rc.reshape(-1, 2), axis=1) > 4 * POINTAGE_PX)[0]:
+            for q in np.nonzero(np.abs(Jc[2 * l:2 * l + 2]).max(0) > 50)[0]:
+                par[q]["mesure"] = False
     objets = []
     for k, p in enumerate(modele.prismes):
         ii = [i for i, t in enumerate(tr) if t[1] == k]

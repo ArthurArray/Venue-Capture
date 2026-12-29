@@ -53,8 +53,9 @@ poutres, passerelles. Laisse de côté les personnes, les objets mobiles et les 
 `photo` quand le coin est petit. Un écart de plus de 8 px veut dire qu'un pointage vise autre chose.
 3. Envoie tous les volumes en une fois avec `modeliser`, à quelques centimètres près : le code ajuste ensuite \
 chaque face sur les photos. Un déplacement de plus de 10 cm ou peu d'arêtes confirmées veut dire que le volume est \
-mal placé ou n'existe pas. Les coins pointés à 2 cm près ou mieux retiennent les faces qui s'y rencontrent : si une \
-face part au mauvais endroit, pointe un de ses coins sur des photos plus éloignées, puis renvoie le volume.
+mal placé ou n'existe pas. Les coins pointés avec `coin_de` placent et retiennent les faces du volume qui s'y \
+rencontrent, même si leur position seule est imprécise : si une face part au mauvais endroit, pointe ses coins ainsi, puis \
+renvoie le volume.
 4. Contrôle avec `comparer` sur des photos variées : trait vert = arête confirmée, rouge = non confirmée. Cherche \
 aussi ce qui manque. Corrige, puis recommence tant qu'il reste une erreur visible.
 5. Appelle `terminer`.
@@ -77,7 +78,10 @@ OUTILS = [
          inputSchema=dict(type="object", required=["reperes"], additionalProperties=False, properties=dict(
              reperes=dict(type="array", minItems=1, maxItems=40, items=dict(
                  type="object", required=["nom", "vues"], additionalProperties=False, properties=dict(
-                     nom=dict(type="string"), vues=dict(type="array", minItems=2, items=dict(
+                     nom=dict(type="string"),
+                     coin_de=dict(type="string", description="volume dont c'est un coin (`Salle` pour les murs) : ce "
+                                                             "point placera ses faces. À omettre pour un simple point de mesure"),
+                     vues=dict(type="array", minItems=2, items=dict(
                          type="object", required=["photo", "x", "y"], additionalProperties=False, properties=dict(
                              photo=dict(type="string"), x=dict(type="number"), y=dict(type="number")))))))))),
     dict(name="modeliser", description="Pose ou remplace des volumes (même nom = remplacé), en retire, puis ajuste le "
@@ -220,8 +224,9 @@ class Session:
 
     def bilan(self):
         if self._bilan is None:
-            self._bilan = geo.bilan(self.modele(), self.photos, self.scan,
-                                    reperes=list(self.etat.get("reperes", {}).values()))
+            m = self.modele()
+            self._bilan = geo.bilan(m, self.photos, self.scan,
+                                    coins=geo.rattacher(m, self.photos, self.etat.get("reperes", {}).values()))
         return self._bilan
 
     # --- premier message ----------------------------------------------------
@@ -303,8 +308,9 @@ class Session:
             try:
                 X, s, e = geo.trianguler_reperes(self.photos, [(v["photo"], v["x"], v["y"]) for v in r["vues"]])
                 self.etat.setdefault("reperes", {}).pop(r["nom"], None)
-                if e.max() <= 3 and s <= 0.02:      # assez précis pour guider l'ajustement
-                    self.etat["reperes"][r["nom"]] = [float(c) for c in X]
+                if r.get("coin_de") and e.max() <= 8:      # il guidera l'ajustement, même mal fixé en profondeur
+                    self.etat["reperes"][r["nom"]] = [r["coin_de"], [[v["photo"], v["x"], v["y"]]
+                                                                         for v in r["vues"]]]
                 out.append(f"{r['nom']} : ({X[0]:.3f}, {X[1]:.3f}, {X[2]:.3f}) ± {100 * s:.0f} cm ; écarts "
                            + ", ".join(f"{x:.0f}" for x in e) + " px" + ("  <- à revoir" if e.max() > 8 else ""))
             except ValueError as ex:
@@ -327,7 +333,7 @@ class Session:
                 raise ValueError(f"plus de {self.cfg['volumes_max']} volumes")
             self._modele = self._bilan = None
             b = geo.caler(self.modele(), self.photos, self.scan,
-                          reperes=list(self.etat.get("reperes", {}).values()))
+                          reperes=self.etat.get("reperes", {}).values())
         except Exception:
             self.etat.update(ancien)
             self._modele = self._bilan = None

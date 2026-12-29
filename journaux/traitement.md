@@ -33,8 +33,11 @@ pose en volumes simples ; notre code les cale sur les photos et le scan. Désact
   un compte API ou un serveur à nous s'ajoute sans toucher au reste. Tokens et coût de chaque
   salle sont écrits dans `modele_ia.json`.
 - **Calage sans IA** (`vcap/ia_geometrie.py`) : chaque face est ajustée sur les arêtes visibles de
-  toutes les photos et sur le scan. Les coins pointés à 2 cm près retiennent leurs faces. C'est le
-  code, pas l'IA, qui classe chaque objet : mesuré, estimé ou deviné.
+  toutes les photos et sur le scan. Les coins pointés placent ensemble les faces de leur volume,
+  même pris de presque un seul endroit, et corrigent la direction d'un volume de biais. Les zones
+  sombres des photos sont relevées avant la recherche des arêtes. Une face que les photos ne
+  confirment pas reste où elle a été posée. C'est le code, pas l'IA, qui classe chaque objet :
+  mesuré, estimé ou deviné.
 - **Sorties** dans `venue/modele_ia/` : `modele_ia.obj` (objets nommés), `lieu_complete.glb` (scan
   complété par ces surfaces), `modele_ia.json`. Le modèle détaillé d'origine n'est pas modifié.
 - **Correctif du repère de salle** : sans plan ni lignes utilisables, une marche ou une régie très

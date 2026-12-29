@@ -2,6 +2,7 @@
 deviné, surface vue, et dialogue du serveur d'outils.   python tests/ia_test.py   (~20 s)"""
 import io
 import json
+import math
 import os
 import sys
 
@@ -57,10 +58,30 @@ def main():
         (0, 3.5, (-2, 2, 1.5)), (2, 2, (-2, 2.2, 1.2)), (-0.5, 1, (-2.5, 3, 2)), (0, 3, (0, 0, 1.5)), (2.4, 6.4, (0, 4, 0.6)),
         (1.8, 6.6, (-1.5, 5, 0.6)), (0, 2.5, (2.8, 4, 2.6)), (-2.7, 6.6, (0, 4.6, 0.6))])]
     ph = geo.Photos(cams, Frame(1.0, np.eye(3), np.zeros(3)), "")
-    # un coin pointé retient ses trois faces, et elles seules
-    q = geo.ancrer(vrai, [[1.21, 4.5, 0.8]])
-    lien = {vrai.lien[(1, i)]: v for i, v in ((1, 1.21), (0, -4.5), (4, 0.8))}
-    assert set(q) == set(lien) and all(abs(q[i] - v) < 1e-6 for i, v in lien.items()), (q, lien)
+    # un coin pointé sur trois photos place les trois faces de son volume, et elles seules
+    n, (c, b, h, *cat) = "Scene", VRAI["Scene"]
+    faux = geo.Prisme(n, np.array(c) + [0.05, -0.04], b, h + 0.04, *cat)
+    m = geo.Modele(geo.Prisme("Salle", SALLE, 0, 3, salle=True), [faux])
+    S = geo.Prisme(n, c, b, h).sommets()
+    v = int(np.argmax(S @ [1.0, -1.0, 1.0]))
+    vues = [(c.name, *ph.projeter(ph.indice(c.name), S[v][None])[0][0]) for c in cams[:3]]
+    coins = geo.rattacher(m, ph, [("Scene", vues)])
+    assert [(k, i) for k, i, _ in coins] == [(1, v)], coins
+    avant = m.prismes[1].sommets()
+    geo.poser(m, ph, coins)
+    apres = m.prismes[1].sommets()
+    assert np.linalg.norm(apres[v] - S[v]) < 0.01, (apres[v], S[v])
+    oppose = int(np.argmin(S @ [1.0, -1.0, 1.0]))
+    assert np.linalg.norm(apres[oppose] - avant[oppose]) < 1e-6
+    # murs de biais dans le repère : la direction est retrouvée d'après les coins pointés
+    vm, m = (geo.Modele(geo.Prisme("Salle", SALLE, 0, 3, salle=True), [geo.Prisme(n, c, b, h)]) for _ in range(2))
+    for x, a in ((vm, 10), (m, 10)):
+        x.tourner([0, 1], math.radians(a))
+    m.tourner([1], math.radians(1))
+    S = vm.prismes[1].sommets()
+    vues = [("Scene", [(c.name, *ph.projeter(ph.indice(c.name), S[v][None])[0][0]) for c in cams[:3]]) for v in range(4, 8)]
+    geo.poser(m, ph, geo.rattacher(m, ph, vues))
+    assert np.abs(m.prismes[1].sommets()[4:] - S[4:]).max() < 0.01, m.prismes[1].sommets() - S
     img = {c.name: dessiner(c, vrai) for c in cams}
     ph.image = lambda q: img[ph.cams[q].name].copy()
 
