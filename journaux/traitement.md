@@ -41,7 +41,8 @@ pose en volumes simples ; notre code les cale sur les photos et le scan. Désact
 - **Sorties** dans `venue/modele_ia/` : `modele_ia.obj` (objets nommés), `lieu_complete.glb` (scan
   complété par ces surfaces), `modele_ia.json`. Le modèle détaillé d'origine n'est pas modifié.
 - **Verticale sans iPhone** : elle est affinée sur les lignes verticales des photos (angles de murs,
-  poteaux, meubles). Un dessus de table pris pour le sol penchait la salle ETH3D kicker de 2,7°.
+  poteaux, meubles). Un mauvais plan pris pour le sol penchait les salles ETH3D kicker de
+  2,7° et terrains de 10°.
 - **Correctif du repère de salle** : sans plan ni lignes utilisables, une marche ou une régie très
   texturée pouvait être prise pour un mur (salle annoncée de plusieurs mètres trop petite). Si
   plus de 5 % des photos tombent hors de la boîte, les murs sont repris au plus loin.

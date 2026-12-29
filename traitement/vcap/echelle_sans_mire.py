@@ -111,6 +111,7 @@ def verticale_photos(rec, cams, s, cfg, ransac_plane, image_dir=None):
             Z = Z1
             break
         Z = Z1
+    haut = Z
     accord = float(np.degrees(np.arccos(np.clip(np.median(ups @ Z), -1, 1))))
     P = np.array([p.xyz for p in rec.points3D.values()]) * s
     methode = "haut moyen des photos"
@@ -126,8 +127,9 @@ def verticale_photos(rec, cams, s, cfg, ransac_plane, image_dir=None):
             if inl.sum() >= max(50, 0.05 * len(bas)):
                 Z = n if n @ Z > 0 else -n
                 methode = "haut moyen des photos, puis plan du sol"
-    # un dessus de table ou de meuble pris pour le sol penche la salle de quelques degrés
-    lignes = verticale_lignes(cams, image_dir, Z) if image_dir else None
+    # un dessus de table pris pour le sol penche la salle (ETH3D kicker 2,7°, terrains 10°) : on
+    # repart du haut des photos, et du plan du sol seulement si les lignes n'y répondent pas
+    lignes = (verticale_lignes(cams, image_dir, haut) or verticale_lignes(cams, image_dir, Z)) if image_dir else None
     if lignes:
         methode = (f"{lignes[1]} lignes verticales sur {lignes[2]} photos (correction de "
                    f"{np.degrees(np.arccos(min(1.0, float(lignes[0] @ Z)))):.1f}°)")
