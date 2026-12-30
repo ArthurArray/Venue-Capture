@@ -406,7 +406,14 @@ def passes():
         pres += [((xa + 0.1, y, z + 1.45), -90, -32) for y in np.arange(17.4, 24.7, 0.9)]
     for x in np.arange(-4.5, 4.6, 1.0):
         pres.append(((x, 37.2 if abs(x) > 1.2 else 35.0, 1.6), 0, 28))
-    return dict(loin=loin, moyenne=moyenne, derriere=derriere, pres=pres)
+    # TRÈS PRÈS, bien reliée : on s'approche par étapes (4,4 m, 2,4 m, 1,3 m), pas serré, visée
+    # presque à l'horizontale pour garder le fond de la salle ; côté droit seulement (témoin : gauche)
+    approche = [((5.0, y, 1.6), -90, -4) for y in np.arange(8.0, 34.1, 1.5)]
+    approche += [((7.0, y, 1.5), -90, -8) for y in np.arange(8.0, 34.1, 0.8)]
+    approche += [((8.1, y, 1.4), -90, -12) for y in np.arange(8.0, 34.1, 0.5)]
+    for xa, z in ((10.3, 0.35), (12.4, 1.4)):
+        approche += [((xa, y, z + 1.6), -90, -12) for y in np.arange(17.4, 24.7, 0.45)]
+    return dict(loin=loin, moyenne=moyenne, derriere=derriere, pres=pres, approche=approche)
 
 
 def points_vus(cams, n=400_000):
