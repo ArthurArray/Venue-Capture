@@ -12,6 +12,7 @@ seules les positions sont ajustées.
 """
 import math
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
@@ -19,6 +20,7 @@ import numpy as np
 DOUTE_M = 0.07      # erreur attendue de la position proposée par l'IA
 DERIVE_PCT = 50      # en dessous, le déplacement d'une face non mesurée n'est pas cru
 PHOTO_PX = 1600      # grand côté des photos utilisées ici
+CARREAUX_MAX = 1_500_000  # carreaux du modèle de l'IA dont on cherche s'ils sont vus par une photo
 ANCRE_M = 0.012     # une face tenue par des coins pointés ne s'en éloigne pas plus que cela
 POINTAGE_PX = 2.0   # précision d'un pointage à la main
 RATTACHE_PX = 60    # un coin pointé appartient au sommet du modèle qui tombe à moins de cela
@@ -783,6 +785,9 @@ def surface_vue(modele, photos, pas=0.04):
     """Surface du modèle vue par au moins une photo, en carreaux : (V, F, objet de chaque face).
     Les faces cachées (dessous d'une marche, mur derrière un gradin) n'y sont pas."""
     T, ob, _ = modele.triangles(detail=True)
+    # arène : carreaux un peu plus grands, sinon dix millions de carreaux et des heures de calcul
+    aire = float(np.linalg.norm(np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]), axis=1).sum() / 2)
+    pas = max(pas, math.sqrt(2 * aire / CARREAUX_MAX))
     V, F, O = [], [], []
     base = 0
     pile = list(zip(T, ob))
@@ -810,14 +815,19 @@ def surface_vue(modele, photos, pas=0.04):
     n = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
     n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
     vu = np.zeros(len(F), bool)
-    for q, cam in enumerate(photos.cams):
+
+    def voir(q):
+        cam = photos.cams[q]
         i = np.nonzero(~vu)[0]
         i = i[np.sum((photos.C[q] - c[i]) * n[i], axis=1) > 0.01]
         if not len(i):
-            continue
+            return
         uv, z = photos.projeter(q, c[i])
         i = i[(z > 0.1) & (uv[:, 0] >= 0) & (uv[:, 1] >= 0) & (uv[:, 0] < cam.w) & (uv[:, 1] < cam.h)]
         vu[i[~caches_par_objet(np.repeat(photos.C[q][None], len(i), 0), c[i], T, ob, 0.01)]] = True
+    # l'ordre des photos ne change rien au résultat : une surface vue une fois le reste
+    with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as ex:
+        list(ex.map(voir, range(len(photos.cams))))
     return V, F[vu], O[vu]
 
 

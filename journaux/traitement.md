@@ -41,10 +41,14 @@ photos d'origine et LiDAR pour l'IA, salle d'essai façon Espace 3000.
 - Tests : `tests/nettoyage_test.py`, `tests/ia_test.py`. Salle d'essai : `tests/synth_arene.py`
   (terrain 28 × 15 m, tribunes sur deux niveaux, charpente bois, paniers, mur LED, barrières
   grillagées ; dimensions supposées, ce n'est pas un relevé de l'Espace 3000).
-- Calage plus rapide sur les grands lieux ; un volume très mince ne bloque plus la reprise du modèle.
+- Calage et remplissage des trous plus rapides sur les grands lieux (carreaux limités à 1,5 million, photos
+  traitées en parallèle) ; un volume très mince ne bloque plus la reprise du modèle.
 - ETH3D (mêmes scans et mêmes volumes, IA jouée par Claude), F 2 cm avant puis après : office 36,2 →
   47,0, kicker 37,2 → 44,0, terrains 23,0 → 29,5. F 5 cm : 81,5 → 81,4, 71,5 → 74,6, 58,3 → 58,4.
   Nettoyage seul, part du scan juste à 5 cm : 73,5 → 76,7, 81,9 → 84,2 et 87,3 → 88,7 %.
+- Arène d'essai (161 photos sur 170, IA jouée par Claude, salle connue de lui : pas à l'aveugle), F 5 cm :
+  scan 79,1, complété par l'IA 84,5 ; avec LiDAR simulé 79,2 puis 85,0. Barrières grillagées et bras de
+  paniers absents du modèle.
 - Limites : les surfaces lointaines posées par l'IA restent moins justes que le scan (terrains) ;
   charpente courbe ou en pente, grillages et sièges ne sont pas dessinés par l'IA.
 
