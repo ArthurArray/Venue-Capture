@@ -7,17 +7,46 @@ bureau dans `traitement/venuecapture/packaging_info.py` (`APP_VERSION`)
 
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
-| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.19.0 (« AI enhance » facultatif : volumes propres posés par une IA ; 0.18.0 = moteurs RealityScan, ACMMP et combiné au choix, banc des moteurs sur PC ; 0.17.0 = maillage OpenMVS (Poisson en secours), murs unis complétés par les plans ARKit ; 0.16.0 = vidéo de drone jointe au scan de l'iPhone, GoPro fisheye redressée ; 0.15.0 = stéréo sur murs peu texturés, ETH3D ; 0.14.0 = photos en vrac, vidéos, échelle sans mire, banc de mesure ; 0.13.0 = bilan des pièces et passages ; 0.12.0 = sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
+| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.20.0 (points faux retirés du scan, « AI enhance » limité aux trous, étagères détaillées, LiDAR pour l'IA ; 0.19.0 = « AI enhance » facultatif : volumes propres posés par une IA ; 0.18.0 = moteurs RealityScan, ACMMP et combiné au choix, banc des moteurs sur PC ; 0.17.0 = maillage OpenMVS (Poisson en secours), murs unis complétés par les plans ARKit ; 0.16.0 = vidéo de drone jointe au scan de l'iPhone, GoPro fisheye redressée ; 0.15.0 = stéréo sur murs peu texturés, ETH3D ; 0.14.0 = photos en vrac, vidéos, échelle sans mire, banc de mesure ; 0.13.0 = bilan des pièces et passages ; 0.12.0 = sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
 | Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, plan_lignes.json, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M2 rév. A (8 mires : n° 1-6 A3 carré 50 mm, n° 7-8 A4 carré 35 mm) | moteur ≥ 0.8.2 ; n° 1-2 = mires A3 de M1 rév. A ; M1 A4 retirée |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.18.0 | embarque le moteur vcap 0.19.0 ; case « AI enhance » (Claude Code installé et connecté sur le poste) ; moteur RealityScan si installé et ACMMP embarqué (Windows, carte NVIDIA) ; vidéos drone jointes au scan ; retour vidéo du drone en direct (DJI Fly en RTMP, ffmpeg embarqué) ; cote connue pointée sur une photo ; aperçu en direct (app iPhone ≥ 0.12.0, couverture vérifiée avec l'app ≥ 0.15.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.19.0 | embarque le moteur vcap 0.20.0 ; case « AI enhance » (Claude Code installé et connecté sur le poste) ; moteur RealityScan si installé et ACMMP embarqué (Windows, carte NVIDIA) ; vidéos drone jointes au scan ; retour vidéo du drone en direct (DJI Fly en RTMP, ffmpeg embarqué) ; cote connue pointée sur une photo ; aperçu en direct (app iPhone ≥ 0.12.0, couverture vérifiée avec l'app ≥ 0.15.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
 
 Règle : toute modification du code du traitement (`traitement/vcap/`, `traitement/venuecapture/`,
 `traitement/packaging/`, `requirements*.txt`) monte la version de l'application bureau, et celle
 du moteur si `traitement/vcap/` change ; ajouter ici, en haut, un titre qui cite les nouveaux
 numéros, par ex. `## bureau 0.6.5 · vcap 0.8.5 — <date>`. La CI refuse sinon (voir CLAUDE.md).
 Mettre à jour le tableau ci-dessus si une compatibilité change.
+
+## bureau 0.19.0 · vcap 0.20.0 — 2026-12-30
+
+Demandes d'Arthur : enlever les points faux, garder le scan là où il est bon, étagères détaillées,
+photos d'origine et LiDAR pour l'IA, salle d'essai façon Espace 3000.
+- **Points faux retirés du modèle détaillé** (`vcap/nettoyage.py`, `points_faux`) : chaque face est
+  confrontée à la profondeur vue par toutes les photos. Partent celles à travers lesquelles les
+  photos voient, celles que rien ne confirme loin de tout point mesuré, et les petits morceaux
+  isolés que presque rien ne confirme. `points_faux = false` rend l'ancien résultat.
+- **« AI enhance » ne remplit que les trous** (`fusionner`) : le scan reste tel quel partout où les
+  photos le confirment ; les surfaces de l'IA sont d'abord ramenées sur le scan voisin.
+- **Étagères** (`vcap/ia_etagere.py`, outil `detailler`) : l'IA pointe tablettes, montants et rangées
+  sur une photo ; le code les recale à quelques millimètres près et compte les photos qui les
+  confirment. Moins de deux photos : « deviné ». Avant, un rayonnage devenait un bloc plein.
+- **Photos d'origine** : les zooms de l'IA sont pris dans la photo en pleine résolution.
+- **LiDAR, s'il y en a** : ses points servent au tri des points faux et au calage des volumes de
+  l'IA. Rien ne change pour un scan en photos seules.
+- **Correctif des lieux complexes** : dans une arène, des sièges et barrières identiques créaient de
+  faux points très loin (salle annoncée de 608 m, puis arrêt faute de mémoire). Les dimensions
+  viennent maintenant des points vus par au moins trois photos.
+- Tests : `tests/nettoyage_test.py`, `tests/ia_test.py`. Salle d'essai : `tests/synth_arene.py`
+  (terrain 28 × 15 m, tribunes sur deux niveaux, charpente bois, paniers, mur LED, barrières
+  grillagées ; dimensions supposées, ce n'est pas un relevé de l'Espace 3000).
+- Calage plus rapide sur les grands lieux ; un volume très mince ne bloque plus la reprise du modèle.
+- ETH3D (mêmes scans et mêmes volumes, IA jouée par Claude), F 2 cm avant puis après : office 36,2 →
+  47,0, kicker 37,2 → 44,0, terrains 23,0 → 29,5. F 5 cm : 81,5 → 81,4, 71,5 → 74,6, 58,3 → 58,4.
+  Nettoyage seul, part du scan juste à 5 cm : 73,5 → 76,7, 81,9 → 84,2 et 87,3 → 88,7 %.
+- Limites : les surfaces lointaines posées par l'IA restent moins justes que le scan (terrains) ;
+  charpente courbe ou en pente, grillages et sièges ne sont pas dessinés par l'IA.
 
 ## bureau 0.18.0 · vcap 0.19.0 — 2026-12-29
 

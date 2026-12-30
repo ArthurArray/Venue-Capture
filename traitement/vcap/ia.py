@@ -31,7 +31,9 @@ import zipfile
 import cv2
 import numpy as np
 
+from . import ia_etagere as etg
 from . import ia_geometrie as geo
+from . import nettoyage
 
 CATEGORIES = ("gradins", "plateformes", "accroches", "volumes")
 TEINTES = {"mesuré": (70, 160, 60), "estimé": (30, 140, 240), "deviné": (50, 50, 210)}   # BVR
@@ -58,13 +60,16 @@ rencontrent, même si leur position seule est imprécise : si une face part au m
 renvoie le volume.
 4. Contrôle avec `comparer` sur des photos variées : trait vert = arête confirmée, rouge = non confirmée. Cherche \
 aussi ce qui manque. Corrige, puis recommence tant qu'il reste une erreur visible.
-5. Appelle `terminer`.
+5. Une étagère ouverte n'est pas un bloc plein : une fois son volume bien calé, agrandis sa façade et donne ses \
+tablettes, ses montants et ses rangées de livres avec `detailler`, un volume par meuble.
+6. Appelle `terminer`.
 
 N'invente rien : un volume que tu supposes sans bien le voir porte `suppose: true`. Regroupe les appels et ne \
 redemande pas une photo déjà vue : chaque image a un coût."""
 
 _XY = dict(type="array", items=dict(type="number"), minItems=2, maxItems=2)
 _CONTOUR = dict(type="array", items=_XY, minItems=3, description="points [x, y] en mètres, vus de dessus, dans l'ordre")
+_PX = dict(type="array", items=dict(type="number"), minItems=2, maxItems=2)
 OUTILS = [
     dict(name="planche", description="Planche de petites photos avec leur nom, leur position et leur direction.",
          inputSchema=dict(type="object", required=["photos"], additionalProperties=False, properties=dict(
@@ -96,6 +101,21 @@ OUTILS = [
                                  contour=_CONTOUR, bas=dict(type="number"), haut=dict(type="number"),
                                  suppose=dict(type="boolean", description="vrai si tu ne le vois pas bien")))),
              retirer=dict(type="array", items=dict(type="string"))))),
+    dict(name="detailler", description="Étagère ou rayonnage ouvert : remplace le bloc plein d'un volume déjà posé par ses "
+                                       "montants, ses tablettes et leur contenu. Pointe-les sur la façade, en pixels "
+                                       "d'UNE photo agrandie ; le code corrige et vérifie sur les autres photos.",
+         inputSchema=dict(type="object", required=["volume", "photo", "tablettes"], additionalProperties=False,
+                          properties=dict(
+             volume=dict(type="string"), photo=dict(type="string"),
+             tablettes=dict(type="array", items=_PX, minItems=1, maxItems=20,
+                            description="un point [x, y] sur la tranche de chaque tablette, au milieu de sa travée ; ni le dessus ni le "
+                                        "bas du meuble ; une tablette par travée"),
+             montants=dict(type="array", items=_PX, maxItems=20,
+                           description="un point au milieu de chaque montant intermédiaire, sans les deux côtés"),
+             rangees=dict(type="array", maxItems=60, description="blocs de livres ou de boîtes posés sur une tablette",
+                          items=dict(type="object", required=["bas_gauche", "haut_droite"], additionalProperties=False,
+                                     properties=dict(bas_gauche=_PX, haut_droite=_PX))),
+             epaisseur=dict(type="number", description="épaisseur des planches en mètres (0.025 par défaut)")))),
     dict(name="comparer", description="Le modèle dessiné sur 1 à 4 photos : arêtes confirmées en vert, les autres en "
                                       "rouge.",
          inputSchema=dict(type="object", required=["photos"], additionalProperties=False, properties=dict(
@@ -194,6 +214,10 @@ class Session:
         self.V, self.F = _maillage(paquet, self.man)
         P, N, _, _ = echantillonner(self.V, self.F, 400, 300_000, np.random.default_rng(0))
         self.scan = (P, N)
+        # mode LiDAR : ces mesures placent aussi les volumes, là où la photogrammétrie n'a rien vu
+        self.lidar = nettoyage.points_lidar(travail, self.photos.frame)
+        if len(self.lidar[0]):
+            self.scan = (np.r_[P, self.lidar[0]], np.r_[N, self.lidar[1]])
         self.etat = dict(salle=None, volumes={}, fini=None, appels=0, images=0)
         self._modele = self._bilan = None
 
@@ -220,6 +244,8 @@ class Session:
                                       [geo.Prisme(v["nom"], v["contour"], v["bas"], v["haut"], v["categorie"],
                                                   suppose=v.get("suppose", False))
                                        for v in self.etat["volumes"].values()])
+            for p, v in zip(self._modele.prismes[1:], self.etat["volumes"].values()):
+                p.etagere = v.get("etagere")
         return self._modele
 
     def bilan(self):
@@ -244,7 +270,9 @@ class Session:
         c = self.photos.cams[0]
         out = [f"Salle d'après le scan : largeur {r['width']:.2f} m (X de {-r['width'] / 2:.2f} à {r['width'] / 2:.2f}), "
                f"profondeur {r['depth']:.2f} m, hauteur {r['height']:.2f} m (à confirmer). "
-               f"{len(self.photos.cams)} photos de {c.w} × {c.h} px, en voici {len(pris)}. Toutes les photos :\n"
+               + ("Le LiDAR de l'iPhone complète le scan : les murs, le sol et le plafond proches s'y calent seuls. "
+                  if len(self.lidar[0]) else "")
+               + f"{len(self.photos.cams)} photos de {c.w} × {c.h} px, en voici {len(pris)}. Toutes les photos :\n"
                + " ".join(self._etiquette(q) for q in range(len(self.photos.cams)))]
         noms = [os.path.splitext(self.photos.cams[q].name)[0] for q in pris]
         for a in range(0, len(noms), 12):
@@ -292,14 +320,19 @@ class Session:
                 np.vstack([np.hstack(cases[a:a + k]) for a in range(0, len(cases), k)])]
 
     def o_photo(self, photo, zone=None):
-        im = self.photos.image(self.photos.indice(photo))
-        h, w = im.shape[:2]
+        q = self.photos.indice(photo)
+        h, w = self.photos.cams[q].h, self.photos.cams[q].w
         x0, y0, x1, y1 = (0, 0, w, h) if zone is None else [int(round(float(v))) for v in zone]
         x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
         if x1 - x0 < 20 or y1 - y0 < 20:
             raise ValueError("zone trop petite ou hors de la photo")
         k = min(self.cfg["image_px"] / max(x1 - x0, y1 - y0), 8.0)
-        im = cv2.resize(im[y0:y1, x0:x1], None, fx=k, fy=k, interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_CUBIC)
+        # agrandissement pris dans la photo d'origine : tous ses détails, pas ceux de la copie réduite
+        im = self.photos.originale(q)
+        r = im.shape[1] / w
+        im = im[int(y0 * r):int(np.ceil(y1 * r)), int(x0 * r):int(np.ceil(x1 * r))]
+        im = geo.eclaircir(cv2.resize(im, (round((x1 - x0) * k), round((y1 - y0) * k)),
+                                      interpolation=cv2.INTER_AREA if k < r else cv2.INTER_CUBIC))
         return [_regle(im, x0, y0, k)]
 
     def o_reperer(self, reperes):
@@ -328,6 +361,10 @@ class Session:
             for v in volumes or []:
                 if v["categorie"] not in CATEGORIES:
                     raise ValueError(f"catégorie inconnue : {v['categorie']}")
+                # même volume reposé un peu ailleurs : le détail de l'étagère le suit
+                vieux = self.etat["volumes"].get(v["nom"], {})
+                if vieux.get("etagere") and len(vieux["contour"]) == len(v["contour"]):
+                    v = dict(v, etagere=vieux["etagere"])
                 self.etat["volumes"][v["nom"]] = v
             if len(self.etat["volumes"]) > self.cfg["volumes_max"]:
                 raise ValueError(f"plus de {self.cfg['volumes_max']} volumes")
@@ -355,8 +392,34 @@ class Session:
                           + (" ; faces non mesurées : " + ", ".join(nm) if nm else ""))
         return ["\n".join(lignes)]
 
+    def o_detailler(self, volume, photo, tablettes, montants=(), rangees=(), epaisseur=etg.EPAISSEUR_M):
+        m = self.modele()
+        e = etg.detailler(m, self.photos, volume, photo, tablettes, montants or (), rangees or (), epaisseur)
+        p = next(p for p in m.prismes[1:] if p.nom == volume)
+        etg.reculs(p, e, self.photos.frame, nettoyage.cartes(self.travail))
+        self.etat["volumes"][volume]["etagere"] = p.etagere = e
+        n = lambda t: f"{t['photos']} photo(s)" + (" <- deviné" if t["photos"] < 2 else "")  # noqa: E731
+        return ["\n".join([f"{volume} : étagère détaillée."]
+                          + [f"- tablette à z = {t['z']:.3f} m, confirmée par {n(t)}" for t in e["tablettes"]]
+                          + [f"- montant à {t['s']:.3f} m du bord, confirmé par {n(t)}" for t in e["montants"]]
+                          + [f"- rangée de {r['s0']:.2f} à {r['s1']:.2f} m, z {r['z0']:.2f} à {r['z1']:.2f}, recul "
+                             f"{100 * r['recul']:.0f} cm {'mesuré' if r['mesure'] else 'deviné'}" for r in e["rangees"]])]
+
     def dessiner(self, q, epais=2):
         im = self.photos.image(q)
+        for p in self.modele().prismes:
+            if not p.etagere:
+                continue
+            f = etg.Facade(p, p.etagere["face"])
+            if (self.photos.C[q][:2] - f.a) @ f.n < 0.1:
+                continue
+            for _, c, z0, z1, dv in etg.pieces(p, p.etagere):
+                A = np.array([[*c[0], z0], [*c[1], z0], [*c[1], z1], [*c[0], z1]])      # cadre avant de la pièce
+                X = np.concatenate([A[a] + np.linspace(0, 1, 8)[:, None] * (A[(a + 1) % 4] - A[a]) for a in range(4)])
+                uv, z = self.photos.projeter(q, X)
+                if (z > 0.1).all():
+                    cv2.polylines(im, [np.round(uv * 8).astype(np.int32)], True, (40, 160, 255) if dv else (255, 200, 40), 1,
+                                  cv2.LINE_AA, 3)
         for qq, k, e, f0, f1, ok in self.bilan()["_troncons"]:
             if qq != q:
                 continue
@@ -514,6 +577,9 @@ def finir(session, conso, cfg):
         n = 1
         for p, o in zip(m.prismes, b["objets"]):
             V, (F, _) = p.sommets(), p.faces()
+            if p.etagere:
+                T = etg.maille(p, p.etagere)[0]
+                V, F = T.reshape(-1, 3), np.arange(3 * len(T)).reshape(-1, 3)
             f.write(f"o {_nom_obj(p.nom)}\nusemtl {o['etat']}\n")
             f.writelines("v %.4f %.4f %.4f\n" % tuple(v) for v in V)
             f.writelines("f %d %d %d\n" % tuple(t + n) for t in F)
@@ -521,8 +587,11 @@ def finir(session, conso, cfg):
     with open(os.path.join(d, "modele_ia.mtl"), "w", encoding="utf-8") as f:
         for e, (bl, ve, ro) in TEINTES.items():
             f.write(f"newmtl {e}\nKd {ro / 255:.3f} {ve / 255:.3f} {bl / 255:.3f}\n\n")
-    Vm, Fm, _ = geo.surface_vue(m, session.photos)
-    V, F, ia, q = geo.fusionner(session.V, session.F, Vm, Fm, m)
+    Vm, Fm, O = geo.surface_vue(m, session.photos)
+    oui, non, n_cartes = nettoyage.voix(session.V[session.F].mean(1), session.photos.frame, nettoyage.cartes(session.travail))
+    if not n_cartes:             # profondeurs absentes du dossier de travail : le scan est cru partout
+        oui = non = None
+    V, F, ia, q = geo.fusionner(session.V, session.F, Vm, Fm, O, m, oui, non, session.lidar)
     coul = np.where(ia[:, None], [235, 235, 230, 255], [120, 150, 190, 255]).astype(np.uint8)
     G = trimesh.Trimesh(np.c_[V[:, 0], V[:, 2], -V[:, 1]], F, face_colors=coul, process=False)
     G.export(os.path.join(d, "lieu_complete.glb"))

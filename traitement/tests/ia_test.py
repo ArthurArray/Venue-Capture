@@ -33,8 +33,8 @@ def camera(nom, C, vers):
     return c
 
 
-def dessiner(c, modele):
-    """Couleur unie par face : lancer de rayons."""
+def dessiner(c, modele, g=None):
+    """Couleur unie par face (g : gris par 7 x objet + face) : lancer de rayons."""
     T, ob, fa = modele.triangles()
     u, v = np.meshgrid(np.arange(L), np.arange(H))
     d = np.stack([(u - c.cx + 0.5) / F, (v - c.cy + 0.5) / F, np.ones_like(u, float)], -1).reshape(-1, 3) @ c.R
@@ -48,7 +48,7 @@ def dessiner(c, modele):
         for i in range(3):
             ok &= np.cross(t[(i + 1) % 3] - t[i], X - t[i]) @ n >= -1e-9
         best[ok], idf[ok] = s[ok], 7 * o + f
-    g = 60 + (np.arange(100) * 47) % 170
+    g = 60 + (np.arange(100) * 47) % 170 if g is None else g
     return cv2.GaussianBlur(np.repeat(g[idf].reshape(H, L, 1), 3, 2).astype(np.uint8), (0, 0), 0.7)
 
 
@@ -132,11 +132,14 @@ def main():
     dessous = (np.abs(c[:, 2] - m.prismes[0].bas) < 1e-6) & geo.cv2_dans(c[:, :2], m.prismes[1].coins(), 0.05)
     assert not dessous.any() and len(T) > 1000
 
+    # zoom pris dans la photo d'origine, ici dessinée
+    ph.originale = lambda q: np.repeat(ph.gris(q)[..., None], 3, 2)
+
     # serveur d'outils : protocole, outil inconnu, erreur d'argument
     class S(ia.Session):
         def __init__(self, *a):
             self.cfg = dict(image_px=600, photos_debut=4, volumes_max=5)
-            self.photos, self.scan = ph, None
+            self.photos, self.scan, self.lidar = ph, None, (np.zeros((0, 3)), np.zeros((0, 3)))
             self.man = dict(room=dict(width=6, depth=7, height=3))
             self.etat = dict(salle=None, volumes={}, fini=None, appels=0, images=0)
             self._modele = self._bilan = None

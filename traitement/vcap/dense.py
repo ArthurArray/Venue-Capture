@@ -31,6 +31,7 @@ import numpy as np
 import pycolmap
 
 from . import avancement as av
+from . import nettoyage
 
 
 def _log(*a):
@@ -2007,6 +2008,14 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
             engine = "colmap" if colmap_cuda(cfg) else "integre"
             stats.update(moteur=engine, openmvs_echec=str(e).splitlines()[0][:200])
             _log(f"OpenMVS en échec ({stats['openmvs_echec']}) : secours par le moteur {engine} et Poisson")
+    # profondeurs gardées pour repérer les points faux et pour AI enhance (nettoyage.py)
+    shutil.rmtree(os.path.join(work, "profondeurs"), ignore_errors=True)
+    if md["lidar"]:
+        for e in cap.get("images", []):
+            e["_depth_rel"] = depth_relative_pose(e)
+        ld = lidar_depths(cap, src_dir, orig_cams, pcams, s, md)
+        nettoyage.enregistrer(work, {n: d for n, (_, d) in ld.items()}, {n: c for n, (c, _) in ld.items()}, lidar=True)
+        del ld
     comb = None
     if engine == "combine":
         comb, st = nuages_combines(cfg, md, dense_dir, urec, pcams, mask_dir, s)
@@ -2072,10 +2081,9 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
             conf = getattr(integrated_depths, "accords", None) if md.get("paires_concordantes_confirment") else None
             n_st = fuse(maps, small, src, md, acc, confirmes=conf)
             stats["points_stereo"] = n_st
+            nettoyage.enregistrer(work, maps, small)
             del maps
         if md["lidar"]:
-            for e in cap.get("images", []):
-                e["_depth_rel"] = depth_relative_pose(e)
             ld = lidar_depths(cap, src_dir, orig_cams, small, s, md)
             if ld:
                 lidar_used = len(ld)
@@ -2169,6 +2177,15 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
         stats["rognage_points_pct"] = round(100 * (n0 - len(F)) / max(n0, 1), 1)
         _log(f"maillage : {stats['rognage_points_pct']} % des faces retirées, à plus de {rg * 100:.0f} cm "
              "des points denses et hors des plans")
+    if md.get("points_faux") and len(F):
+        # points faux : morceaux volants et surfaces à travers lesquelles d'autres photos voient (vcap 0.20.0)
+        oui, non, n_c = nettoyage.voix(V[F].mean(1), frame, nettoyage.cartes(work))
+        if n_c >= 3:
+            faux = nettoyage.faces_fausses(V, F, oui, non, frame.to_room(P_dense) if P_dense is not None else None, md)
+            a = nettoyage.aires(V, F)
+            stats["points_faux_m2"] = round(float(a[faux].sum()), 2)
+            _log(f"points faux : {stats['points_faux_m2']:.2f} m² retirés ({100 * a[faux].sum() / max(a.sum(), 1e-9):.1f} %)")
+            V, F = clean_mesh(V, F[~faux], V.min(0) - 1, V.max(0) + 1, 0.0)
     # trous des grands plans entourés de surface mesurée (murs blancs) : comblés à plat (vcap 0.15.0)
     if md.get("combler_plans") and md["redresser_plans"] and P_dense is not None and planes and boite_sure:
         Pr = frame.to_room(P_dense[:: max(1, len(P_dense) // 2_000_000)])

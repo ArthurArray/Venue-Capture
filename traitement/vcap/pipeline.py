@@ -684,6 +684,12 @@ def _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method, complexe=
     """
     g = cfg["geometrie"]
     P = np.array([p.xyz for p in rec.points3D.values()]) * s
+    if complexe:
+        # sièges, bardage et barrières se répètent : deux photos seules s'accordent sur un faux point,
+        # parfois à des centaines de mètres (salle de 600 m) ; trois photos ne s'y trompent guère
+        n3 = np.array([len({e.image_id for e in p.track.elements}) >= 3 for p in rec.points3D.values()])
+        if n3.sum() >= max(500, 0.3 * len(P)):
+            P = P[n3]
     segs = segment_planes(P, Z, g["tolerance_plan_m"], g["iterations_ransac"], g["points_min_plan"],
                           max_planes=g.get("plans_max_segmentation", 20))
     hz = [x for x in segs if x[3]]

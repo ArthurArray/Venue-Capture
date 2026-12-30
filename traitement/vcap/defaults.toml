@@ -344,6 +344,12 @@ boite_points_min_pct = 95.0
 # Faces dont un sommet est à plus de rognage_points_m des points denses retirées (surfaces
 # inventées par Poisson) ; 0 = jamais.
 rognage_points_m = 0.03
+# Points faux retirés : surfaces que plusieurs photos traversent (elles voient plus loin), surfaces
+# à plus de points_faux_loin_m du nuage dense que rien ne confirme, et morceaux isolés de moins de
+# points_faux_morceau_m2 que presque aucune photo ne confirme.
+points_faux = true
+points_faux_loin_m = 0.25
+points_faux_morceau_m2 = 0.1
 # Plans redressés : murs, sol, marches, faces de scène rendus parfaitement plans et nets.
 redresser_plans = true
 plans_max = 30

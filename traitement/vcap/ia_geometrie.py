@@ -47,10 +47,11 @@ class Prisme:
         if _aire(P) < 0:
             P = P[::-1]
         self.nom, self.categorie, self.salle, self.suppose = nom, categorie, salle, bool(suppose)
+        self.etagere = None      # détail d'une étagère (ia_etagere) : remplace le bloc plein
         self.bas, self.haut = float(bas), float(haut)
         T = np.roll(P, -1, axis=0) - P
-        if np.linalg.norm(T, axis=1).min() < 0.01:
-            raise ValueError(f"{nom} : côté de moins de 1 cm")
+        if np.linalg.norm(T, axis=1).min() < 0.012:
+            raise ValueError(f"{nom} : côté de moins de 1,2 cm")
         a = np.degrees(np.arctan2(T[:, 1], T[:, 0]))
         droit = np.round(a / 90) * 90
         # presque droit : remis droit, sauf si le côté est assez long pour que le biais soit réel
@@ -110,7 +111,7 @@ class Prisme:
         P, T0 = self.coins(), None
         T = np.roll(P, -1, axis=0) - P
         T0 = np.c_[-self.n[:, 1], self.n[:, 0]]
-        return self.haut - self.bas > 0.01 and bool((np.sum(T * T0, axis=1) > 0.005).all())
+        return self.haut - self.bas > 0.0122 and bool((np.sum(T * T0, axis=1) > 0.0122).all())   # reste relisible par __init__
 
     def json(self):
         return dict(nom=self.nom, categorie=self.categorie, contour=self.coins().round(4).tolist(),
@@ -182,9 +183,17 @@ class Modele:
             p.c = p.c + (n - p.n) @ g
             p.n = n
 
-    def triangles(self):
+    def triangles(self, detail=False):
+        """Triangles, objet et face de chacun. detail : étagères ouvertes au lieu de blocs pleins."""
         T, ob, fa = [], [], []
         for k, p in enumerate(self.prismes):
+            if detail and p.etagere:
+                from .ia_etagere import maille
+                t = maille(p, p.etagere)[0]
+                T.append(t)
+                ob += [k] * len(t)
+                fa += [0] * len(t)
+                continue
             F, q = p.faces()
             T.append(p.sommets()[F])
             ob += [k] * len(F)
@@ -213,9 +222,29 @@ def caches(C, P, T, marge=0.02):
     return out
 
 
+def caches_par_objet(C, P, T, ob, marge=0.02):
+    """Comme caches(), objet par objet : seuls comptent les rayons qui traversent sa boîte."""
+    out = np.zeros(len(P), bool)
+    d = P - C
+    d = np.where(np.abs(d) < 1e-9, 1e-9, d)
+    for k in np.unique(ob):
+        t = T[ob == k]
+        lo, hi = t.reshape(-1, 3).min(0) - 1e-3, t.reshape(-1, 3).max(0) + 1e-3
+        i = np.flatnonzero(~out)
+        a, b = (lo - C[i]) / d[i], (hi - C[i]) / d[i]
+        i = i[np.maximum(np.minimum(a, b).max(1), 0) <= np.minimum(np.maximum(a, b).min(1), 1)]
+        if len(i):
+            out[i] = caches(C[i], P[i], t, marge)
+    return out
+
+
 def eclaircir(im):
     """Relève les zones sombres (salle peu éclairée) : sans cela, les angles de murs s'y perdent."""
-    fond = cv2.GaussianBlur(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY).astype(np.float32), (0, 0), max(im.shape) / 25)
+    # flou très large : calculé sur une copie 8 fois plus petite, même résultat bien plus vite
+    h, w = im.shape[:2]
+    g = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    g = cv2.resize(g, (max(1, w // 8), max(1, h // 8)), interpolation=cv2.INTER_AREA)
+    fond = cv2.resize(cv2.GaussianBlur(g, (0, 0), max(h, w) / 25 / 8), (w, h), interpolation=cv2.INTER_LINEAR)
     gain = np.clip(115.0 / (fond + 1.0), 1.0, 4.0)
     return np.clip(im * gain[..., None], 0, 255).astype(np.uint8)
 
@@ -241,11 +270,15 @@ class Photos:
             raise ValueError(f"photo inconnue : {nom}")
         return q
 
-    def image(self, q):
+    def originale(self, q):
         im = cv2.imread(os.path.join(self.dir, self.cams[q].name), cv2.IMREAD_COLOR)
         if im is None:
             raise ValueError(f"photo illisible : {self.cams[q].name}")
+        return im
+
+    def image(self, q):
         c = self.cams[q]
+        im = self.originale(q)
         return eclaircir(im if im.shape[1] <= c.w else cv2.resize(im, (c.w, c.h), interpolation=cv2.INTER_AREA))
 
     def gris(self, q):
@@ -749,7 +782,7 @@ def bilan(modele, photos, scan=None, x0=None, coins=()):
 def surface_vue(modele, photos, pas=0.04):
     """Surface du modèle vue par au moins une photo, en carreaux : (V, F, objet de chaque face).
     Les faces cachées (dessous d'une marche, mur derrière un gradin) n'y sont pas."""
-    T, ob, _ = modele.triangles()
+    T, ob, _ = modele.triangles(detail=True)
     V, F, O = [], [], []
     base = 0
     pile = list(zip(T, ob))
@@ -784,36 +817,120 @@ def surface_vue(modele, photos, pas=0.04):
             continue
         uv, z = photos.projeter(q, c[i])
         i = i[(z > 0.1) & (uv[:, 0] >= 0) & (uv[:, 1] >= 0) & (uv[:, 0] < cam.w) & (uv[:, 1] < cam.h)]
-        vu[i[~caches(np.repeat(photos.C[q][None], len(i), 0), c[i], T, 0.01)]] = True
+        vu[i[~caches_par_objet(np.repeat(photos.C[q][None], len(i), 0), c[i], T, ob, 0.01)]] = True
     return V, F[vu], O[vu]
 
 
-def fusionner(V, F, Vm, Fm, modele, tol=0.06):
-    """Modèle détaillé complété : la surface propre remplace le scan là où ils décrivent la même
-    chose, bouche ses trous, et les morceaux scannés hors de la salle disparaissent. Le reste du
-    scan (objets que l'IA n'a pas dessinés) est gardé tel quel."""
+def _normales(V, F):
+    n = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+    a = np.linalg.norm(n, axis=1)
+    return n / np.maximum(a, 1e-12)[:, None], a / 2
+
+
+def rapprocher(Vm, Fm, O, P, N, portee=0.12, rayon=1.0):
+    """Décale chaque face du modèle de l'IA vers la surface sûre voisine : dans un même plan,
+    l'écart relevé là où le scan existe vaut aussi à côté, de moins en moins jusqu'à `rayon` m."""
+    n = _normales(Vm, Fm)[0]
+    c = Vm[Fm].mean(1)
+    Vr = Vm.copy()
+    # un groupe par plan : même objet, même direction, même position (2 cm)
+    ng = np.round(n * 50) / 50
+    _, u = np.unique(np.c_[O, np.round(n * 50), np.round(np.sum(c * ng, axis=1) / 0.02)].astype(int), axis=0,
+                     return_inverse=True)
+    u = u.reshape(-1)
+    for k in range(u.max() + 1 if len(u) else 0):
+        t = np.flatnonzero(u == k)
+        n0 = n[t[0]]
+        lo, hi = c[t].min(0) - 0.1, c[t].max(0) + 0.1
+        h = P @ n0 - c[t[0]] @ n0
+        q = np.flatnonzero((np.abs(h) < portee) & (np.abs(N @ n0) > 0.8))
+        X = P[q] - h[q, None] * n0
+        q = q[np.all((X > lo) & (X < hi), axis=1)]
+        if len(q) < 200:
+            continue
+        # échantillon régulier sur le plan (un point par case) : le même, que le reste du modèle change ou non
+        cote = max(0.05, math.sqrt(np.prod(np.sort(np.ptp(P[q], 0))[1:]) / 2500))
+        q = q[np.unique(np.floor(P[q] / cote).astype(int), axis=0, return_index=True)[1]]
+        q = q[np.argsort(h[q])]                              # écarts croissants : médiane pondérée
+        X, e = (P[q] - h[q, None] * n0).astype(np.float32), h[q]
+        v = np.unique(Fm[t])
+        for b in range(0, len(v), 4000):
+            Y = Vm[v[b:b + 4000]].astype(np.float32)
+            D = np.maximum((Y ** 2).sum(1)[:, None] + (X ** 2).sum(1)[None] - 2 * Y @ X.T, 0)
+            w = np.cumsum((D + 0.15 ** 2) ** -1.5, axis=1)
+            j = (w < w[:, -1:] / 2).sum(1)
+            Vr[v[b:b + 4000]] += (e[j] * np.exp(-D.min(1) / rayon ** 2))[:, None] * n0
+    return Vr
+
+
+def _semer(V, F, pas=0.02, graine=0, maxi=1_500_000):
+    """Points répartis sur les faces (un par carré de `pas`), avec leur normale."""
+    n, a = _normales(V, F)
+    if not len(F) or a.sum() <= 0:
+        return np.zeros((0, 3)), np.zeros((0, 3))
+    rng = np.random.default_rng(graine)
+    f = rng.choice(len(F), int(min(max(a.sum() / pas ** 2, 100), maxi)), p=a / a.sum())
+    r = rng.random((len(f), 2))
+    r = np.where(r.sum(1, keepdims=True) > 1, 1 - r, r)
+    A, B, C = (V[F[f, i]] for i in range(3))
+    return A + r[:, :1] * (B - A) + r[:, 1:] * (C - A), n[f]
+
+
+def fusionner(V, F, Vm, Fm, O, modele, oui=None, non=None, lidar=None, portee=0.12, miette_m2=0.02):
+    """Le scan partout où il est sûr, les surfaces de l'IA seulement dans ses trous.
+
+    oui, non : photos qui confirment chaque face du scan, et qui voient à travers (nettoyage.voix) ;
+    sans elles, tout le scan est tenu pour sûr. lidar : (points, normales) mesurés par l'iPhone.
+    Une face peu sûre du scan ne reste que loin de toute surface de l'IA (objet non dessiné)."""
     from .confiance import Voisins
+    from .nettoyage import morceaux, sans_mouchetures
     s = modele.prismes[0]
-    tri = V[F]
-    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
-    c = tri.mean(1)
-    dehors = (c[:, 2] < s.bas - tol) | (c[:, 2] > s.haut + tol)
-    dehors |= ~cv2_dans(c[:, :2], s.coins(), -tol)
-    cm = Vm[Fm].mean(1)
-    vo = Voisins(cm)
-    # distance au plan du carreau propre le plus proche (carreaux de 4 cm)
-    d, i = (x[:, 0] for x in vo.query(c))
-    nm = np.cross(Vm[Fm[:, 1]] - Vm[Fm[:, 0]], Vm[Fm[:, 2]] - Vm[Fm[:, 0]])
-    nm /= np.maximum(np.linalg.norm(nm, axis=1), 1e-12)[:, None]
-    ok = (d < tol + 0.04) & (i >= 0)
-    double = np.zeros(len(F), bool)
-    double[ok] = np.abs(np.sum((c[ok] - cm[i[ok]]) * nm[i[ok]], axis=1)) < tol
-    garde = ~(dehors | double)
-    Vf = np.r_[V, Vm]
-    Ff = np.r_[F[garde], Fm + len(V)]
-    ia = np.r_[np.zeros(int(garde.sum()), bool), np.ones(len(Fm), bool)]
+    n, a = _normales(V, F)
+    c = V[F].mean(1)
+    dehors = (c[:, 2] < s.bas - 0.1) | (c[:, 2] > s.haut + 0.1)
+    dehors[~dehors] = ~cv2_dans(c[~dehors][:, :2], s.coins(), -0.1)
+    sur = ~dehors
+    if oui is not None:
+        sur &= (oui >= 2) & (non <= oui)
+    # une miette isolée ne fait pas une surface : là où l'IA en a une, elle la remplace
+    i, A = morceaux(V, F)
+    d = Voisins(Vm[Fm].mean(1)).query(c)[0][:, 0]
+    pres = d < portee
+    sur &= ~(pres & (A[i] < miette_m2))
+    # ni mouchetures sûres dans une zone à refaire, ni petits trous dans une bonne surface
+    sur &= ~(pres & ~dehors & sur & ~sans_mouchetures(V, F, sur, miette_m2))
+    sur = ~sans_mouchetures(V, F, ~sur, miette_m2) & ~dehors
+    P, N = _semer(V, F[sur])
+    if lidar is not None and len(lidar[0]):
+        P, N = np.r_[P, lidar[0]], np.r_[N, lidar[1]]
+    Vr = rapprocher(Vm, Fm, O, P, N, portee) if len(P) else Vm
+    garde = sur | ~(dehors | pres)
+    # carreau de l'IA inutile : une surface sûre passe devant ou derrière lui, à peu près parallèle
+    P, N = _semer(V, F[garde & sur], 0.015, maxi=3_000_000)
+    # deux fois l'écart moyen entre points : pas de faux trou dans le semis, ni fissure au raccord
+    r_trou = max(0.03, 2 * math.sqrt(a[garde & sur].sum() / max(len(P), 1)))
+    nm, am = _normales(Vr, Fm)
+    cm = Vr[Fm].mean(1)
+    couvert = np.zeros(len(Fm), bool)
+    if len(P):
+        vo = Voisins(P)
+        couvert[:] = True
+        proche = vo.query(cm)[0][:, 0] < portee + 0.05
+        couvert[proche] = False
+        loin = ~proche
+        for e in np.arange(-portee, portee + 1e-6, 0.04):
+            r = np.flatnonzero(~couvert)
+            if not len(r):
+                break
+            dd, ii = (x[:, 0] for x in vo.query(cm[r] + e * nm[r]))
+            couvert[r] = (dd < r_trou) & (np.abs(np.sum(N[ii] * nm[r], axis=1)) > 0.6)
+        couvert &= ~loin
+        couvert = ~sans_mouchetures(Vr, Fm, ~couvert, 0.004)      # carreaux épars sur le scan
+    Fi = Fm[~couvert]
+    Ff = np.r_[F[garde], Fi + len(V)]
+    ia = np.r_[np.zeros(int(garde.sum()), bool), np.ones(len(Fi), bool)]
     u, inv = np.unique(Ff, return_inverse=True)
-    a = np.linalg.norm(n, axis=1) / 2
-    return Vf[u], inv.reshape(-1, 3), ia, dict(scan_garde_m2=round(float(a[garde].sum()), 2),
-                                               scan_remplace_m2=round(float(a[double & ~dehors].sum()), 2),
-                                               scan_hors_salle_m2=round(float(a[dehors].sum()), 2))
+    return np.r_[V, Vr][u], inv.reshape(-1, 3), ia, dict(
+        scan_garde_m2=round(float(a[garde].sum()), 2),
+        scan_remplace_m2=round(float(a[~garde & ~dehors].sum()), 2),
+        scan_hors_salle_m2=round(float(a[dehors].sum()), 2), ia_ajoute_m2=round(float(am[~couvert].sum()), 2))
