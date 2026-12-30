@@ -11,6 +11,8 @@ reste est plausible. Les matières sont peu texturées (béton, bois clair, noir
 Écrit images/, capture.json (poses AR bruitées comme l'app), gt_mesh.obj, gt_mesh_objets.json et
 gt_points.npy (points de la vérité vus par au moins 2 photos : x, y, z). SYNTH_LIDAR=1 ajoute la
 profondeur simulée de l'iPhone (portée 5 m) ; SYNTH_RES et SYNTH_RAPIDE comme synth_venue.py.
+ARENE_PASSES=1 ajoute un scan en trois passes (loin, moyenne et derrière l'écran, très près) ;
+capture.json note la passe de chaque photo, pour essayer chaque combinaison.
 """
 import json
 import math
@@ -344,6 +346,69 @@ def prises():
     return P
 
 
+def passes():
+    """Scan en trois passes, {passe: [(position, cap, inclinaison)]}. « derriere » est la part de
+    la distance moyenne prise derrière le mur LED (sur la scène, puis en revenant par les côtés)."""
+    loin, moyenne, derriere, pres = [], [], [], []
+    mires = prises()[:6]
+    # LOIN : chaque tribune depuis le bord opposé du terrain, les bouts, puis la charpente
+    loin += mires
+    for s in (-1, 1):
+        for k, y in enumerate(np.arange(8.0, 34.1, 2.0)):
+            loin.append(((s * 8.4, y, 1.6), 90 * s, 8 if k % 2 else 24))
+    for x in np.arange(-6, 6.1, 3.0):
+        loin.append(((x, 9.5, 1.6), 0, 10))
+        loin.append(((x, 32.5, 1.6), 180, 10))
+    for a in range(0, 360, 30):
+        loin.append(((2.0 * math.cos(math.radians(a)), YC + 2.0 * math.sin(math.radians(a)), 1.7), a - 90, 35))
+    for sx in (-1, 1):
+        for y, base in ((3.0, 0), (36.5, 180)):
+            for d in (15, 40, 65):
+                loin.append(((sx * 8.6, y, 1.6), base + (sx * d if base == 0 else -sx * d), 10))
+    # DISTANCE MOYENNE (3 à 6 m) : en crabe devant chaque surface
+    for s in (-1, 1):
+        for k, y in enumerate(np.arange(8.0, 34.1, 1.5)):
+            moyenne.append(((s * 6.5, y, 1.6), -90 * s, 0 if k % 2 else 18))
+        for k, y in enumerate(np.arange(8.0, 34.1, 2.0)):          # coursive : mur, puis salle
+            moyenne.append(((s * 16.4, y, 5.0), -90 * s, 5 if k % 2 else 35))
+            moyenne.append(((s * 16.6, y, 5.0), 90 * s, -22 if k % 2 else 12))
+        for x in np.arange(9.0, 18.6, 2.3):                        # murs du fond et bouts de tribune
+            moyenne += [((s * x, 39.3, 1.6), 0, 8), ((s * x, 39.0, 1.6), 0, 34), ((s * x, 39.6, 1.6), 180, 6)]
+            moyenne.append(((s * x, 2.8, 1.6), 0, 6))
+        for y in (1.5, 3.5, 5.5, 36.5, 39.0, 41.5):                # murs de côté, aux deux bouts
+            moyenne += [((s * 15.6, y, 1.6), -90 * s, 6), ((s * 15.2, y, 1.6), -90 * s, 36)]
+        for y in (36.8, 38.8, 40.8, 42.8):                         # côtés de la scène
+            moyenne.append(((s * 10.5, y, 1.6), 90 * s, 10))
+    for k, x in enumerate(np.arange(-18, 18.1, 2.0)):              # mur d'entrée
+        moyenne += [((x, 4.6 if abs(x) > 1.6 else 3.4, 1.6), 180, 6), ((x + 0.6, 4.4 if abs(x + 0.6) > 1.6 else 3.4, 1.6), 180, 34)]
+    for x in np.arange(-6, 6.1, 1.5):                              # scène et mur LED de face
+        moyenne.append(((x, 34.2, 1.6), 0, 12))
+    # DERRIÈRE le mur LED : le mur du fond, le dos de l'écran, et le raccord par les deux côtés
+    for x in np.arange(-6.3, 6.4, 1.4):
+        derriere += [((x, 40.2, 2.7), 0, 4), ((x, 40.0, 2.7), 0, 36), ((x, 42.7, 2.7), 180, 0), ((x, 42.8, 2.7), 180, 30)]
+    for s in (-1, 1):
+        for x, y, z, c in ((8.2, 36.9, 1.6, 20), (8.2, 38.2, 1.6, 35), (8.2, 39.6, 1.6, 55), (8.0, 41.0, 1.6, 75),
+                           (6.6, 40.2, 2.7, 60), (6.6, 41.2, 2.7, 90), (6.6, 42.4, 2.7, 125), (8.2, 43.4, 1.6, 110)):
+            derriere.append(((s * x, y, z), s * c, 6))
+        derriere += [((s * x, 43.5, 1.6), s * 90, 4) for x in (6.0, 3.0)]
+    # TRÈS PRÈS (1 à 2 m) : barrières, paniers, un bloc de sièges, bas de l'écran
+    for s in (-1, 1):
+        for y in np.arange(7.8, 34.3, 1.0):
+            pres.append(((s * 8.1, y, 1.2), -90 * s, -22))
+        for z, inc in ((1.6, 22), (2.4, 8)):
+            yb = YC + s * 14.0
+            for a in range(0, 360, 30):
+                x, y = 2.1 * math.cos(math.radians(a)), yb + 2.1 * math.sin(math.radians(a))
+                if y < SCENE[1] - 0.4:
+                    pres.append(((x, y, z), a + 90, inc))
+    for k in range(4):                                             # un bloc de tribune, rang par rang
+        xa, z = 10.2 + 1.4 * k, 0.35 * (2 * k + 1)
+        pres += [((xa + 0.1, y, z + 1.45), -90, -32) for y in np.arange(17.4, 24.7, 0.9)]
+    for x in np.arange(-4.5, 4.6, 1.0):
+        pres.append(((x, 37.2 if abs(x) > 1.2 else 35.0, 1.6), 0, 28))
+    return dict(loin=loin, moyenne=moyenne, derriere=derriere, pres=pres)
+
+
 def points_vus(cams, n=400_000):
     """Points de la vérité vus par au moins 2 photos."""
     sc = bpy.context.scene
@@ -389,10 +454,12 @@ def main(out):
     sc.collection.objects.link(co)
     sc.camera = co
     sc.render.image_settings.file_format, sc.render.image_settings.quality = "JPEG", 94
-    P = prises()
+    # ARENE_PASSES=1 : trois passes en plus des tours habituels ; chaque photo porte sa passe
+    lots = dict(reference=prises(), **(passes() if os.environ.get("ARENE_PASSES") == "1" else {}))
+    P = [(nom, *p) for nom, L in lots.items() for p in L]
     seule = os.environ.get("ARENE_SEULES")
     entries, gt, cams = [], [], []
-    for i, (loc, cap, inc) in enumerate(P):
+    for i, (passe, loc, cap, inc) in enumerate(P):
         nom = f"img_{i:03d}.jpg"
         co.location = [float(v) for v in loc]
         co.rotation_euler = (math.radians(90 + inc), 0, math.radians(cap))
@@ -402,7 +469,7 @@ def main(out):
         if not os.path.exists(f) and (not seule or str(i) in seule.split(",")):
             sc.render.filepath = f
             bpy.ops.render.render(write_still=True)
-        e = dict(file=nom, role="link", gravity_cam=sv.gravity_cam(co))
+        e = dict(file=nom, role="link", passe=passe, gravity_cam=sv.gravity_cam(co))
         if os.environ.get("SYNTH_LIDAR") == "1":
             dn = nom[:-4] + "_depth.f32"
             if not os.path.exists(os.path.join(img, dn)):
