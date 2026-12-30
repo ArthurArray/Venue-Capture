@@ -218,6 +218,15 @@ struct VenueMap: View {
                 ctx.stroke(Path(ellipseIn: CGRect(x: cp.x - 3, y: cp.y - 3, width: 6, height: 6)),
                            with: .color(.cyan), lineWidth: 1.5)
             }
+            // endroits cachés derrière un obstacle (app ≥ 0.17.0)
+            for o in controller.openObstacles {
+                let side = Float(controller.store.settings.obstacles.carre_m) / cell * k
+                for p in o.points {
+                    let q = (SIMD2(p.x, p.z) / cell - lo) * k
+                    ctx.fill(Path(CGRect(x: CGFloat(q.x - side / 2), y: CGFloat(q.y - side / 2),
+                                         width: CGFloat(side), height: CGFloat(side))), with: .color(.purple.opacity(0.7)))
+                }
+            }
             if let t = controller.targetXZ {
                 let q = (t / cell - lo) * k
                 ctx.stroke(Path(ellipseIn: CGRect(x: CGFloat(q.x) - 7, y: CGFloat(q.y) - 7, width: 14, height: 14)),
@@ -387,6 +396,30 @@ struct VigilanceLine: View {
     }
 }
 
+/// Endroit caché visé (ou en cours), avec le choix « Accès impossible » (app ≥ 0.17.0).
+struct ObstacleLine: View {
+    let zone: ObstacleZone
+    let inside: Bool
+    let refuse: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "eye.slash.fill").foregroundStyle(.purple)
+            Text(inside
+                 ? "Photographiez le dos de l'objet, puis ce qu'il cachait (\(zone.photos) / \(zone.photos_voulues))"
+                 : String(format: "Endroit caché de %.0f m² : suivez la flèche", zone.surface_m2))
+                .font(.caption.weight(.semibold))
+            Spacer(minLength: 0)
+            Button("Accès impossible", action: refuse)
+                .font(.caption2)
+                .buttonStyle(.bordered)
+        }
+        .foregroundStyle(.white)
+        .padding(6)
+        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
 /// Liste des points de vigilance : ce qui posera problème au maillage, et que faire.
 /// « Y aller » fait viser la flèche (passe Compléter ou passes du lieu complexe).
 struct VigilanceSheet: View {
@@ -423,6 +456,24 @@ struct VigilanceSheet: View {
                                 }
                                 .buttonStyle(.bordered)
                             }
+                            if item.id.hasPrefix("obstacle:"), let n = Int(item.id.dropFirst(9)) {
+                                Button("Accès impossible") { controller.setObstacle(n, inaccessible: true) }
+                                    .buttonStyle(.bordered)
+                            }
+                        }
+                    }
+                }
+                let refused = store.obstacles.filter { $0.etat == "inaccessible" && $0.ar_frame == store.arFrame }
+                if !refused.isEmpty {
+                    Section("Endroits notés inaccessibles") {
+                        ForEach(refused) { o in
+                            HStack {
+                                Text(String(format: "Endroit caché de %.0f m²", o.surface_m2))
+                                Spacer()
+                                Button("Rétablir") { controller.setObstacle(o.id, inaccessible: false) }
+                                    .buttonStyle(.bordered)
+                            }
+                            .font(.footnote)
                         }
                     }
                 }

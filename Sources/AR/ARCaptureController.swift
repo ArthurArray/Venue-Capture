@@ -134,6 +134,13 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     @Published var miresFound: [Int] = []
     /// Aperçu en direct sur un ordinateur (app ≥ 0.11.0), nil s'il n'est pas activé.
     let live: LiveLink?
+    /// Endroit caché visé par la flèche (app ≥ 0.17.0), et celui où se trouve l'opérateur.
+    @Published var targetObstacle: ObstacleZone?
+    @Published var currentObstacle: ObstacleZone?
+    private let obstacleRules: ObstacleRules
+    private var obstacleBusy = false
+    private var obstaclePhotos = -1
+    private var lastObstacleTime: TimeInterval = -100
     private var flickerPrev: (profile: [Float], time: TimeInterval)?
     private var lastFlickerTime: TimeInterval = 0
     private var flickerHistory: [Bool] = []
@@ -148,6 +155,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         self.store = store
         self.settings = store.settings
         self.rules = CoverageRules(store.settings)
+        self.obstacleRules = ObstacleRules(store.settings.obstacles)
         self.autoCapture = store.settings.declenchement.auto_par_defaut
         self.venue = VenueCoverage(rules: VenueRules(store.settings))
         self.mires = MireTracker(settings: store.settings)
@@ -305,6 +313,9 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         weakLinks = []
         isolatedZones = []
         focusItemID = nil
+        targetObstacle = nil
+        currentObstacle = nil
+        obstaclePhotos = -1
         pathLength = 0
         rebuildVolumeState()
         sceneView.session.run(makeConfig(), options: [.resetTracking, .removeExistingAnchors])
@@ -708,7 +719,7 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
         }
         if pass == .completer {
             let m = settings.modele
-            guard aimGain >= m.gain_min_voxels || linkShotReady(camera) else { return false }
+            guard aimGain >= m.gain_min_voxels || linkShotReady(camera) || obstacleShotReady(camera) else { return false }
             guard let last = lastShotTransform else { return true }
             return Self.distance(last, camera.transform) >= Float(m.pas_min_m)
                 || Self.angleDeg(last, camera.transform) >= Float(m.angle_min_deg)
@@ -1310,13 +1321,17 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
             if let f = focusZone, !zoneStats.contains(where: { $0.key == f }) { focusZone = nil }
             ringRows = computeRingRows()
         }
+        refreshObstacles()
         if lastVenueTime - lastVigilanceTime > 3 || vigilanceItems.isEmpty {
             lastVigilanceTime = lastVenueTime
             vigilanceItems = computeVigilance(summary: s)
             if let f = focusItemID, !vigilanceItems.contains(where: { $0.id == f && $0.target != nil }) { focusItemID = nil }
         }
         let focusTarget = focusItemID.flatMap { f in vigilanceItems.first { $0.id == f }?.target }
-        if let p = focusTarget ?? venue.nextTarget(from: cameraPosition, cell: Float(max(0.5, m.cible_cellule_m)),
+        // endroit caché derrière un obstacle : la passe Compléter y conduit d'elle-même
+        targetObstacle = pickObstacle(focused: focusTarget != nil, redoLeft: s.redoOk < s.redoTotal)
+        let obstacleTarget = targetObstacle?.target.map { $0 + SIMD3(0, obstacleRules.eyeHeight, 0) }
+        if let p = focusTarget ?? obstacleTarget ?? venue.nextTarget(from: cameraPosition, cell: Float(max(0.5, m.cible_cellule_m)),
                                                    zone: focusZone).map({ $0.0 }),
            let cam = latestCamera {
             targetXZ = SIMD2(p.x, p.z)
@@ -1375,6 +1390,12 @@ final class ARCaptureController: NSObject, ObservableObject, ARSessionDelegate {
     var venueAdvice: String {
         let s = venueSummary
         let goal = settings.modele.objectif_pct / 100
+        if pass == .completer, let o = currentObstacle {
+            return Self.obstacleAdvice(o)
+        }
+        if let o = targetObstacle {
+            return String(format: "Aucune photo n'a bien vu un endroit de %.0f m², caché par un objet. Suivez la flèche et passez derrière : c'est ce qui complète le mieux le modèle.", o.surface_m2)
+        }
         if venueKind == .complexe, s.total >= 200, s.redoOk >= s.redoTotal, s.progress < goal,
            let a = complexAdvice(goal: goal) {
             return a
@@ -1953,6 +1974,13 @@ extension ARCaptureController {
                 detail: "Placez-vous face à la limite entre les deux zones, assez loin pour cadrer les deux à la fois, et faites quelques pas de côté. Touchez ce point : la flèche y conduit et l'app déclenche dès que les deux zones sont dans le cadre (passe Compléter).",
                 target: (a.centroid + b.centroid) / 2))
         }
+        // endroits cachés derrière un obstacle (≥ 0.17.0)
+        for o in openObstacles.prefix(4) {
+            out.append(VigilanceItem(id: "obstacle:\(o.id)", level: .important,
+                title: String(format: "Endroit caché de %.0f m² (%ld / %ld photos)", o.surface_m2, o.photos, o.photos_voulues),
+                detail: "Un objet (écran, scène, gradin) le cachait sur les photos déjà prises : le modèle y aura un trou. Touchez « Y aller » : la flèche y conduit. Sur place, photographiez le dos de l'objet, puis retournez-vous vers ce qu'il cachait, avec un pas de côté entre deux photos. Si on ne peut pas y passer, touchez « Accès impossible ».",
+                target: o.target.map { $0 + SIMD3(0, obstacleRules.eyeHeight, 0) }))
+        }
         // passages entre pièces (≥ 0.11.0)
         for st in passageStatus where !st.ok {
             let p = st.passage
@@ -2059,5 +2087,89 @@ extension ARCaptureController {
             "zones_isolees": isolatedZones.compactMap { names[$0] },
             "points": vigilanceItems.map { $0.title },
         ]
+    }
+}
+
+// MARK: Endroits cachés derrière un obstacle (app ≥ 0.17.0)
+
+extension ARCaptureController {
+    /// Endroits à photographier dans le repère courant, du plus grand au plus petit.
+    var openObstacles: [ObstacleZone] {
+        store.obstacles.filter { $0.open && $0.ar_frame == store.arFrame }.sorted { $0.surface_m2 > $1.surface_m2 }
+    }
+
+    /// Recherche des endroits cachés après de nouvelles photos. Le calcul (0,3 s mesuré sur un
+    /// ordinateur pour l'arène d'essai) se fait hors du fil principal, pour ne pas figer l'image.
+    fileprivate func refreshObstacles() {
+        let o = settings.obstacles
+        let zones = store.obstacles.filter { $0.open && $0.ar_frame == store.arFrame }
+        currentObstacle = zones.first { $0.contains(cameraPosition, reach: 2 * obstacleRules.cell) }
+        guard o.actif, !obstacleBusy, !relocalizing, let floor = venue.floorY,
+              frameCameras.count >= obstacleRules.startPhotos, frameCameras.count != obstaclePhotos,
+              lastVenueTime - lastObstacleTime > 3 else { return }
+        obstacleBusy = true
+        obstaclePhotos = frameCameras.count
+        lastObstacleTime = lastVenueTime
+        let centers = venue.voxels.filter { venue.isValid($0.value) }.map { venue.center($0.key) }
+        let cams = frameCameras, ceiling = venue.ceilingY, voxel = venue.rules.voxel
+        let frame = store.arFrame, r = obstacleRules
+        let charpente = Float(settings.lieu_complexe.charpente_epaisseur_m)
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let found = Obstacles.hidden(centers: centers, cams: cams, floorY: floor, ceilingY: ceiling,
+                                         voxel: voxel, charpente: charpente, rules: r)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.obstacleBusy = false
+                guard self.store.arFrame == frame else { return }
+                let before = Set(self.openObstacles.map(\.id))
+                self.store.obstacles = Obstacles.update(self.store.obstacles, found: found, cams: self.frameCameras,
+                                                        arFrame: frame, rules: r)
+                if let done = self.store.obstacles.first(where: { before.contains($0.id) && $0.etat == "fait" }) {
+                    self.message = String(format: "Endroit caché de %.0f m² photographié. Continuez avec la flèche.", done.surface_m2)
+                }
+            }
+        }
+    }
+
+    /// Endroit vers lequel conduire : le plus proche, en passe Compléter, sauf si l'opérateur a
+    /// choisi autre chose, si une reprise est en cours ou s'il est déjà dans un de ces endroits.
+    fileprivate func pickObstacle(focused: Bool, redoLeft: Bool) -> ObstacleZone? {
+        if let f = focusItemID, f.hasPrefix("obstacle:") {
+            return openObstacles.first { "obstacle:\($0.id)" == f }
+        }
+        guard pass == .completer, !focused, !redoLeft, focusZone == nil, currentObstacle == nil else { return nil }
+        let c = cameraPosition
+        return openObstacles.min { a, b in
+            guard let p = a.target, let q = b.target else { return a.target != nil }
+            return simd_length(p - c) < simd_length(q - c)
+        }
+    }
+
+    /// Dans un endroit caché, on photographie à chaque pas : l'app n'en connaît encore rien, elle
+    /// ne peut pas compter ce que la photo apporte.
+    fileprivate func obstacleShotReady(_ camera: ARCamera) -> Bool {
+        guard currentObstacle != nil else { return false }
+        guard let last = lastShotTransform else { return true }
+        return Self.distance(last, camera.transform) >= obstacleRules.shotStep
+            || Self.angleDeg(last, camera.transform) >= obstacleRules.shotAngleDeg
+    }
+
+    /// L'opérateur dit qu'on ne peut pas passer (ou revient sur ce choix).
+    func setObstacle(_ id: Int, inaccessible: Bool) {
+        guard let i = store.obstacles.firstIndex(where: { $0.id == id }) else { return }
+        store.obstacles[i].etat = inaccessible ? "inaccessible" : "a_faire"
+        if focusItemID == "obstacle:\(id)" { focusItemID = nil }
+        targetObstacle = nil
+        currentObstacle = nil
+        vigilanceItems.removeAll { $0.id == "obstacle:\(id)" }
+        obstaclePhotos = -1
+        store.writeJSON()
+        if inaccessible {
+            message = "Noté : accès impossible. Cet endroit restera deviné dans le modèle ; « Points de vigilance » permet d'y revenir."
+        }
+    }
+
+    static func obstacleAdvice(_ o: ObstacleZone) -> String {
+        "Vous êtes dans l'endroit caché (\(o.photos) / \(o.photos_voulues) photos). Photographiez le dos de l'objet, puis retournez-vous vers ce qu'il cachait, avec un pas de côté entre deux photos."
     }
 }

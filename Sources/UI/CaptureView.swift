@@ -217,6 +217,11 @@ struct CaptureView: View {
         } else if controller.pass == .accroches {
             RigPanel(store: store, controller: controller)
         } else if controller.pass == .completer {
+            if let o = controller.currentObstacle ?? controller.targetObstacle {
+                ObstacleLine(zone: o, inside: controller.currentObstacle != nil) {
+                    controller.setObstacle(o.id, inaccessible: true)
+                }
+            }
             CompletePanel(controller: controller, store: store)
         } else if controller.pass.isOrbit {
             VenueBadge(controller: controller)
@@ -313,9 +318,13 @@ struct Crosshair: View {
                             }
                         }
                         .font(.title2.weight(.bold))
-                        Text(String(format: "Zone à compléter : %.0f m", d)
+                        Text(String(format: controller.targetObstacle != nil ? "Endroit caché, passez derrière : %.0f m"
+                                    : "Zone à compléter : %.0f m", d)
                              + (controller.targetHeightDelta.map { $0 > 1 ? ", en haut" : ($0 < -1 ? ", en bas" : "") } ?? ""))
                             .font(.caption2)
+                    }
+                    if let o = controller.currentObstacle {
+                        Text("Endroit caché : \(o.photos) / \(o.photos_voulues) photos").font(.caption2.weight(.semibold))
                     }
                     Text(controller.aimGain >= s.modele.gain_min_voxels
                          ? "Cette vue apporte \(controller.aimGain) zones"

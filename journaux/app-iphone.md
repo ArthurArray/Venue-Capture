@@ -11,6 +11,20 @@ par ≥ 0.6.0 ; cotes au télémètre lues par ≥ 0.7.0 ; siège modèle et cot
 Règle : toute modification de `Sources/`, `Resources/` ou `project.yml` monte la version (les deux
 fichiers) et ajoute ici, en haut, un titre `## <version> — <date>`. La CI refuse sinon.
 
+## 0.17.0 — 2026-12-30
+
+L'app conduit derrière les obstacles (idée d'Arthur : scanner aussi ce que l'écran cachait).
+- Elle repère, vu de dessus, les endroits qu'un objet a cachés sur les photos déjà prises (derrière
+  un écran, au bout d'un gradin) alors qu'aucun point AR n'y existe encore. L'intérieur des gradins
+  est écarté. Ces endroits sont en violet sur la carte et dans les points de vigilance.
+- Passe « Compléter » : la flèche y conduit d'elle-même, l'app compte les photos prises sur place
+  (0,6 par m², entre 6 et 24, dans deux sens au moins) et déclenche à chaque pas de 80 cm.
+- Bouton « Accès impossible » quand on ne peut pas passer ; on peut revenir sur ce choix dans les
+  points de vigilance. Le tout est écrit dans capture.json (`obstacles`), que le moteur ignore encore.
+- Réglages : section `obstacles`. Essai : tests/simu_app_obstacles.py lance le vrai code Swift sur
+  l'arène de synthèse : l'arrière de l'écran est proposé après les 170 photos de la PR 24, puis
+  marqué fait après les 60 photos prises derrière. Pas encore essayé sur iPhone.
+
 ## 0.16.0 — 2026-12-15
 
 Plans ARKit exportés pour compléter les murs unis (demande d'Arthur, piste 2 ; moteur ≥ 0.17.0).
