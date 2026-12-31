@@ -684,6 +684,22 @@ cotes_echelle_concordance_pct = 0.10 # écart d'échelle annoncé si au moins 2 
 # type) : à ajuster si l'estimation du temps restant se trompe régulièrement sur une machine.
 poids = { preparation = 2, points = 6, appariement = 10, alignement = 12, repere = 2, surfaces = 5, profondeurs = 25, maillage = 14, texture = 8, controle = 6, propre = 1, paquet = 3 }
 
+# Barrières et grilles (vcap ≥ 0.21.0) : la stéréo perd les fils fins ; ils sont mesurés directement
+# sur les photos, puis ajoutés au modèle détaillé (objets grille_n_cadre et grille_n_fils). Sans IA.
+# Il faut au moins 4 photos prises à moins de 6 m, à peu près en face. Pas fait en contrôle rapide.
+[grilles]
+actif = true
+distance_max_m = 6.0
+photos_min = 4
+# accord entre photos (0 à 1) et netteté du pas entre barreaux (0 à 1) : plus bas = plus de grilles,
+# avec le risque d'en inventer
+accord_min = 0.35
+regularite_min = 0.45
+# écart entre deux barreaux
+pas_min_m = 0.025
+pas_max_m = 0.2
+hauteur_max_m = 2.6
+
 # AI enhance (vcap ≥ 0.19.0) : une IA redessine murs, gradins, scène et poutres en volumes propres,
 # calés sur les photos. Désactivé par défaut : demande une connexion et envoie des photos du lieu
 # à Claude. Le modèle scanné et le modèle propre ne sont pas modifiés (résultat à part, venue/modele_ia/).

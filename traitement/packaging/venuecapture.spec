@@ -22,7 +22,7 @@ if sys.platform == "darwin":  # icône des paquets .vcap dans le Finder (Content
 else:
     datas.append((os.path.join(ICONES, "vcap-document.ico"), "icones"))
 binaries, hidden = [], ["vcap.pipeline", "vcap.verifier", "vcap.plan", "vcap.ar", "vcap.dossier",
-                     "vcap.dense", "vcap.confiance", "vcap.propre", "vcap.avancement", "vcap.ia", "vcap.ia_geometrie",
+                     "vcap.dense", "vcap.confiance", "vcap.propre", "vcap.avancement", "vcap.ia", "vcap.ia_geometrie", "vcap.grilles",
                      "ezdxf"]
 for pkg in ("ezdxf", "pycolmap", "cv2", "pillow_heif", "pypdfium2", "pypdfium2_raw", "trimesh", "reportlab", "certifi", "xatlas"):
     d, b, h = collect_all(pkg)

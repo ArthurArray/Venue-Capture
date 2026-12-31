@@ -1948,10 +1948,12 @@ def traiter(V, F, dims, pc, out_dir, cls=None, reperes=None, cotes=None, plan=No
 
 
 def lire_obj(path):
-    """Sommets et faces d'un OBJ (sans UV ni matériaux)."""
+    """Sommets et faces d'un OBJ (sans UV ni matériaux), sans les grilles ajoutées au scan."""
     V, F = [], []
     with open(path, encoding="utf-8", errors="replace") as f:
         for ligne in f:
+            if ligne.startswith("# vcap : grilles"):
+                break
             if ligne.startswith("v "):
                 V.append(ligne[2:].split()[:3])
             elif ligne.startswith("f "):

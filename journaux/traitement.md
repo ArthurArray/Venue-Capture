@@ -7,17 +7,36 @@ bureau dans `traitement/venuecapture/packaging_info.py` (`APP_VERSION`)
 
 | Élément | Version actuelle | Compatible avec |
 | --- | --- | --- |
-| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.20.0 (points faux retirés du scan, « AI enhance » limité aux trous, étagères détaillées, LiDAR pour l'IA ; 0.19.0 = « AI enhance » facultatif : volumes propres posés par une IA ; 0.18.0 = moteurs RealityScan, ACMMP et combiné au choix, banc des moteurs sur PC ; 0.17.0 = maillage OpenMVS (Poisson en secours), murs unis complétés par les plans ARKit ; 0.16.0 = vidéo de drone jointe au scan de l'iPhone, GoPro fisheye redressée ; 0.15.0 = stéréo sur murs peu texturés, ETH3D ; 0.14.0 = photos en vrac, vidéos, échelle sans mire, banc de mesure ; 0.13.0 = bilan des pièces et passages ; 0.12.0 = sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
+| Venue Capture, traitement (moteur `vcap`, ex `ledcap-build`) | 0.21.0 (barrières et grilles mesurées fil par fil sur les photos ; 0.20.0 = points faux retirés du scan, « AI enhance » limité aux trous, étagères détaillées, LiDAR pour l'IA ; 0.19.0 = « AI enhance » facultatif : volumes propres posés par une IA ; 0.18.0 = moteurs RealityScan, ACMMP et combiné au choix, banc des moteurs sur PC ; 0.17.0 = maillage OpenMVS (Poisson en secours), murs unis complétés par les plans ARKit ; 0.16.0 = vidéo de drone jointe au scan de l'iPhone, GoPro fisheye redressée ; 0.15.0 = stéréo sur murs peu texturés, ETH3D ; 0.14.0 = photos en vrac, vidéos, échelle sans mire, banc de mesure ; 0.13.0 = bilan des pièces et passages ; 0.12.0 = sièges dupliqués depuis un siège modèle ; 0.11.0 = points de vigilance de l'app ; 0.10.0 = lieux complexes) | lit les formats de capture 1 et 2, produit le format .vcap 1 (contrôle de fidélité, reprise.json, modèle propre pour Depence, plan coté calé) ; lit les plans DXF, PDF et image ; lit encore les anciens .ledcap et ledcap.toml |
 | Format de paquet `.vcap` (ex `.ledcap`) | 1 (champs ajoutés : zones, rigging, plan, plan_lignes.json, venue.detailed, venue.detailed.confiance, fidelite/, reprise.json, venue.propre) | add-on ≥ 0.9.1 pour .vcap (≥ 0.2.0 pour un ancien .ledcap) ; points d'accroche : add-on ≥ 0.3.0 |
 | Fiche de prise de vue | P1 rév. A | moteur ≥ 0.2.0 (mode dossiers) |
 | Mires ChArUco | M2 rév. A (8 mires : n° 1-6 A3 carré 50 mm, n° 7-8 A4 carré 35 mm) | moteur ≥ 0.8.2 ; n° 1-2 = mires A3 de M1 rév. A ; M1 A4 retirée |
-| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.19.0 | embarque le moteur vcap 0.20.0 ; case « AI enhance » (Claude Code installé et connecté sur le poste) ; moteur RealityScan si installé et ACMMP embarqué (Windows, carte NVIDIA) ; vidéos drone jointes au scan ; retour vidéo du drone en direct (DJI Fly en RTMP, ffmpeg embarqué) ; cote connue pointée sur une photo ; aperçu en direct (app iPhone ≥ 0.12.0, couverture vérifiée avec l'app ≥ 0.15.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
+| Venue Capture, application bureau (Mac Apple Silicon, Windows x64) | 0.20.0 | embarque le moteur vcap 0.21.0 ; case « AI enhance » (Claude Code installé et connecté sur le poste) ; moteur RealityScan si installé et ACMMP embarqué (Windows, carte NVIDIA) ; vidéos drone jointes au scan ; retour vidéo du drone en direct (DJI Fly en RTMP, ffmpeg embarqué) ; cote connue pointée sur une photo ; aperçu en direct (app iPhone ≥ 0.12.0, couverture vérifiée avec l'app ≥ 0.15.0) ; icône C4, paquets .vcap associés ; Windows : COLMAP CUDA 4.2.1 (alignement et modèle détaillé) |
 
 Règle : toute modification du code du traitement (`traitement/vcap/`, `traitement/venuecapture/`,
 `traitement/packaging/`, `requirements*.txt`) monte la version de l'application bureau, et celle
 du moteur si `traitement/vcap/` change ; ajouter ici, en haut, un titre qui cite les nouveaux
 numéros, par ex. `## bureau 0.6.5 · vcap 0.8.5 — <date>`. La CI refuse sinon (voir CLAUDE.md).
 Mettre à jour le tableau ci-dessus si une compatibilité change.
+
+## bureau 0.20.0 · vcap 0.21.0 — 2026-12-31
+
+Demande d'Arthur : « trouve une solution pour avoir ces barrières » (barrières grillagées absentes du modèle).
+- **Barrières et grilles dans le modèle détaillé** (`vcap/grilles.py`, `[grilles]`, actif d'office, sans IA) : la
+  stéréo perd un fil de 5 mm, car elle voit le fond au travers. Le moteur cherche les plans verticaux où les traits
+  de plusieurs photos tombent au même endroit à intervalle régulier, puis mesure chaque barreau, les poteaux et les
+  lisses. Une surface pleine, un trait qui continue hors de la grille ou un pas irrégulier sont écartés.
+- Paquet : objets `grille_n_cadre` et `grille_n_fils` ajoutés à `lieu_detaille` et `lieu_leger` (OBJ et GLB) ;
+  aussi à part dans `venue/grilles/` (`grilles.json` : cotes, part de barreaux mesurés et devinés). L'add-on actuel les importe tels quels.
+  Le modèle propre et « AI enhance » continuent de se caler sur le scan seul ; `lieu_complete.glb` reçoit les grilles.
+- `python -m vcap --grilles-paquet lieu.vcap --work travail` : sur un paquet déjà traité.
+- Essai sur l'arène de synthèse (une seule salle, simulée ; 230 photos, 210 alignées) : fils justes à 2 cm près,
+  0,4 % avant, 99 % après ; cadres 8 % avant, 87 % après ; les 18 panneaux des deux barrières sont là ; 2 à 5 min.
+- Limites : au moins 4 photos à moins de 6 m, à peu près en face, sinon la barrière reste absente ; barreaux
+  verticaux réguliers, de 2,5 à 20 cm d'écart, sur un plan droit parallèle à un mur. Garde-corps à lisses seules
+  et bras de paniers : pas traités. De deux grilles parallèles à moins de 1,5 m, une seule est gardée.
+  Largeur du fil à 1 ou 2 mm près. Jamais essayé sur de vraies photos.
+- Essai : `tests/grilles_test.py` (grille, traits peints sur un mur, mur nu).
 
 ## bureau 0.19.0 · vcap 0.20.0 — 2026-12-30
 
