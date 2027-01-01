@@ -25,8 +25,8 @@ Demande d'Arthur, après le compte rendu des barrières : le sol a des artéfact
 gradins font « un pâté arrondi » au lieu des vrais sièges, il faut les paniers de basket, et tout le reste de la
 salle est brouillon. Le tout sans IA, dans le modèle détaillé, avant la texture (`[nettete]`, `[tribunes]`, `[paniers]`).
 - **Surfaces nettes** (`vcap/nettete.py`) : sol, murs et scène, parallèles aux axes du lieu, sont redessinés en
-  panneaux plats aux bords francs. Trous bouchés si les photos voient la surface, ou si le trou est entouré et fait
-  moins de 6 m² (surface comptée à part, `plans_combles_m2`). Un relief de moins de 6 cm posé dessus peut être aplati.
+  panneaux plats aux bords francs, de niveau avec le plus grand sol. Trous bouchés si les photos voient la surface, ou si le trou est entouré et fait
+  moins de 6 m² (surface comptée à part, `plans_combles_m2`) ; coupures de moins de 1,5 m des devants de scène fermées. Un relief de moins de 6 cm posé dessus peut être aplati.
 - **Tribunes et sièges** (`vcap/tribunes.py`) : les points du scan, regardés dans l'axe des rangs, donnent la marche,
   le giron et le dossier ; l'écart entre sièges se lit sur les photos ; chaque place présente est dessinée, les
   allées restent libres. Cote non visible dans le scan : valeur courante (`[tribunes]`). La largeur du jeu entre
@@ -36,6 +36,9 @@ salle est brouillon. Le tout sans IA, dans le modèle détaillé, avant la textu
 - Bilan dans `venue.detailed` (clé `nettete`). Pas fait en contrôle rapide sur place.
 - Limites : au moins 3 rangs droits avec dossiers, parallèles à un mur ; paniers aux cotes officielles ; plans de
   biais et poutres seulement lissés. Jamais essayé sur de vraies photos de salle de sport.
+- Mesuré sur l'arène de synthèse, part des surfaces justes à 5 cm près, avant puis après, 230 photos : tout 65 et
+  77 %, gradins 18 et 68 %, sièges 41 et 60 %, scène 33 et 43 %, paniers 51 et 78 % ; note F à 5 cm 74,3 et 82,2.
+  Une marche au sol de moins de 6 cm (parquet posé sur la dalle) peut être perdue.
 - Essai : `tests/nettete_test.py`.
 
 ## bureau 0.20.0 · vcap 0.21.0 — 2026-12-31

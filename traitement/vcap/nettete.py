@@ -58,6 +58,34 @@ def axes_du_lieu(N, A):
     return np.array([[c, s, 0], [-s, c, 0], [0, 0, 1.0]])
 
 
+def aplomb(X, V, F, N, A):
+    """Axes redressés sur le plus grand sol : 0,05° d'écart de verticale font déjà 2 cm au bout de 25 m."""
+    C = V[F].mean(1)
+    m = N[:, 2] > 0.95
+    if A[m].sum() < 10:
+        return X
+    c, a = C[m], A[m]
+    z0 = c[:, 2].min()
+    h = np.convolve(np.bincount(((c[:, 2] - z0) / 0.02).astype(int), weights=a), np.ones(3), mode="same")
+    n, d = np.array([0, 0, 1.0]), z0 + (h.argmax() + 0.5) * 0.02
+    for tol in (0.10, 0.06, 0.03, 0.02, 0.02):
+        k = np.abs(c @ n - d) < tol
+        if a[k].sum() < 10:
+            return X
+        o = np.average(c[k], axis=0, weights=a[k])
+        q = (c[k] - o) * np.sqrt(a[k])[:, None]
+        w, v = np.linalg.eigh(q.T @ q)
+        if w[1] < 1.0 * a[k].sum():                      # bande trop étroite pour dire la pente
+            return X
+        n = v[:, 0] * np.sign(v[2, 0])
+        d = float(o @ n)
+    if n[2] < np.cos(np.radians(0.5)):                   # au-delà, c'est une vraie pente
+        return X
+    x = X[0] - (X[0] @ n) * n
+    x /= np.linalg.norm(x)
+    return np.array([x, np.cross(n, x), n])
+
+
 CELL = 0.5
 
 
@@ -72,7 +100,7 @@ def _cellules(P, n):
 def plans(V, F, N, A, r):
     """[(normale, position, cases où il existe)] : parallèles aux axes du lieu, puis quelconques."""
     C = V[F].mean(1)
-    X = axes_du_lieu(N, A)
+    X = aplomb(axes_du_lieu(N, A), V, F, N, A)
     out = []
     libre = np.ones(len(F), bool)
     cos = np.cos(np.radians(r["angle_deg"]))
@@ -301,13 +329,27 @@ def _rectangles(m):
     return out
 
 
+def _voix(P, frame, cartes):
+    """Photos qui voient la surface, qui voient au travers, et qui s'arrêtent devant. Sur une matière noire ou
+    unie les profondeurs se dispersent des deux côtés : voir « au travers » n'y prouve rien."""
+    X = frame.to_colmap(P)
+    oui, non, devant = (np.zeros(len(P), np.int32) for _ in range(3))
+    for c in cartes:
+        z, d = c.lire(X)
+        e = (d - z) * frame.s
+        tol = np.maximum(0.03, 0.01 * z * frame.s)
+        oui += (d > 0) & (np.abs(e) < tol)
+        non += (d > 0) & (e > 3 * tol)
+        devant += (d > 0) & (e < -3 * tol)
+    return oui, non, devant
+
+
 def redessiner(V, F, lab, P, r, frame=None, cartes=None, pieds=()):
     """Remplace les faces des plans des axes par des panneaux plats, trous confirmés ou entourés bouchés.
     Renvoie (V, F, surface mesurée, surface devinée)."""
-    from .nettoyage import voix
     N, A = normales(V, F)
     X = np.round(axes_du_lieu(N, A), 12)
-    for k in range(2):                         # mêmes axes que ceux des plans
+    for k in range(3):                         # mêmes axes que ceux des plans
         for n, d, _ in P:
             if abs(n @ X[k]) > 0.999:
                 X[k] = n * np.sign(n @ X[k])
@@ -343,10 +385,10 @@ def redessiner(V, F, lab, P, r, frame=None, cartes=None, pieds=()):
             Q = np.zeros((len(q), 3))
             Q[:, p["k"]] = p["d"]
             Q[:, p["iu"]], Q[:, p["iv"]] = gu[q[:, 1]] + PAS / 2, gv[q[:, 0]] + PAS / 2
-            oui, non, _ = voix(Q @ X, frame, cartes)
+            oui, non, devant = _voix(Q @ X, frame, cartes)
             conf, contre = np.zeros(m.shape, bool), np.zeros(m.shape, bool)
             conf[q[:, 0], q[:, 1]] = (oui >= 2) & (oui > 2 * non)
-            contre[q[:, 0], q[:, 1]] = (non >= 3) & (non > oui)
+            contre[q[:, 0], q[:, 1]] = (non >= 3) & (non > oui) & (non > 1.5 * devant)
         # un autre plan parallèle tout proche tient déjà la place
         pris = np.zeros(m.shape, bool)
         for i, w in panneaux.items():
@@ -365,13 +407,18 @@ def redessiner(V, F, lab, P, r, frame=None, cartes=None, pieds=()):
         if contre is not None:
             m1 &= ~contre | m0
         m1 &= ~pris | m0
+        if p["k"] != 2:                                       # devant de scène, muret : coupures étroites
+            pont = cv2.morphologyEx(m1.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((1, 31), np.uint8)) > 0
+            _, L, st, _ = cv2.connectedComponentsWithStats((pont | m1).astype(np.uint8), connectivity=4)
+            pont &= st[:, 3][L] * PAS < 1.6
+            m1 |= pont & ~pris & (~contre if contre is not None else False)
         t = _trous(m1, int(r["trou_max_m2"] / PAS ** 2)) & ~pris
         if contre is not None:
             t &= ~contre
         m1 |= t
         if p["k"] == 2 and p["sg"] > 0:                       # sol prolongé jusqu'au pied des tribunes
-            for z, Q in pieds:
-                if abs(z - p["d"]) < 0.06:
+            for Q in pieds:
+                if abs((Q @ X.T)[:, 2].mean() - p["d"]) < 0.06:
                     q = np.round((Q @ X.T)[:, [p["iu"], p["iv"]]] / PAS - p["o"] / PAS).astype(int)
                     (a, c), (b, e) = np.maximum(q.min(0), 0), np.maximum(q.max(0), 0)
                     bande = np.zeros(m.shape, bool)
@@ -546,7 +593,7 @@ def refaire(V, F, photos, P, N, cartes, tmp, cfg):
         objets += [(f"tribune_{i}_{nom}", v, f) for nom, v, f in M]
         garde &= ~tribunes.autour(t, C)
         z = t["z0"] - t["h"]
-        pieds.append((z, tribunes._point(t, t["x0"] + np.array([-1.5, 0.02]), np.array(t["bords"]), np.full(2, z))))
+        pieds.append(tribunes._point(t, t["x0"] + np.array([-1.5, 0.02]), np.array(t["bords"]), np.full(2, z)))
     for i, b in enumerate(B, 1):
         objets += [(f"panier_{i}_{nom}", v, f) for nom, v, f in paniers.maille(b)]
         garde &= ~paniers.autour(b, C)
