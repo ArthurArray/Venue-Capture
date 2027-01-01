@@ -2213,7 +2213,10 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
     # sol, murs et scène redessinés à plat ; tribunes, sièges et paniers retrouvés (vcap 0.22.0)
     if cfg.get("nettete", {}).get("actif") and len(F):
         from . import nettete
+        from .propre import echantillonner
         av_ = (V, F)
+        Pb, Nb = echantillonner(V, F, 400, 300_000, np.random.default_rng(0))[:2]
+        np.savez(os.path.join(work, "scan_brut.npz"), P=Pb, N=Nb)   # les barrières se cherchent sur ce scan-là
         try:
             V, F, stats["nettete"], _ = nettete.refaire(
                 V, F, nettete.photos_de(rec, frame, image_dir), frame.to_room(P_dense) if P_dense is not None else None,

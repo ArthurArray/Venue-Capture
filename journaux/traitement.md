@@ -33,7 +33,10 @@ salle est brouillon. Le tout sans IA, dans le modèle détaillé, avant la textu
   deux sièges est toujours supposée (10 % de l'écart).
 - **Paniers de basket** (`vcap/paniers.py`) : planche officielle trouvée dans le scan et calée sur ses bords dans les
   photos, gardée seulement si le cercle y est visible ; bras et socle mesurés sur le scan. Le filet n'est pas dessiné.
-- Bilan dans `venue.detailed` (clé `nettete`). Pas fait en contrôle rapide sur place.
+- **Sol du repère** (`pipeline.py`) : si aucun plan horizontal n'est sous les appareils (parquet brillant), le sol est
+  pris dans la couche de points la plus fournie sous eux. Avant, l'arène arrivait avec son sol 7 à 12 m sous le zéro.
+- Les barrières se cherchent sur le scan d'avant ces surfaces (`scan_brut.npz`, dossier de travail).
+- Bilan dans `quality.detailed_model.nettete` du paquet. Pas fait en contrôle rapide sur place.
 - Limites : au moins 3 rangs droits avec dossiers, parallèles à un mur ; paniers aux cotes officielles ; plans de
   biais et poutres seulement lissés. Jamais essayé sur de vraies photos de salle de sport.
 - Mesuré sur l'arène de synthèse, part des surfaces justes à 5 cm près, avant puis après, 230 photos : tout 65 et
