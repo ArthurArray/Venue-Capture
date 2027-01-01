@@ -270,6 +270,12 @@ gradins_contremarche_impose_m = 0.40
 (appli bureau : bouton « Modèle propre (Depence) »). Quelques secondes, sans refaire le scan.
 Essai : `python tests/propre_test.py` (arène d'essai construite sans rendu, vérité comparée).
 
+## Surfaces nettes, tribunes et paniers (0.22, sans IA)
+
+Fait d'office en traitement complet, avant la texture : sol, murs et scène redessinés à plat, marches et
+sièges des tribunes retrouvés un par un, paniers de basket aux cotes officielles. Pour les désactiver :
+`actif = false` dans `[nettete]` (tout), `[tribunes]` ou `[paniers]`. Essai : `python tests/nettete_test.py`.
+
 ## Barrières et grilles (0.21, sans IA)
 
 Fait d'office en traitement complet. Les barreaux et les fils, trop fins pour la stéréo, sont mesurés
