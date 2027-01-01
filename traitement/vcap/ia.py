@@ -31,6 +31,7 @@ import zipfile
 import cv2
 import numpy as np
 
+from . import grilles
 from . import ia_etagere as etg
 from . import ia_geometrie as geo
 from . import nettoyage
@@ -595,6 +596,9 @@ def finir(session, conso, cfg):
     coul = np.where(ia[:, None], [235, 235, 230, 255], [120, 150, 190, 255]).astype(np.uint8)
     G = trimesh.Trimesh(np.c_[V[:, 0], V[:, 2], -V[:, 1]], F, face_colors=coul, process=False)
     G.export(os.path.join(d, "lieu_complete.glb"))
+    M = grilles.du_paquet(session.paquet, session.man)       # barrières mesurées : gardées telles quelles
+    if M:
+        grilles.dans_glb(os.path.join(d, "lieu_complete.glb"), M)
     res = dict(version=1, moteur=cfg["moteur"], modele=cfg["modele"], consommation=conso, fusion=q,
                ecart_median_px=b["ecart_median_px"], objets=b["objets"], **(session.etat["fini"] or dict(
                    resume="Travail interrompu avant la fin : modèle partiel.", non_modelise=[])),

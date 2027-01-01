@@ -110,6 +110,8 @@ final class CaptureStore: ObservableObject {
     @Published var zone = 0
     /// Portes et escaliers entre pièces (≥ 0.11.0).
     @Published var passages: [Passage] = []
+    /// Endroits cachés derrière un obstacle (app ≥ 0.17.0) : à photographier, faits, inaccessibles.
+    @Published var obstacles: [ObstacleZone] = []
     /// Repère AR courant : il change quand le suivi est redémarré sans relocalisation.
     @Published var arFrame = 0
     /// Plans détectés par ARKit (« repère:identifiant » -> description), exportés dans capture.json
@@ -177,6 +179,7 @@ final class CaptureStore: ObservableObject {
         if let z = decode([CaptureZone].self, dict["zones"]), !z.isEmpty { zones = z }
         points = decode([RigPoint].self, dict["points"]) ?? []
         passages = decode([Passage].self, dict["passages"]) ?? []
+        obstacles = decode([ObstacleZone].self, dict["obstacles"]) ?? []
         for pl in dict["plans_ar"] as? [[String: Any]] ?? [] {
             if let f = pl["ar_frame"] as? Int, let id = pl["id"] as? String { arPlanes["\(f):\(id)"] = pl }
         }
@@ -397,6 +400,7 @@ final class CaptureStore: ObservableObject {
             "zones": json(zones) ?? [Any](),
             "points": json(points) ?? [Any](),
             "passages": json(passages) ?? [Any](),
+            "obstacles": json(obstacles) ?? [Any](),
             "current_zone": zone,
             "current_ar_frame": arFrame,
             "venue_coverage": venueCoverage ?? [String: Any](),

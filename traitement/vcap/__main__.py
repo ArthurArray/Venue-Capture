@@ -61,6 +61,8 @@ def main(argv=None):
                          "(envoie des photos du lieu à Claude, via Claude Code connecté sur ce poste)")
     ap.add_argument("--ai-enhance-paquet", metavar="PAQUET",
                     help="AI enhance seulement, sur un paquet déjà traité (avec son dossier --work)")
+    ap.add_argument("--grilles-paquet", metavar="PAQUET",
+                    help="cherche seulement les barrières et grilles, sur un paquet déjà traité (avec son dossier --work)")
     ap.add_argument("--version", action="version", version=f"Venue Capture, moteur vcap {__version__}")
     ap.add_argument("--afficher-reglages", action="store_true", help="affiche les réglages retenus et quitte")
     ap.add_argument("--verifier", action="store_true",
@@ -87,6 +89,12 @@ def main(argv=None):
             enrichir(a.ai_enhance_paquet, a.work, config.load(None, a.config, over or None))
         except ErreurIA as e:
             sys.exit(f"[vcap] AI enhance : {e}")
+        return
+    if a.grilles_paquet:
+        from .grilles import enrichir as grilles
+        if not a.work:
+            ap.error("--grilles-paquet : indiquer aussi --work, il contient la position des photos")
+        grilles(a.grilles_paquet, a.work, config.load(None, a.config, over or None))
         return
     if a.modele_propre:
         import os
@@ -122,10 +130,18 @@ def main(argv=None):
         # alignement allégé : jamais réutilisé par le traitement complet
         work = os.path.join(work, "rapide") if work else os.path.join(tempfile.gettempdir(), "vcap_rapide")
     ia = cfg["ai_enhance"]["actif"] and not a.rapide
-    if ia and not work:                    # l'IA a besoin des photos alignées, gardées le temps de l'étape
+    grilles = cfg["grilles"]["actif"] and not a.rapide
+    if (ia or grilles) and not work:       # ces étapes relisent les photos alignées
         import tempfile
-        work = tempfile.mkdtemp(prefix="vcap_")
+        provisoire = tempfile.TemporaryDirectory(prefix="vcap_", ignore_cleanup_errors=True)   # effacé à la fin
+        work = provisoire.name
     m = build(a.capture, a.output, cfg, work)
+    if grilles:
+        from .grilles import enrichir as ajouter_grilles
+        try:
+            ajouter_grilles(a.output, work, cfg)
+        except Exception as e:             # le paquet est déjà écrit : il reste valable sans les grilles
+            print(f"[vcap] grilles non ajoutées : {e}", flush=True)
     if ia:
         from .ia import enrichir
         try:

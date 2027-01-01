@@ -270,6 +270,17 @@ gradins_contremarche_impose_m = 0.40
 (appli bureau : bouton « Modèle propre (Depence) »). Quelques secondes, sans refaire le scan.
 Essai : `python tests/propre_test.py` (arène d'essai construite sans rendu, vérité comparée).
 
+## Barrières et grilles (0.21, sans IA)
+
+Fait d'office en traitement complet. Les barreaux et les fils, trop fins pour la stéréo, sont mesurés
+directement sur les photos et ajoutés au modèle détaillé (`grille_1_cadre`, `grille_1_fils`…), et à part
+dans `venue/grilles/`. Pour qu'une barrière soit trouvée : passer devant à moins de 6 m (2 à 4 m, c'est
+mieux) et prendre au moins 4 photos à peu près en face. Réglages : `[grilles]`. Sur un paquet déjà traité :
+
+    python -m vcap --grilles-paquet lieu.vcap --work <dossier de travail>
+
+Essai : `python tests/grilles_test.py`.
+
 ## AI enhance : volumes propres posés par une IA (0.19, facultatif)
 
 Désactivé par défaut. Envoie des photos du lieu à Claude, avec le compte Claude Code connecté sur

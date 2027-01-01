@@ -155,6 +155,7 @@ struct CaptureSettings: Codable {
     var lieu_complexe: LieuComplexe
     var vigilance: Vigilance
     var pieces: Pieces
+    var obstacles: Obstacles
     var apercu_direct: ApercuDirect
 
     /// Aperçu en direct sur un ordinateur (app ≥ 0.12.0), facultatif et désactivé par défaut.
@@ -210,6 +211,30 @@ struct CaptureSettings: Codable {
         var mires_redetection_s: Double
         var derive_parcours_min_m: Double
         var derive_alerte_m: Double
+    }
+
+    /// Endroits cachés derrière un obstacle (app ≥ 0.17.0) : où passer pour les photographier.
+    struct Obstacles: Codable {
+        var actif: Bool
+        var a_partir_de_photos: Int
+        var carre_m: Double
+        var hauteur_m: Double
+        var vues_min: Int
+        var cache_photos_min: Int
+        var vue_distance_max_m: Double
+        var cache_distance_max_m: Double
+        var surface_min_m2: Double
+        var zones_max: Int
+        var comblement_m: Double
+        var hauteur_oeil_m: Double
+        var passage_rayon_m: Double
+        var gradins_part_max: Double
+        var photos_par_m2: Double
+        var photos_min: Int
+        var photos_max: Int
+        var ecart_visee_min_deg: Double
+        var pas_m: Double
+        var angle_deg: Double
     }
 
     /// Pièces et passages (app ≥ 0.11.0) : portes et escaliers entre pièces, paliers des cages.
