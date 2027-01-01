@@ -22,6 +22,13 @@ def main(argv=None):
         from .dense import _poisson_enfant
         _poisson_enfant(*args[1:])
         return
+    if args[:1] == ["--ia-serveur"]:      # usage interne : outils de l'IA (ia.servir_mcp)
+        import os
+        from .ia import servir_mcp
+        with open(os.path.join(args[2], "ia", "reglages.json"), encoding="utf-8") as f:
+            reglages = json.load(f)
+        servir_mcp(args[1], args[2], reglages)
+        return
     ap = argparse.ArgumentParser(prog="python -m vcap",
                                  description="Capture guidée -> paquet .vcap pour l'add-on LED Wall")
     ap.add_argument("capture", nargs="?",
@@ -49,6 +56,11 @@ def main(argv=None):
                     help="autre caméra à joindre au même scan (vidéo de drone ou de GoPro, photos "
                          "d'appareil) ; répétable. Les sous-dossiers ajouts/, drone/ de la capture sont "
                          "lus d'office")
+    ap.add_argument("--ai-enhance", action=argparse.BooleanOptionalAction, default=None,
+                    help="active ou désactive AI enhance : une IA redessine la salle en volumes propres "
+                         "(envoie des photos du lieu à Claude, via Claude Code connecté sur ce poste)")
+    ap.add_argument("--ai-enhance-paquet", metavar="PAQUET",
+                    help="AI enhance seulement, sur un paquet déjà traité (avec son dossier --work)")
     ap.add_argument("--version", action="version", version=f"Venue Capture, moteur vcap {__version__}")
     ap.add_argument("--afficher-reglages", action="store_true", help="affiche les réglages retenus et quitte")
     ap.add_argument("--verifier", action="store_true",
@@ -67,6 +79,15 @@ def main(argv=None):
     if a.verifier:
         from .verifier import verifier
         sys.exit(verifier())
+    if a.ai_enhance is not None:
+        over["ai_enhance"] = {"actif": a.ai_enhance}
+    if a.ai_enhance_paquet:
+        from .ia import ErreurIA, enrichir
+        try:
+            enrichir(a.ai_enhance_paquet, a.work, config.load(None, a.config, over or None))
+        except ErreurIA as e:
+            sys.exit(f"[vcap] AI enhance : {e}")
+        return
     if a.modele_propre:
         import os
         from .propre import depuis_paquet
@@ -100,7 +121,17 @@ def main(argv=None):
         import tempfile
         # alignement allégé : jamais réutilisé par le traitement complet
         work = os.path.join(work, "rapide") if work else os.path.join(tempfile.gettempdir(), "vcap_rapide")
+    ia = cfg["ai_enhance"]["actif"] and not a.rapide
+    if ia and not work:                    # l'IA a besoin des photos alignées, gardées le temps de l'étape
+        import tempfile
+        work = tempfile.mkdtemp(prefix="vcap_")
     m = build(a.capture, a.output, cfg, work)
+    if ia:
+        from .ia import enrichir
+        try:
+            enrichir(a.output, work, cfg)
+        except Exception as e:             # le paquet est déjà écrit : il reste valable sans l'IA
+            print(f"[vcap] AI enhance non appliqué : {e}", flush=True)
     if a.rapide:
         from .confiance import bilan_sur_place
         print(bilan_sur_place(m, a.output), flush=True)

@@ -71,6 +71,7 @@ class App:
         self.v = {k: tk.StringVar() for k in ("capture", "sortie", "travail", "config", "bande", "maitresse",
                                               "plan", "plan_echelle", "ajouts")}
         self.detail = tk.BooleanVar(value=False)
+        self.ia = tk.BooleanVar(value=False)
         self.etat = tk.StringVar(value="Prêt.")
         self._prefs_lire()
 
@@ -115,6 +116,8 @@ class App:
         self.b_rapide.pack(side="left", padx=(6, 0))
         self.b_stop = ttk.Button(b, text="Arrêter", command=self.arreter, state="disabled")
         self.b_stop.pack(side="left", padx=6)
+        ttk.Checkbutton(b, text="AI enhance : volumes propres par l'IA (envoie des photos du lieu à Claude)",
+                        variable=self.ia).pack(side="left", padx=(10, 0))
         # deuxième rangée : résultats et outils (une seule rangée était coupée sur un petit écran)
         b2 = ttk.Frame(f)
         b2.grid(row=r + 3, column=0, columnspan=3, sticky="ew", pady=(4, 0))
@@ -539,7 +542,7 @@ class App:
             journal = open(os.path.join(work, "journal.txt"), "a", encoding="utf-8")
             journal.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} — Venue Capture {APP_VERSION} =====\n")
         self._prefs_ecrire()
-        self._demarrer(a + ["-o", out], journal)
+        self._demarrer(a + ["--ai-enhance" if self.ia.get() else "--no-ai-enhance", "-o", out], journal)
 
     def rapide(self):
         """Traitement allégé, sur le lieu : la capture suffit-elle ? (verdict, zones à reprendre)"""

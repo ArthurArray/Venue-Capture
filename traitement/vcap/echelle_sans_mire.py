@@ -5,7 +5,7 @@ gravité mesurée, pas de poses AR. On s'en sort ainsi :
 
 Verticale : les photos sont presque toujours prises « droites » ; le haut moyen des photos
 donne la verticale à quelques degrés près, puis le plus grand plan horizontal du nuage
-(le sol) la rend exacte.
+(le sol) l'affine, et les lignes verticales des photos la rendent exacte.
 
 Échelle (jamais devinée : sans l'une ou l'autre, le traitement s'arrête) :
 1. cotes connues ([[echelle.cotes]]) : une distance réelle entre deux points pointés sur les
@@ -41,8 +41,55 @@ def normaliser(rec, cams, cible_m=4.0):
     return cible_m / float(np.median(d))
 
 
-def verticale_photos(rec, cams, s, cfg, ransac_plane):
-    """Verticale sans IMU ni photo maîtresse : haut moyen des photos, puis plan du sol."""
+def verticale_lignes(cams, image_dir, Z, ecart_max_deg=8.0):
+    """Affine la verticale Z sur les lignes verticales des photos (angles de murs, poteaux, meubles).
+    Une ligne vue sur une photo définit, avec l'objectif, un plan ; ceux de toutes les verticales se
+    coupent selon la verticale. Renvoie (Z, nombre de lignes, nombre de photos) ou None si trop peu
+    de lignes s'accordent."""
+    import cv2
+    M, W, F = [], [], []
+    for f, c in enumerate(cams.values()):
+        im = cv2.imread(os.path.join(image_dir, c.name), cv2.IMREAD_GRAYSCALE)
+        if im is None:
+            continue
+        k = min(1.0, 1600.0 / max(im.shape))
+        if k < 1:
+            im = cv2.resize(im, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+        L = cv2.createLineSegmentDetector().detect(im)[0]
+        if L is None:
+            continue
+        L = L.reshape(-1, 4)
+        lo = np.hypot(L[:, 2] - L[:, 0], L[:, 3] - L[:, 1])
+        L, lo = L[lo > 60], lo[lo > 60]
+        if not len(L):
+            continue
+        d = np.array([c.k, c.k2, 0, 0])
+        r = cv2.undistortPoints((L.reshape(-1, 1, 2) / k).astype(np.float64), c.K_cv(), d).reshape(-1, 2)
+        r = np.c_[r, np.ones(len(r))] @ c.R
+        m = np.cross(r[0::2], r[1::2])
+        m /= np.linalg.norm(m, axis=1)[:, None]
+        M.append(m)
+        W.append(lo)
+        F.append(np.full(len(m), f))
+    if not M:
+        return None
+    M, W, F = np.concatenate(M), np.concatenate(W), np.concatenate(F)
+    Z0 = Z
+    for seuil in (6.0, 6.0, 3.0, 3.0, 1.5, 1.0, 0.7, 0.7, 0.7):
+        ok = np.abs(M @ Z) < math.sin(math.radians(seuil))
+        if ok.sum() < 30:
+            return None
+        w = W[ok] / np.bincount(F[ok], W[ok])[F[ok]]        # une voix par photo
+        val, vec = np.linalg.eigh((M[ok] * w[:, None]).T @ M[ok])
+        Z = vec[:, 0] if vec[:, 0] @ Z > 0 else -vec[:, 0]
+    if len(set(F[ok])) < 5 or val[1] < 0.05 * val[2] or Z @ Z0 < math.cos(math.radians(ecart_max_deg)):
+        return None
+    return Z, int(ok.sum()), len(set(F[ok]))
+
+
+def verticale_photos(rec, cams, s, cfg, ransac_plane, image_dir=None):
+    """Verticale sans IMU ni photo maîtresse : haut moyen des photos, plan du sol, puis lignes
+    verticales des photos quand il y en a assez."""
     g = cfg["geometrie"]
     ups = np.array([-(c.R.T @ np.array([0.0, 1.0, 0.0])) for c in cams.values()])
     up = ups.mean(0)
@@ -64,6 +111,7 @@ def verticale_photos(rec, cams, s, cfg, ransac_plane):
             Z = Z1
             break
         Z = Z1
+    haut = Z
     accord = float(np.degrees(np.arccos(np.clip(np.median(ups @ Z), -1, 1))))
     P = np.array([p.xyz for p in rec.points3D.values()]) * s
     methode = "haut moyen des photos"
@@ -79,6 +127,13 @@ def verticale_photos(rec, cams, s, cfg, ransac_plane):
             if inl.sum() >= max(50, 0.05 * len(bas)):
                 Z = n if n @ Z > 0 else -n
                 methode = "haut moyen des photos, puis plan du sol"
+    # un dessus de table pris pour le sol penche la salle (ETH3D kicker 2,7°, terrains 10°) : on
+    # repart du haut des photos, et du plan du sol seulement si les lignes n'y répondent pas
+    lignes = (verticale_lignes(cams, image_dir, haut) or verticale_lignes(cams, image_dir, Z)) if image_dir else None
+    if lignes:
+        methode = (f"{lignes[1]} lignes verticales sur {lignes[2]} photos (correction de "
+                   f"{np.degrees(np.arccos(min(1.0, float(lignes[0] @ Z)))):.1f}°)")
+        Z = lignes[0]
     return Z, methode, accord
 
 

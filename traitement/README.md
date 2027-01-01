@@ -1,4 +1,4 @@
-# Venue Capture — traitement (moteur vcap 0.16.0)
+# Venue Capture — traitement (moteur vcap 0.19.0)
 
 Transforme les photos d'un lieu en paquet `.vcap` pour l'add-on Blender LED Wall,
 et en maillage du lieu entier (OBJ, glTF ; FBX via Blender) pour le stage design.
@@ -269,6 +269,19 @@ gradins_contremarche_impose_m = 0.40
 
 (appli bureau : bouton « Modèle propre (Depence) »). Quelques secondes, sans refaire le scan.
 Essai : `python tests/propre_test.py` (arène d'essai construite sans rendu, vérité comparée).
+
+## AI enhance : volumes propres posés par une IA (0.19, facultatif)
+
+Désactivé par défaut. Envoie des photos du lieu à Claude, avec le compte Claude Code connecté sur
+le poste (`claude` doit être installé).
+
+    python -m vcap <capture> -o lieu.vcap --ai-enhance
+    python -m vcap --ai-enhance-paquet lieu.vcap --work <dossier de travail>
+
+L'IA propose des volumes simples (murs, marches, scène, régie, piliers, poutres), le code les cale
+sur les photos et classe chaque objet : mesuré, estimé ou deviné. Résultat dans
+`venue/modele_ia/` ; `modele_ia.json` donne aussi les tokens et le coût. Réglages : `[ai_enhance]`
+(modèle, plafond de dépense, durée). Un objet « mesuré » se vérifie quand même avant un montage.
 
 ## Plan coté vu de dessus (0.9, facultatif)
 

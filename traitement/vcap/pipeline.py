@@ -561,7 +561,7 @@ def type_de_lieu(cap, cfg):
     return "complexe" if t == "complexe" else "salle"
 
 
-def room_frame(rec, cams, cap, s, cfg):
+def room_frame(rec, cams, cap, s, cfg, image_dir=None):
     g = cfg["geometrie"]
     tol = math.radians(g["tolerance_angle_deg"])
     ctol, stol = math.cos(tol), math.sin(tol)
@@ -591,7 +591,7 @@ def room_frame(rec, cams, cap, s, cfg):
         vertical_method = "gravité mesurée (IMU)"
     elif verticale_photos:
         # ni app ni photo maîtresse (photos en vrac, vidéo) : haut moyen des photos, puis le sol
-        Z, vertical_method, _ = esm.verticale_photos(rec, cams, s, cfg, ransac_plane)
+        Z, vertical_method, _ = esm.verticale_photos(rec, cams, s, cfg, ransac_plane, image_dir)
     else:
         # sans app : la photo maîtresse est prise de niveau (fiche P1), puis le sol affine
         up = -(hero.R.T @ np.array([0.0, 1.0, 0.0]))
@@ -684,6 +684,12 @@ def _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method, complexe=
     """
     g = cfg["geometrie"]
     P = np.array([p.xyz for p in rec.points3D.values()]) * s
+    if complexe:
+        # sièges, bardage et barrières se répètent : deux photos seules s'accordent sur un faux point,
+        # parfois à des centaines de mètres (salle de 600 m) ; trois photos ne s'y trompent guère
+        n3 = np.array([len({e.image_id for e in p.track.elements}) >= 3 for p in rec.points3D.values()])
+        if n3.sum() >= max(500, 0.3 * len(P)):
+            P = P[n3]
     segs = segment_planes(P, Z, g["tolerance_plan_m"], g["iterations_ransac"], g["points_min_plan"],
                           max_planes=g.get("plans_max_segmentation", 20))
     hz = [x for x in segs if x[3]]
@@ -751,19 +757,28 @@ def _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method, complexe=
     # lieu complexe, ou pas de photo maîtresse (photos en vrac, vidéo) : rien ne dit où est le public,
     # le plan vertical le plus proche du centre des photos est souvent un volume (gradin, régie) ;
     # la paroi la plus éloignée fait le mur (salle de synthèse en vrac : profondeur 3,2 m au lieu de 8)
-    if complexe or hero is None:
-        pe = g.get("percentile_enveloppe", 99.8)
+    pe = g.get("percentile_enveloppe", 99.8)
 
-        def side(vals, c, sign, coord):  # noqa: F811  la paroi la plus éloignée, sinon l'étendue
-            ext = float(np.percentile(qa[:, coord], pe if sign > 0 else 100 - pe))
-            cand = [v for v in vals if (v - c) * sign > 0.3 and (v - ext) * sign > -0.5]
-            if cand:
-                return (max if sign > 0 else min)(cand), "paroi la plus éloignée"
-            return ext, "étendue du nuage" + (" (lieu complexe)" if complexe else "")
-    xl, ml = side(xs, centre[0], -1, 0)
-    xr, mr = side(xs, centre[0], 1, 0)
-    yb, mb = side(ys, centre[1], 1, 1)
-    ye, me = side(ys, centre[1], -1, 1)
+    def side_loin(vals, c, sign, coord):  # la paroi la plus éloignée, sinon l'étendue
+        ext = float(np.percentile(qa[:, coord], pe if sign > 0 else 100 - pe))
+        cand = [v for v in vals if (v - c) * sign > 0.3 and (v - ext) * sign > -0.5]
+        if cand:
+            return (max if sign > 0 else min)(cand), "paroi la plus éloignée"
+        return ext, "étendue du nuage" + (" (lieu complexe)" if complexe else "")
+
+    def boite(f):
+        return (*f(xs, centre[0], -1, 0), *f(xs, centre[0], 1, 0), *f(ys, centre[1], 1, 1), *f(ys, centre[1], -1, 1))
+
+    b = boite(side_loin if complexe or hero is None else side)
+    # une photo est prise DANS la salle : si la boîte en laisse dehors, ses « murs » sont des
+    # volumes (salle aux murs unis : gradin et régie pris pour les murs, 1,4 m de profondeur au lieu de 8)
+    Ca = cams_C @ A.T
+    dehors = (Ca[:, 0] < b[0] - 0.1) | (Ca[:, 0] > b[2] + 0.1) | (Ca[:, 1] > b[4] + 0.1) | (Ca[:, 1] < b[6] - 0.1)
+    if dehors.mean() > 0.05 and not (complexe or hero is None):
+        b = boite(side_loin)
+        replis.append(f"murs pris au plus loin ({100 * dehors.mean():.0f} % des photos étaient hors de la boîte)")
+        log("repère : " + replis[-1])
+    xl, ml, xr, mr, yb, mb, ye, me = b
     z0 = float(np.median(floor[2] @ Z))
     if complexe:   # toit : le plus haut plan horizontal, ou l'étendue (plein air : haut des tribunes)
         top = float(np.percentile(qa[:, 2], g.get("percentile_enveloppe", 99.8)))
@@ -1011,6 +1026,11 @@ def build(cap_dir, out_path, cfg, work=None):
     sims = arm.align_frames(cams, poses, cfg["ar"]["photos_min"], cfg["ar"]["ecart_max_m"]) if poses else {}
     for f, m in sims.items():
         log(f"repère AR {f} : {m.inliers}/{m.n} poses retenues, écart {m.rms_m * 100:.1f} cm")
+    douteuses = arm.photos_douteuses(cams, poses, sims)
+    if douteuses:
+        log(f"{len(douteuses)} photo(s) placée(s) loin de la position de l'iPhone : " + ", ".join(sorted(douteuses)))
+    with open(os.path.join(work, "photos_douteuses.json"), "w", encoding="utf-8") as f:   # lu par ia.py
+        json.dump(douteuses, f)
     s_ar = arm.ar_scale(sims)
     warnings = []
     s, scale_resid, n_corners, corners = (None, None, 0, {})
@@ -1030,7 +1050,7 @@ def build(cap_dir, out_path, cfg, work=None):
                                                          else "pas de poses AR"))
         # sans mire ni app (photos d'appareil, vidéo de drone) : cotes connues, sinon plan coté
         s0 = esm.normaliser(rec, cams)
-        A0, tr0, dims0, _ = room_frame(rec, cams, cap, s0, cfg)
+        A0, tr0, dims0, _ = room_frame(rec, cams, cap, s0, cfg, image_dir)
         f0 = Frame(s0, A0, tr0)
         facteurs, cotes_echelle = esm.mesurer_cotes(ec.get("cotes") or [], cap, cams, f0, dims0, log)
         scale_resid = 0.0
@@ -1060,7 +1080,7 @@ def build(cap_dir, out_path, cfg, work=None):
         if abs(scale_ar_diff) > ec["ecart_ar_max_pct"]:
             warnings.append(f"Échelle des mires et des poses AR en désaccord ({scale_ar_diff:+.1f} %) : "
                             "vérifier la taille imprimée des mires (carre_m).")
-    A, t, dims, geo_q = room_frame(rec, cams, cap, s, cfg)
+    A, t, dims, geo_q = room_frame(rec, cams, cap, s, cfg, image_dir)
     # plan coté (facultatif, vcap ≥ 0.9.0) : lu en traits, calé automatiquement sur le scan
     # (surfaces verticales du nuage SfM vues de dessus) ; s'il fait foi, l'échelle de la capture
     # est recalée sur lui AVANT tout export (paquet Blender, modèle propre Depence)
@@ -1101,7 +1121,7 @@ def build(cap_dir, out_path, cfg, work=None):
                     scale_method = ("plan coté" if not echelle_sure else scale_method + " recalée sur le plan coté")
                     echelle_sure = True
                     plan_info["echelle_recalee"] = True
-                    A, t, dims, geo_q = room_frame(rec, cams, cap, s, cfg)
+                    A, t, dims, geo_q = room_frame(rec, cams, cap, s, cfg, image_dir)
                     plan_p, st = planm.caler(plan_lu, nuage(s, A, t), pc, init=None, echelle_libre=False, log=log)
                     plan_info["calage"] = st
                     log(f"échelle recalée sur le plan (× {1 / (1 + gap / 100):.4f})")
