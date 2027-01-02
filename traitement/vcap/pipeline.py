@@ -702,6 +702,16 @@ def _room_frame_geometric(rec, cams, s, cfg, Z, hero, vertical_method, complexe=
         z1 = float(np.percentile(hz_all, 1.0))
         hz = [(Z, None, P[np.abs(hz_all - z1) < 0.05], True)]
         replis.append("sol pris au bas du nuage (aucun plan horizontal)")
+    # le sol est sous les appareils : si aucun plan horizontal n'y est (parquet uni ou brillant), le plus bas
+    # trouvé est le toit ou une poutre (arène de synthèse : sol placé 12 m trop haut)
+    zc = float(np.median([(c.C * s) @ Z for c in cams.values()]))
+    if min(float(np.median(x[2] @ Z)) for x in hz) > zc:
+        hz_all = P @ Z
+        b = np.bincount(((hz_all[(hz_all > zc - 3) & (hz_all < zc - 0.5)] - zc + 3) / 0.02).astype(int), minlength=125)
+        if b.sum() >= 30:
+            z1 = zc - 3 + (int(np.convolve(b, [1, 2, 1], mode="same").argmax()) + 0.5) * 0.02
+            hz.append((Z, None, P[np.abs(hz_all - z1) < 0.04], True))
+            replis.append("sol pris dans la couche de points la plus fournie sous les appareils")
     if not vt and hero is None:
         # murs unis (ETH3D kicker : aucun plan vertical) : axes du nuage vu de dessus
         Q = P - P.mean(0)

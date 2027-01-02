@@ -1985,7 +1985,7 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
     s = frame.s
     stats = dict(moteur=engine)
     lidar_used = 0
-    P_dense = cnt_dense = None
+    P_dense = cnt_dense = N_dense = None
     if engine == "realityscan":
         try:
             V, F = realityscan_mesh(dense_dir, urec, md, s)
@@ -2035,6 +2035,7 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
             stats["remarque"] = "profondeur LiDAR non utilisée par le moteur openmvs"
         dp = openmvs_points(os.path.abspath(dense_dir))
         if dp is not None and len(dp[0]) >= 1000:
+            N_dense = dp[1]
             P_dense = dp[0]   # contrôle de la boîte, rognage, contrôle de fidélité
             stats["points_denses"] = int(len(P_dense))
             mode = str(md.get("openmvs_combler", "poisson"))
@@ -2112,7 +2113,7 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
         _log(f"{len(P)} points denses fusionnés ({time.time() - t0:.0f} s)")
         V, F = poisson(P, N, C, work, md, s)
         stats["maillage"] = getattr(poisson, "dernier", "poisson")
-        P_dense = P  # gardés pour le contrôle de fidélité
+        P_dense, N_dense = P, N  # gardés pour le contrôle de fidélité et les surfaces nettes
         del N, C
     # repère salle
     V = frame.to_room(V)
@@ -2209,6 +2210,23 @@ def build_detailed(rec, image_dir, work, cfg, frame, dims, cap, src_dir, orig_ca
             stats["plans_ar"] = len(pa)
             stats["plans_ar_combles_m2"] = round(aire, 2)
             _log(f"maillage : {len(pa)} plans ARKit, {aire:.1f} m² de murs unis complétés")
+    # sol, murs et scène redessinés à plat ; tribunes, sièges et paniers retrouvés (vcap 0.22.0)
+    if cfg.get("nettete", {}).get("actif") and len(F):
+        from . import nettete
+        from .propre import echantillonner
+        av_ = (V, F)
+        Pb, Nb = echantillonner(V, F, 400, 300_000, np.random.default_rng(0))[:2]
+        np.savez(os.path.join(work, "scan_brut.npz"), P=Pb, N=Nb)   # les barrières se cherchent sur ce scan-là
+        try:
+            V, F, stats["nettete"], _ = nettete.refaire(
+                V, F, nettete.photos_de(rec, frame, image_dir), frame.to_room(P_dense) if P_dense is not None else None,
+                N_dense @ frame.A.T if N_dense is not None else None, list(nettoyage.cartes(work)),
+                os.path.join(work, "nettete_tmp"), cfg)
+        except Exception as e:  # noqa: BLE001 : le maillage d'avant reste valable
+            V, F = av_
+            stats["nettete"] = dict(erreur=str(e)[:200])
+            _log(f"surfaces nettes non faites : {e}")
+    del N_dense
     # simplification après redressement : les zones planes se réduisent à peu de faces
     if fmax and len(F) > fmax:
         V, F = simplify(frame.to_colmap(V), F, fmax / len(F), work)

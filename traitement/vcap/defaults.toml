@@ -684,6 +684,32 @@ cotes_echelle_concordance_pct = 0.10 # écart d'échelle annoncé si au moins 2 
 # type) : à ajuster si l'estimation du temps restant se trompe régulièrement sur une machine.
 poids = { preparation = 2, points = 6, appariement = 10, alignement = 12, repere = 2, surfaces = 5, profondeurs = 25, maillage = 14, texture = 8, controle = 6, propre = 1, paquet = 3 }
 
+# Surfaces nettes (vcap ≥ 0.22.0) : sol, murs et scène redessinés à plat dans le modèle détaillé, avant
+# la texture. Un relief de moins de tolerance_m posé dessus peut être aplati. Sans IA.
+[nettete]
+actif = true
+tolerance_m = 0.06
+# trou entouré bouché à plat, au plus (compté comme deviné)
+trou_max_m2 = 6.0
+
+# Tribunes : marches et sièges retrouvés un par un grâce à leur répétition (au moins 3 rangs parallèles,
+# droits, avec des dossiers). Les cotes ci-dessous ne servent que si le scan ne les montre pas.
+[tribunes]
+actif = true
+rangs_min = 3
+distance_max_m = 16.0
+siege_haut_m = 0.80
+assise_haut_m = 0.42
+assise_prof_m = 0.38
+# part de l'écart entre deux places laissée vide entre les sièges
+jeu_part = 0.10
+
+# Paniers de basket aux cotes officielles : planche trouvée dans le scan, gardée si le cercle est bien
+# visible sur les photos (part de son tour, 0 à 1)
+[paniers]
+actif = true
+cercle_min = 0.45
+
 # Barrières et grilles (vcap ≥ 0.21.0) : la stéréo perd les fils fins ; ils sont mesurés directement
 # sur les photos, puis ajoutés au modèle détaillé (objets grille_n_cadre et grille_n_fils). Sans IA.
 # Il faut au moins 4 photos prises à moins de 6 m, à peu près en face. Pas fait en contrôle rapide.

@@ -901,7 +901,12 @@ def enrichir(paquet, travail, cfg):
     tmp = os.path.join(travail, "grilles_tmp")
     try:
         os.makedirs(tmp, exist_ok=True)
-        G = chercher(s.photos, s.scan, r, tmp)
+        f = os.path.join(travail, "scan_brut.npz")      # avant les marches et sièges redessinés, qui la gênent
+        scan = s.scan
+        if os.path.exists(f):
+            with np.load(f) as z:
+                scan = (z["P"], z["N"])
+        G = chercher(s.photos, scan, r, tmp)
         if G:
             ecrire(paquet, s.man, G, tmp)
     finally:
