@@ -36,6 +36,9 @@ salle est brouillon. Le tout sans IA, dans le modèle détaillé, avant la textu
 - **Sol du repère** (`pipeline.py`) : si aucun plan horizontal n'est sous les appareils (parquet brillant), le sol est
   pris dans la couche de points la plus fournie sous eux. Avant, l'arène arrivait avec son sol 7 à 12 m sous le zéro.
 - Les barrières se cherchent sur le scan d'avant ces surfaces (`scan_brut.npz`, dossier de travail).
+- Après redessin, seuls les éclats de moins de 0,3 m² collés à une surface redessinée sont effacés ; un petit morceau
+  ailleurs peut être un objet et reste. Sans cette règle, la pièce « terrains » du banc perdait 3,5 points de F à 5 cm
+  (rejoué sur les mêmes scans, sans puis avec l'étape : terrains 60,9 → 60,6 ; kicker 40,0 → 39,5).
 - Bilan dans `quality.detailed_model.nettete` du paquet. Pas fait en contrôle rapide sur place.
 - Limites : au moins 3 rangs droits avec dossiers, parallèles à un mur ; paniers aux cotes officielles ; plans de
   biais et poutres seulement lissés. Jamais essayé sur de vraies photos de salle de sport.

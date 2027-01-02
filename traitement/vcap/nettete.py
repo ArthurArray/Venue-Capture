@@ -490,7 +490,7 @@ def redessiner(V, F, lab, P, r, frame=None, cartes=None, pieds=()):
             s2 = ex & dr & ~ga
             av[s1], ap[s1] = True, False
             av[s2], ap[s2] = False, True
-    garde = np.ones(len(F), bool)
+    garde, colle = np.ones(len(F), bool), np.zeros(len(F), bool)
     for j, p in panneaux.items():
         m = p["m"]
         n, L, st, _ = cv2.connectedComponentsWithStats(m.astype(np.uint8), connectivity=4)
@@ -505,6 +505,8 @@ def redessiner(V, F, lab, P, r, frame=None, cartes=None, pieds=()):
         gros = cv2.dilate(m.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
         k = gros[q[cand, 1], q[cand, 0]] & ((lab[cand] == j) | (lab[cand] < 0) | (np.abs(N[cand] @ X[p["k"]]) < 0.9))
         garde[cand[k]] = False
+        c12 = np.flatnonzero(dans & (dd < 2 * r["tolerance_m"]))
+        colle[c12] |= cv2.dilate(m.astype(np.uint8), np.ones((5, 5), np.uint8))[q[c12, 1], q[c12, 0]] > 0
         aire = m.sum() * PAS ** 2
         me = (m & p["mesure"]).sum() * PAS ** 2
         mesuré, deviné = mesuré + me, deviné + aire - me
@@ -522,10 +524,12 @@ def redessiner(V, F, lab, P, r, frame=None, cartes=None, pieds=()):
             nv += 4
     from .dense import components
     Fg = F[garde]
-    if len(Fg):                                              # miettes restées seules
+    if len(Fg):                       # éclats restés seuls contre un panneau ; ailleurs, c'est peut-être un objet
         c = components(Fg, len(V))[Fg[:, 0]]
         u, inv = np.unique(c, return_inverse=True)
-        Fg = Fg[np.bincount(inv, A[garde], len(u))[inv] > r["miette_m2"]]
+        a = np.bincount(inv, A[garde], len(u))
+        contre = np.bincount(inv, A[garde] * colle[garde], len(u)) > 0.5 * a
+        Fg = Fg[((a > r["miette_m2"]) | ~contre)[inv]]
     V2 = np.concatenate([V] + sortie_V)
     F2 = np.concatenate([Fg] + [f + len(V) for f in sortie_F])
     u, inv = np.unique(F2, return_inverse=True)
